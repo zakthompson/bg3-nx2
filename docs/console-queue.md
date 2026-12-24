@@ -11,7 +11,9 @@ start it again; that is a matter of luck for now.
 - Making the shader cache can take long the first time. If the percentage still rises, leave it. It is saved about 20 s
   after it is done, so later starts should be much quicker. If there is time, start the game a second time to see.
 - The first screen after loading is Larian's licence agreement. It is yours to accept (A).
-- Let it run for 5 minutes, or until it crashes. If the menu appears, try the buttons and listen for sound.
+- If the menu appears, choose **New Game**, any difficulty. On the Mac this works: a loading screen, the opening film
+  (skipped by pressing A twice), then character creation. How far the console gets is what counts; play on if you like.
+- Let it run for 5 minutes, or until it crashes. Try the buttons and listen for sound.
 - Close it with HOME, then X. Every start keeps its own log, and a picture of the screen every 10 s, in
   `sdmc:/bg3-nx2/logs/<number>` (`tools/console.py logs <folder>` fetches them when FTP is back on).
 - Worth noting: how far it got, the percentage after 5 minutes, whether sound played, how hot it got.

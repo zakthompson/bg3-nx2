@@ -48,6 +48,8 @@ for `libBink2`.
 - **C++ exception handlers:** the game brings its own unwinder, which works on the game's stack and then jumps to a
   handler. Each handler is an extra way into its function. A call that comes back with "go to handler H" checks
   whether H belongs to its own function; if not, it returns to its caller with the same message.
+- **`longjmp`:** the game's Lua uses it for errors in scripts, even while starting a new game. The place behind each call of
+  `setjmp` counts as an exception handler, found through the import table.
 
 ### Where the x86 code was: the map of entries
 
@@ -65,6 +67,12 @@ table, which also covers functions with another calling convention. The addresse
 - The translator's own engine, for tests and `tools/cpubench`, uses the table (`--no-entry-map`).
 
 Crash reports look at the bytes before a return address and read them from the file (`bg3_elf_read_code`).
+
+### Network
+
+There is none, but the game's server and client talk over UDP even when one person plays alone, both in this process.
+`platform/os/fds.c` has UDP sockets that only reach each other; the console's network isn't touched. Everything else is
+refused, so multiplayer and the Larian account don't work.
 
 ### Reading the archives
 
