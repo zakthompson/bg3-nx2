@@ -23,6 +23,12 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   - upstream's lazy JIT can be ported as the fallback, so an interpreter is not needed first.
   AOT stays the main path: published JIT code needs a second staging copy in memory.
 
+- **Relaxed memory ordering is already in upstream.** PLAN.md §6 Tier 1 #1 expects a large gain from it. Upstream orders
+  ordinary loads and stores only in functions with `PAUSE`, a memory `XCHG`, or a short body around a `LOCK` operation
+  (`jit/src/lower.rs`, `strict_arm_tso_enabled` for the full mode). Its published frame rates include that gain, so little
+  is left there.
+- **The console's kaiHEN is new enough for the JIT calls:** 20261208.1; image mapping arrived on 2026-11-14.
+
 ## Open
 - Vulkan coverage, clocks on battery, usable heap, SD speed: `platform/switch2/probe` (console queue, Q-1).
 - Which data files differ between the Mac and Linux builds: needs the Linux file list (`tools/fetch_linux_manifest.sh`).

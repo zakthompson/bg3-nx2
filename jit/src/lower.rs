@@ -303,7 +303,12 @@ fn arm_tso_disabled() -> bool {
 
 /// Detect ARMv8.1 LSE hardware atomics (`LDADDAL`/`CASAL`/`SWPAL`) at runtime on Android ARM64.
 pub fn aarch64_has_lse() -> bool {
-    #[cfg(target_arch = "aarch64")]
+    // Every Apple silicon Mac has LSE, and macOS has no getauxval.
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    {
+        true
+    }
+    #[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
     {
         static HAS_LSE: OnceLock<bool> = OnceLock::new();
         *HAS_LSE.get_or_init(|| {
