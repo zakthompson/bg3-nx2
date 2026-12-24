@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "bg3_cpu.h"
+#include "../../platform/os/os.h"
 
 #include <ctype.h>
 #include <elf.h>
@@ -229,6 +230,20 @@ static int32_t shim___errno_location(SeCpu *c) {
     return sysv_ret(c, (uint64_t)(uintptr_t)(ts ? &ts->guest_errno : &fallback_errno));
 }
 
+void vk_cache_save(void);
+/* The game may call exit from any of its threads, while the others go on. Its destructors aren't run. */
+static void end_anyway(void *unused) {
+    (void)unused;
+    os_sleep_ns(8000000000);
+    os_exit(1);
+}
+void bg3_exit(int code) {
+    os_thread_start(end_anyway, NULL, 0x10000); /* if one of the others holds a lock that this needs, and waits */
+    vk_cache_save();
+    fflush(NULL);
+    fsync(STDERR_FILENO);
+    os_exit(code);
+}
 static int32_t shim___libc_start_main(SeCpu *c) {
     uint64_t main_va = SYSV_ARG0(c);
     int argc = (int)SYSV_ARG1(c);
@@ -243,9 +258,7 @@ static int32_t shim___libc_start_main(SeCpu *c) {
     uint64_t rc = bg3_call_guest(c, main_va, (uint64_t)argc, (uint64_t)(uintptr_t)argv,
                                  (uint64_t)(uintptr_t)environ, 0, 0, 0);
     LOGI("main() returned %lld", (long long)rc);
-    c->r[R_RAX] = rc;
-    c->error = SE_TRAP;
-    return SE_TRAP;
+    bg3_exit((int)rc);
 }
 
 typedef struct X86TlsIndex {
@@ -1466,9 +1479,7 @@ static int32_t shim_rand(SeCpu *c) { return sysv_ret(c, (uint64_t)rand()); }
 static int32_t shim_srand(SeCpu *c) { srand((unsigned int)SYSV_ARG0(c)); return sysv_ret_void(c); }
 static int32_t shim_exit(SeCpu *c) {
     LOGI("guest exit(%d)", (int)SYSV_ARG0(c));
-    c->r[R_RAX] = SYSV_ARG0(c);
-    c->error = SE_TRAP;
-    return SE_TRAP;
+    bg3_exit((int)SYSV_ARG0(c));
 }
 static int32_t shim_abort(SeCpu *c) {
     LOGE("guest abort() called at rip=0x%llx", (unsigned long long)c->rip);

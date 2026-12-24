@@ -550,6 +550,7 @@ static PFN_vkCmdWriteTimestamp g_prof_cmd_ts = NULL;
 static PFN_vkResetQueryPool g_prof_reset_qp = NULL;
 static PFN_vkGetQueryPoolResults g_prof_get_qpr = NULL;
 static volatile int g_prof_state = 0; /* 0=idle, 1=capturing, 2=wait_readback */
+static uint64_t g_prof_next_ns = 0;
 static int g_prof_wait_frames = 0;
 static uint32_t g_prof_slot = 0;
 static uint32_t g_prof_rec_cnt = 0;
@@ -2368,6 +2369,38 @@ static int prof_alloc_rec(uint32_t kind, const char *desc, uint32_t *out_slot) {
     return (int)r;
 }
 
+#ifndef __ANDROID__
+/* From the first pass's start to the last one's end, and how much of that no pass was running: if the chip waits between
+ * passes rather than draws, their own times don't show it. */
+static int prof_by_start(const void *a, const void *b) {
+    const uint64_t *x = a, *y = b;
+    return x[0] < y[0] ? -1 : x[0] > y[0];
+}
+static void prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) {
+    static uint64_t span[PROF_MAX_RECS][3]; /* start, end, record */
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < nrec; i++) {
+        uint32_t s = g_prof_recs[i].slot;
+        if (s + 1 < nslot && ts[s] && ts[s + 1] >= ts[s]) span[n][0] = ts[s], span[n][1] = ts[s + 1], span[n++][2] = i;
+    }
+    if (!n) return;
+    qsort(span, n, sizeof span[0], prof_by_start);
+    double unit = (double)g_prof_ts_period / 1e6, idle = 0;
+    uint64_t end = span[0][1];
+    int listed = 0;
+    for (uint32_t i = 1; i < n; i++) {
+        if (span[i][0] > end) {
+            double gap = (double)(span[i][0] - end) * unit;
+            idle += gap;
+            if (gap >= 1.0 && listed++ < 24)
+                LOGI("VKPROF GAP %.2fms at %.2fms before: %s", gap, (double)(end - span[0][0]) * unit, g_prof_recs[span[i][2]].desc);
+        }
+        if (span[i][1] > end) end = span[i][1];
+    }
+    LOGI("VKPROF SPAN %.2fms, of which between passes %.2fms", (double)(end - span[0][0]) * unit, idle);
+}
+#endif
+
 static void prof_finish_and_dump(void) {
     if (!g_prof_dev || !g_prof_pool || !g_prof_get_qpr) return;
     uint32_t nrec = __atomic_load_n(&g_prof_rec_cnt, __ATOMIC_ACQUIRE);
@@ -2386,6 +2419,9 @@ static void prof_finish_and_dump(void) {
         return;
     }
 
+#ifndef __ANDROID__
+    prof_gaps(ts, nrec, nslot);
+#endif
     typedef struct Agg {
         char desc[64];
         double ms;
@@ -2403,7 +2439,7 @@ static void prof_finish_and_dump(void) {
         uint64_t t0 = ts[s], t1 = ts[s + 1];
         if (t0 == 0 || t1 < t0) continue;
         double ms = (double)(t1 - t0) * (double)g_prof_ts_period / 1e6;
-        if (ms > 200.0) continue; /* discard cross-frame outlier */
+        if (ms > 5000.0) continue; /* discard cross-frame outlier */
         total_ms += ms;
         valid++;
         int found = -1;
@@ -2460,7 +2496,7 @@ static void prof_finish_and_dump(void) {
             uint64_t t0 = ts[s], t1 = ts[s + 1];
             if (t0 == 0 || t1 < t0) continue;
             double ms = (double)(t1 - t0) * (double)g_prof_ts_period / 1e6;
-            if ((all || ms >= 0.12) && ms <= 200.0) {
+            if ((all || ms >= 0.12) && ms <= 5000.0) {
                 LOGI("VKPROF SEQ %02d %5.2fms d=%4u | %s", seq_n++, ms, g_prof_recs[i].draws, g_prof_recs[i].desc);
             }
         }
@@ -4193,7 +4229,62 @@ static void vk_get_vram_caps(VkDeviceSize *out_heap, VkDeviceSize *out_budget) {
 
 /* Adaptive unified VRAM cap on Android so BG3's VMA / VirtualTexture / streaming pools
  * stay comfortably inside Android lmkd's foreground process ceiling (incl. 8 GB devices). */
+#ifndef __ANDROID__
+static VkPhysicalDeviceMemoryProperties g_mem_props;
+/* How much of which type of memory the game takes: on the console the type decides how fast the graphics chip reaches it. */
+static void log_mem_types(const VkPhysicalDeviceMemoryProperties *props) {
+    static int done;
+    if (done++) return;
+    g_mem_props = *props;
+    for (uint32_t i = 0; i < props->memoryTypeCount; i++)
+        LOGI("memory type %u: heap %u, flags 0x%x", i, props->memoryTypes[i].heapIndex, props->memoryTypes[i].propertyFlags);
+    for (uint32_t i = 0; i < props->memoryHeapCount; i++)
+        LOGI("memory heap %u: %llu MiB, flags 0x%x", i, (unsigned long long)props->memoryHeaps[i].size >> 20, props->memoryHeaps[i].flags);
+}
+/* BG3_VK_CHIP_ONLY=1: an image with memory to itself doesn't get a type that the CPU reaches too, as the game asks for with
+ * its largest. The game can't write such an image directly anyway: its layout is the driver's secret. */
+static void chip_only(VkDevice dev, VkMemoryAllocateInfo *in) {
+    static int on = -1;
+    if (on < 0) on = getenv("BG3_VK_CHIP_ONLY") && atoi(getenv("BG3_VK_CHIP_ONLY"));
+    const VkBaseInStructure *n = in->pNext;
+    while (n && n->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) n = n->pNext;
+    VkImage image = n ? ((const VkMemoryDedicatedAllocateInfo *)n)->image : VK_NULL_HANDLE;
+    PFN_vkGetImageMemoryRequirements ask = on && image ? (PFN_vkGetImageMemoryRequirements)g_vk_gdpa(dev, "vkGetImageMemoryRequirements") : NULL;
+    if (!ask) return;
+    VkMemoryRequirements req;
+    ask(dev, image, &req);
+    const VkMemoryPropertyFlags own = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, not = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+    for (uint32_t i = 0; i < g_mem_props.memoryTypeCount; i++) {
+        if (!(req.memoryTypeBits >> i & 1) || (g_mem_props.memoryTypes[i].propertyFlags & (own | not)) != own) continue;
+        if (in->allocationSize >= 32 << 20) LOGI("an image of %llu MiB goes to type %u, not %u", (unsigned long long)in->allocationSize >> 20, i, in->memoryTypeIndex);
+        in->memoryTypeIndex = i;
+        return;
+    }
+}
+static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
+    VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
+    chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
+    VkResult r = ((PFN_vkAllocateMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), in, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c),
+                                             (VkDeviceMemory *)(uintptr_t)SYSV_ARG3(c));
+    static uint64_t taken[VK_MAX_MEMORY_TYPES], total, reported;
+    if (r < 0) LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
+    else __atomic_fetch_add(&taken[in->memoryTypeIndex], in->allocationSize, __ATOMIC_RELAXED);
+    uint64_t now = r < 0 ? 0 : __atomic_add_fetch(&total, in->allocationSize, __ATOMIC_RELAXED), before = __atomic_load_n(&reported, __ATOMIC_RELAXED);
+    if (now > before + (128ull << 20) && __atomic_compare_exchange_n(&reported, &before, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        char text[256] = "";
+        size_t n = 0;
+        for (uint32_t i = 0; i < VK_MAX_MEMORY_TYPES && n < sizeof text - 32; i++)
+            if (taken[i]) n += (size_t)snprintf(text + n, sizeof text - n, " type %u: %llu MiB", i, (unsigned long long)taken[i] >> 20);
+        LOGI("graphics memory taken so far:%s", text);
+    }
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+#endif
+
 static void clamp_vk_mem_props(VkPhysicalDeviceMemoryProperties *props) {
+#ifndef __ANDROID__
+    if (props) log_mem_types(props);
+#endif
     if (!props) return;
     VkDeviceSize max_heap = 0;
     vk_get_vram_caps(&max_heap, NULL);
@@ -4424,7 +4515,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
                 prof_finish_and_dump();
                 __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
             }
-        } else if (st == 0 && frames >= 30 && (frames % 100) == 30) {
+        } else if (st == 0 && frames >= 30 && t_end >= g_prof_next_ns) {
+            g_prof_next_ns = t_end + 10000000000ULL;
             g_prof_reset_qp(g_prof_dev, g_prof_pool, 0, PROF_MAX_SLOTS);
             __atomic_store_n(&g_prof_slot, 0, __ATOMIC_RELAXED);
             __atomic_store_n(&g_prof_rec_cnt, 0, __ATOMIC_RELAXED);
@@ -4579,6 +4671,8 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_destroy, host_fn);
 #endif
 #ifndef __ANDROID__
+    } else if (strcmp(name, "vkAllocateMemory") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_custom_AllocateMemory, host_fn);
     } else if (strcmp(name, "vkCreateImageView") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImageView, host_fn);
 #endif

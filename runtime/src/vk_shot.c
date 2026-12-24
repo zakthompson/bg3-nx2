@@ -75,51 +75,69 @@ void bg3_shot_swapchain(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr 
     vkGetBufferMemoryRequirements(dev, g.buf, &req);
     VkPhysicalDeviceMemoryProperties mp;
     ((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(instance, "vkGetPhysicalDeviceMemoryProperties"))(pd, &mp);
-    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    uint32_t type = 0;
-    while (type < mp.memoryTypeCount && !((req.memoryTypeBits >> type & 1) && (mp.memoryTypes[type].propertyFlags & want) == want)) type++;
+    VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    uint32_t type;
+    for (int pass = 0; pass < 2; pass++, want &= ~(VkMemoryPropertyFlags)VK_MEMORY_PROPERTY_HOST_CACHED_BIT) { // cached is faster to read
+        type = 0;
+        while (type < mp.memoryTypeCount && !((req.memoryTypeBits >> type & 1) && (mp.memoryTypes[type].propertyFlags & want) == want)) type++;
+        if (type < mp.memoryTypeCount) break;
+    }
     VkMemoryAllocateInfo mi = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = type};
     if (type == mp.memoryTypeCount || vkAllocateMemory(dev, &mi, NULL, &g.mem) || vkBindBufferMemory(dev, g.buf, g.mem, 0) ||
         vkMapMemory(dev, g.mem, 0, VK_WHOLE_SIZE, 0, (void **)&g.pixels)) return;
     g.format = ci->imageFormat, g.w = ci->imageExtent.width, g.h = ci->imageExtent.height, g.sc = sc;
 }
 
+// Writing the file takes seconds on the console's card, so a thread does that. Until it is done there is no next picture.
+typedef struct { uint8_t head[54 + 2]; uint32_t pixel[]; } Bmp; // the file begins at head + 2
+static struct { Bmp *bmp; uint32_t w, h; VkFormat format; char path[512]; } g_file;
+static uint32_t g_writing;
+
+static void write_file(void *unused) {
+    (void)unused;
+    uint32_t *pixel = g_file.bmp->pixel;
+    size_t n = (size_t)g_file.w * g_file.h;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t p = pixel[i];
+        switch (g_file.format) { // BMP wants 0xXXRRGGBB
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32: p = (p >> 2 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 22 & 255); break;
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32: p = (p >> 22 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 2 & 255); break;
+        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: p = (p & 255) << 16 | (p & 0xff00) | (p >> 16 & 255); break;
+        default: break;
+        }
+        pixel[i] = p | 0xff000000;
+    }
+    FILE *f = fopen(g_file.path, "wb");
+    int ok = 0;
+    if (f) {
+        setvbuf(f, NULL, _IONBF, 0);
+        ok = fwrite(g_file.bmp->head + 2, 54 + n * 4, 1, f) == 1;
+        ok &= !fclose(f);
+    }
+    fprintf(stderr, "[shot] %s (%ux%u, format %d)%s\n", g_file.path, g_file.w, g_file.h, g_file.format, ok ? "" : ": couldn't write it");
+    free(g_file.bmp);
+    __atomic_store_n(&g_writing, 0, __ATOMIC_RELEASE);
+}
 static void save(void) {
     const char *dir = getenv("BG3_SHOT_DIR");
-    char path[512];
-    snprintf(path, sizeof path, "%s/shot-%03d.bmp", dir ? dir : ".", g.n++);
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
     uint32_t size = g.w * g.h * 4;
-    uint8_t head[54] = {'B', 'M'};
+    Bmp *bmp = malloc(sizeof *bmp + size);
+    if (!bmp) return;
+    snprintf(g_file.path, sizeof g_file.path, "%s/shot-%03d.bmp", dir ? dir : ".", g.n++);
+    uint8_t *head = memset(bmp->head, 0, sizeof bmp->head) + 2;
     const uint32_t file = size + 54, at = 54, info = 40, bits = 1 | 32u << 16;
     const int32_t h = -(int32_t)g.h; // top row first
-    memcpy(head + 2, &file, 4), memcpy(head + 10, &at, 4), memcpy(head + 14, &info, 4), memcpy(head + 18, &g.w, 4);
+    memcpy(head, "BM", 2), memcpy(head + 2, &file, 4), memcpy(head + 10, &at, 4), memcpy(head + 14, &info, 4), memcpy(head + 18, &g.w, 4);
     memcpy(head + 22, &h, 4), memcpy(head + 26, &bits, 4), memcpy(head + 34, &size, 4);
-    fwrite(head, 1, 54, f);
-    uint32_t *row = malloc(g.w * 4);
-    for (uint32_t y = 0; y < g.h; y++) {
-        const uint32_t *in = (const uint32_t *)g.pixels + (size_t)y * g.w;
-        for (uint32_t x = 0; x < g.w; x++) {
-            uint32_t p = in[x];
-            switch (g.format) { // BMP wants 0xXXRRGGBB
-            case VK_FORMAT_A2B10G10R10_UNORM_PACK32: p = (p >> 2 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 22 & 255); break;
-            case VK_FORMAT_A2R10G10B10_UNORM_PACK32: p = (p >> 22 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 2 & 255); break;
-            case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: p = (p & 255) << 16 | (p & 0xff00) | (p >> 16 & 255); break;
-            default: break;
-            }
-            row[x] = p | 0xff000000;
-        }
-        fwrite(row, 4, g.w, f);
-    }
-    free(row);
-    fclose(f);
-    fprintf(stderr, "[shot] %s (%ux%u, format %d)\n", path, g.w, g.h, g.format);
+    memcpy(bmp->pixel, g.pixels, size);
+    g_file.bmp = bmp, g_file.w = g.w, g_file.h = g.h, g_file.format = g.format;
+    __atomic_store_n(&g_writing, 1, __ATOMIC_RELEASE);
+    if (os_thread_start(write_file, NULL, 0x10000)) free(bmp), __atomic_store_n(&g_writing, 0, __ATOMIC_RELEASE);
 }
 
 int bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi) {
     uint64_t now = os_monotonic_ns();
-    if (!every_ns() || now < g.next || !pi || pi->swapchainCount != 1 || !g.sc || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8 ||
+    if (!every_ns() || now < g.next || __atomic_load_n(&g_writing, __ATOMIC_ACQUIRE) || !pi || pi->swapchainCount != 1 || !g.sc || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8 ||
         pi->pImageIndices[0] >= g.images_n) return 0;
     g.next = now + every_ns();
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};

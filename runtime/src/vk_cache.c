@@ -107,6 +107,15 @@ static void watch(void *unused) {
     }
 }
 
+void vk_cache_save(void) {
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < CACHES; i++) {
+        size_t n = 0;
+        if (g_kept[i].cache && g_get(g_kept[i].dev, g_kept[i].cache, &n, NULL) == VK_SUCCESS && n != g_kept[i].saved) save(&g_kept[i]);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
 int32_t vk_cache_create(SeCpu *c, void *host_fn) {
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
     VkPipelineCacheCreateInfo info = *(const VkPipelineCacheCreateInfo *)(uintptr_t)SYSV_ARG1(c);

@@ -286,4 +286,6 @@ void bg3_android_audio_shutdown(void);
 }
 #endif
 
+__attribute__((noreturn)) void bg3_exit(int code); /* ends the program, from any thread */
+
 #endif /* BG3_CPU_H */

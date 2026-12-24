@@ -9,33 +9,48 @@ extern volatile int g_bg3_should_quit;
 
 // ---- Controllers and the system. Every controller is the same player. Buttons go by their names, not their places, so
 // that A in the game's prompts is the button marked A.
-void plat_poll(void) {
-    static PadState state;
-    static bool ready;
-    static uint64_t next;
-    uint64_t now = os_monotonic_ns();
-    if (now < next) return;
-    next = now + 4000000;
-    if (!ready) {
-        ready = true;
-        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-        padInitializeAny(&state);
-        fprintf(stderr, "[pad] read by thread %d\n", os_tid());
-    }
-    if (!appletMainLoop()) g_bg3_should_quit = 1;
-    padUpdate(&state);
+//
+// They are read by a thread of their own, as the game asks only once per frame: a tap can be shorter than that.
+static void read_pad(PadState *state) {
+    padUpdate(state);
     static const struct { u64 from; int to; } map[] = {
         {HidNpadButton_A, PAD_A}, {HidNpadButton_B, PAD_B}, {HidNpadButton_X, PAD_X}, {HidNpadButton_Y, PAD_Y},
         {HidNpadButton_Minus, PAD_BACK}, {HidNpadButton_Plus, PAD_START}, {HidNpadButton_StickL, PAD_L3}, {HidNpadButton_StickR, PAD_R3},
         {HidNpadButton_L, PAD_L}, {HidNpadButton_R, PAD_R}, {HidNpadButton_Up, PAD_UP}, {HidNpadButton_Down, PAD_DOWN},
         {HidNpadButton_Left, PAD_LEFT}, {HidNpadButton_Right, PAD_RIGHT}};
-    u64 held = padGetButtons(&state);
-    HidAnalogStickState l = padGetStickPos(&state, 0), r = padGetStickPos(&state, 1);
+    u64 held = padGetButtons(state);
+    HidAnalogStickState l = padGetStickPos(state, 0), r = padGetStickPos(state, 1);
     Pad pad = {.axis = {(int16_t)l.x, (int16_t)-l.y, (int16_t)r.x, (int16_t)-r.y,
                         held & HidNpadButton_ZL ? 32767 : 0, held & HidNpadButton_ZR ? 32767 : 0}};
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (held & map[i].from) pad.buttons |= 1u << map[i].to;
     pad_update(&pad);
+}
+static void read_pads(void *unused) {
+    (void)unused;
+    PadState state;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeAny(&state);
+    for (;;) {
+        read_pad(&state);
+        os_sleep_ns(4000000);
+    }
+}
+void plat_poll(void) {
+    static Thread reader;
+    static bool started;
+    static uint64_t next;
+    if (!started) {
+        started = true;
+        // Above the game's threads, like the sound's: it has little to do.
+        Result rc = threadCreate(&reader, read_pads, NULL, NULL, 0x8000, 0x2B, -2);
+        if (R_SUCCEEDED(rc)) rc = threadStart(&reader);
+        if (R_FAILED(rc)) fprintf(stderr, "[pad] no thread to read it: 0x%x\n", rc);
+    }
+    uint64_t now = os_monotonic_ns();
+    if (now < next) return;
+    next = now + 4000000;
+    if (!appletMainLoop()) g_bg3_should_quit = 1;
 }
 
 // ---- Sound. The game writes into a ring; a thread of its own hands that to the system in small pieces.

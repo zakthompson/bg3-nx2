@@ -1,5 +1,5 @@
 // The console program. Each start makes a new folder sdmc:/bg3-nx2/logs/<number>, with everything it prints in bg3.txt and
-// a picture of the screen every 10 s.
+// a picture of the screen every 20 s.
 //
 //   sdmc:/bg3-nx2/game/bin, game/Data   the Linux version of the game
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
@@ -121,7 +121,8 @@ int main(void) {
     setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);
     setenv("MIMALLOC_PURGE_DELAY", "-1", 0);
     setenv("BG3_SHOT_DIR", logs, 0);
-    setenv("BG3_SHOT_EVERY", "10", 0);
+    setenv("BG3_VK_PROFILE", "2", 0); // for as long as the graphics chip is what holds it back
+    setenv("BG3_SHOT_EVERY", "20", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
@@ -136,7 +137,7 @@ int main(void) {
     fflush(stderr);
     fsync(STDERR_FILENO);
     if (failed) show_failure(text);
-    return r;
+    os_exit(r);
 }
 
 // Rust's precompiled `alloc` names this, though nothing unwinds.

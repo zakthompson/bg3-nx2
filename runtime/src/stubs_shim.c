@@ -33,12 +33,21 @@ static int32_t shim_SteamAPI_Init(SeCpu *c) {
     return sysv_ret(c, 0);
 }
 static int32_t shim_SteamAPI_RestartAppIfNecessary(SeCpu *c) { return sysv_ret(c, 0); }
-static int32_t shim_SteamAPI_IsSteamRunning(SeCpu *c) { return sysv_ret(c, 0); }
+/* The game starts with the controller's interface only on a Steam Deck. For that it asks, at this one place, whether Steam runs
+ * and then ISteamUtils::IsSteamRunningOnSteamDeck. Only there the answer is yes; for the rest of the game there is no Steam. */
+static int asked_at_start(SeCpu *c) {
+    uint64_t from = *(const uint64_t *)(uintptr_t)c->r[R_RSP];
+    return from >= 0x14335a7a5 && from <= 0x14335a7d3;
+}
+static int32_t shim_SteamAPI_IsSteamRunning(SeCpu *c) { return sysv_ret(c, (uint64_t)asked_at_start(c)); }
+static int32_t shim_on_steam_deck(SeCpu *c) { return sysv_ret(c, 1); }
+static uint64_t g_deck_methods[0x110 / 8 + 1], g_deck_utils = 0, g_deck_context = 0;
 static int32_t shim_SteamAPI_GetHSteamUser(SeCpu *c) { return sysv_ret(c, 0); }
 static int32_t shim_SteamInternal_CreateInterface(SeCpu *c) {
     return sysv_ret(c, (uint64_t)(uintptr_t)&g_steam_iface);
 }
 static int32_t shim_SteamInternal_ContextInit(SeCpu *c) {
+    if (asked_at_start(c)) return sysv_ret(c, (uint64_t)(uintptr_t)&g_deck_context);
     uint64_t *ctx = (uint64_t *)(uintptr_t)SYSV_ARG0(c);
     if (ctx) {
         /* ctx[0] = callback fn, ctx[1] = counter, ctx[2..] = pointers */
@@ -236,6 +245,8 @@ void bg3_register_stubs_shims(void) {
     bg3_register_trampoline("SteamInternal_CreateInterface", shim_SteamInternal_CreateInterface);
     bg3_register_trampoline("SteamInternal_FindOrCreateUserInterface", shim_SteamInternal_CreateInterface);
     bg3_register_trampoline("SteamInternal_ContextInit", shim_SteamInternal_ContextInit);
+    g_deck_methods[0x110 / 8] = bg3_register_trampoline("ISteamUtils::IsSteamRunningOnSteamDeck", shim_on_steam_deck);
+    g_deck_utils = (uint64_t)(uintptr_t)g_deck_methods, g_deck_context = (uint64_t)(uintptr_t)&g_deck_utils;
 
     /* NVSDK NGX */
     bg3_register_trampoline("NVSDK_NGX_VULKAN_Init", shim_ngx_unsupported);

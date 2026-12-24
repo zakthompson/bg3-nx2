@@ -37,6 +37,7 @@ uint64_t os_monotonic_ns(void);
 uint64_t os_realtime_ns(void); // since 1970
 
 // ---- Other
+__attribute__((noreturn)) void os_exit(int code); // the whole program, at once, from any thread
 void os_random(void *out, size_t size);
 int os_cpu_count(void);
 int bg3_cpus_for_game(void); // what the game is told

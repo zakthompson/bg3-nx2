@@ -12,6 +12,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3SDL", __VA_ARGS__)
 #else
 #include "../../platform/os/devices.h"
+#include "../../platform/os/events.h"
 #define LOGI(...) do { fprintf(stderr, "[sdl2] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #endif
 
@@ -85,11 +86,6 @@ typedef struct Bg3SDLEvent {
     uint8_t data[48];
 } Bg3SDLEvent;
 
-#define EVENT_Q_CAP 512
-static Bg3SDLEvent g_evq[EVENT_Q_CAP];
-static int g_evq_head = 0, g_evq_tail = 0;
-static pthread_mutex_t g_evq_lock = PTHREAD_MUTEX_INITIALIZER;
-
 static int g_win_w = 1280;
 static int g_win_h = 720;
 static int g_win_id = 1;
@@ -102,15 +98,7 @@ static int g_win_grab = 0;
 static char g_clipboard[4096] = "";
 static int g_controller_connected = 1; /* Expose virtual/hardware gamepad #0 by default */
 
-void bg3_sdl_push_event(const void *ev56) {
-    pthread_mutex_lock(&g_evq_lock);
-    int next = (g_evq_head + 1) % EVENT_Q_CAP;
-    if (next != g_evq_tail) {
-        memcpy(&g_evq[g_evq_head], ev56, sizeof(Bg3SDLEvent));
-        g_evq_head = next;
-    }
-    pthread_mutex_unlock(&g_evq_lock);
-}
+void bg3_sdl_push_event(const void *ev56) { events_push(ev56); }
 
 void bg3_sdl_set_window_size(int w, int h) {
     if (w > 0 && h > 0) {
@@ -304,9 +292,6 @@ static int32_t shim_SDL_GetWindowWMInfo(SeCpu *c) {
     return sysv_ret(c, 1); /* SDL_TRUE */
 }
 
-static uint32_t g_last_down_ts_btn[32] = {0};
-static uint32_t g_last_down_ts_key[256] = {0};
-
 static int32_t shim_SDL_PollEvent(SeCpu *c) {
     Bg3SDLEvent *out = (Bg3SDLEvent *)(uintptr_t)SYSV_ARG0(c);
     if (g_bg3_should_quit) {
@@ -319,45 +304,7 @@ static int32_t shim_SDL_PollEvent(SeCpu *c) {
 #ifndef __ANDROID__
     plat_poll();
 #endif
-    pthread_mutex_lock(&g_evq_lock);
-    if (g_evq_tail != g_evq_head) {
-        Bg3SDLEvent *ev = &g_evq[g_evq_tail];
-        /* Prevent same-frame DOWN+UP collapse (e.g. quick taps or adb input keyevent):
-         * if a BUTTONUP/KEYUP arrives within 20ms of its DOWN, hold it for the next frame. */
-        if (ev->type == 0x652u) { /* SDL_CONTROLLERBUTTONUP */
-            uint8_t btn = ev->data[4];
-            if (btn < 32 && g_last_down_ts_btn[btn] != 0) {
-                uint32_t dt = ev->timestamp - g_last_down_ts_btn[btn];
-                if (dt < 25) {
-                    g_last_down_ts_btn[btn] = 0; /* deliver on next PollEvent loop */
-                    pthread_mutex_unlock(&g_evq_lock);
-                    return sysv_ret(c, 0);
-                }
-            }
-        } else if (ev->type == 0x651u) { /* SDL_CONTROLLERBUTTONDOWN */
-            uint8_t btn = ev->data[4];
-            if (btn < 32) g_last_down_ts_btn[btn] = ev->timestamp ? ev->timestamp : 1;
-        } else if (ev->type == 0x301u) { /* SDL_KEYUP */
-            uint8_t sc = ev->data[8];
-            if (g_last_down_ts_key[sc] != 0) {
-                uint32_t dt = ev->timestamp - g_last_down_ts_key[sc];
-                if (dt < 25) {
-                    g_last_down_ts_key[sc] = 0;
-                    pthread_mutex_unlock(&g_evq_lock);
-                    return sysv_ret(c, 0);
-                }
-            }
-        } else if (ev->type == 0x300u) { /* SDL_KEYDOWN */
-            uint8_t sc = ev->data[8];
-            g_last_down_ts_key[sc] = ev->timestamp ? ev->timestamp : 1;
-        }
-        if (out) *out = *ev;
-        g_evq_tail = (g_evq_tail + 1) % EVENT_Q_CAP;
-        pthread_mutex_unlock(&g_evq_lock);
-        return sysv_ret(c, 1);
-    }
-    pthread_mutex_unlock(&g_evq_lock);
-    return sysv_ret(c, 0);
+    return sysv_ret(c, (uint64_t)events_pop(out));
 }
 
 static int32_t shim_SDL_GetMouseFocus(SeCpu *c) {

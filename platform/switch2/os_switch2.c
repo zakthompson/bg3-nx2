@@ -239,6 +239,16 @@ void os_thread_name(const char *name) { (void)name; }
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 
+// The system closes the program when it is asked to. Just ending would count as a crash and be shown as one; returning from
+// main isn't possible while the game's threads run.
+void os_exit(int code) {
+    (void)code;
+    appletUnlockExit();
+    if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0))) svcSleepThread(10000000000); // ISelfController::Exit
+    svcExitProcess();
+    __builtin_unreachable();
+}
+
 // ---- Clocks and the rest
 uint64_t os_monotonic_ns(void) { return armTicksToNs(armGetSystemTick()); }
 uint64_t os_realtime_ns(void) {

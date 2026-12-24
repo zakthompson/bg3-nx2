@@ -478,8 +478,9 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
         case 39: /* getpid */
             res = getpid();
             break;
-        case 60: /* exit */
         case 231: /* exit_group */
+            bg3_exit((int)a0);
+        case 60: /* exit */
             c->error = SE_TRAP;
             c->r[R_RAX] = a0;
             return SE_TRAP;
