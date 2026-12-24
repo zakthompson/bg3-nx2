@@ -21,3 +21,12 @@ third_party/
 
 # Local pre-release audit script
 scripts/audit-clean-tree.py
+
+# Switch 2 fork
+tools/env.local.sh
+*.nro
+*.nacp
+*.elf
+*.lsv
+__pycache__/
+platform/switch2/probe/build/
