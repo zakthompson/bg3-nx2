@@ -22,7 +22,10 @@ typedef struct Thread {
     uint32_t done, refs; // refs: the thread itself, and whoever may still join it
     int tid;
     char name[16];
+    Bg3ThreadState *ts;
 } Thread;
+
+void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp);
 
 static Thread g_main = {.refs = 2, .name = "main"};
 static __thread Thread *t_self;
@@ -30,11 +33,46 @@ static Thread *self(void) {
     if (!t_self) {
         t_self = &g_main;
         g_main.tid = os_tid();
+        g_main.ts = bg3_current_thread();
     }
     return t_self;
 }
+static Thread *g_threads[512]; // for the list below
+static void listed(Thread *t, int on) {
+    for (size_t i = 0; i < sizeof g_threads / sizeof *g_threads; i++) {
+        Thread *old = on ? NULL : t;
+        if (__atomic_compare_exchange_n(&g_threads[i], &old, on ? t : NULL, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+    }
+}
+// Where every thread is, for finding out why nothing happens. Safe enough for a debugging aid: nothing is stopped.
+void bg3_list_threads(void) {
+    for (int i = -1; i < (int)(sizeof g_threads / sizeof *g_threads); i++) {
+        Thread *t = i < 0 ? &g_main : g_threads[i];
+        if (!t || !t->ts) continue;
+        const char *import = bg3_tramp_name(t->ts->cpu.rip);
+        fprintf(stderr, "[threads] %-16s %6d  last call out %s\n", t->name, t->tid, import ? import : "unknown");
+        bg3_print_stack(t->ts, t->ts->cpu.r[R_RSP]);
+    }
+}
 static void release(Thread *t) {
     if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) free(t);
+}
+
+// Return addresses on a thread's stack, as far as they can be told from other numbers.
+void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp) {
+    const Bg3ElfImage *img = bg3_elf_get_image(0);
+    const uint64_t low = (uint64_t)(uintptr_t)ts->stack_mem, end = low + ts->stack_size;
+    if (!img || sp < low || sp >= end) return;
+    fprintf(stderr, "    stack:");
+    for (int found = 0; sp < end && found < 24; sp += 8) {
+        uint64_t v = *(const uint64_t *)(uintptr_t)sp;
+        if (v < img->base + 8 || v >= img->base + img->map_size) continue;
+        const uint8_t *p = (const uint8_t *)(uintptr_t)v;
+        if (p[-5] != 0xe8 && p[-2] != 0xff && p[-3] != 0xff && p[-6] != 0xff) continue; // not after a call
+        fprintf(stderr, " %llx", (unsigned long long)v);
+        found++;
+    }
+    fputc('\n', stderr);
 }
 
 // ---- Thread-specific values
@@ -94,9 +132,12 @@ static void entry(void *p) {
         finish(t, 0);
         return;
     }
+    t->ts = ts;
+    listed(t, 1);
     uint64_t r = bg3_call_guest(&ts->cpu, t->fn, t->arg, 0, 0, 0, 0, 0);
     if (ts->cpu.error) LOG("%s (%d) stopped with error %d at 0x%llx", t->name, t->tid, ts->cpu.error, (unsigned long long)ts->cpu.rip);
     run_dtors(&ts->cpu);
+    listed(t, 0);
     bg3_thread_destroy_state(ts);
     finish(t, r);
 }
@@ -142,6 +183,7 @@ static int32_t s_exit(SeCpu *c) {
     Bg3ThreadState *ts = bg3_current_thread();
     if (ts) {
         run_dtors(&ts->cpu);
+        listed(t, 0);
         bg3_thread_destroy_state(ts);
     }
     finish(t, result);

@@ -81,6 +81,7 @@ typedef struct lx_DIR lx_DIR;
 lx_DIR *lx_opendir(const char *path);
 struct lx_dirent *lx_readdir(lx_DIR *d);
 int lx_closedir(lx_DIR *d);
+ssize_t lx_getdents(int fd, void *buf, size_t n); // Linux's getdents64, for a folder opened with lx_open
 
 struct lx_pollfd { int fd; short events, revents; };
 struct lx_epoll_event { uint32_t events; uint64_t data; } __attribute__((packed));

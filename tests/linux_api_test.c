@@ -105,5 +105,26 @@ int main(void) {
     CHECK(!lx_stat(path, &st) && st.size == 13);
     remove(path);
     CHECK(!lx_fopen(path, "r") && errno == ENOENT);
+
+    // A folder, with a buffer that only holds an entry or two at a time.
+    char folder[] = "/tmp/bg3-nx2-test.XXXXXX", name[64];
+    CHECK(mkdtemp(folder));
+    for (int i = 0; i < 20; i++) snprintf(name, sizeof name, "%s/file-%d", folder, i), fclose(fopen(name, "w"));
+    int d = lx_open(folder, LX_O_DIRECTORY, 0), seen = 0;
+    CHECK(d >= 800 && !lx_fstat(d, &st) && (st.mode & 0170000) == 0040000);
+    CHECK(lx_getdents(d, buf, 8) == -1 && lx_errno(errno) == 22);
+    char some[70];
+    for (ssize_t n; (n = lx_getdents(d, some, sizeof some)) != 0;) {
+        CHECK(n > 0);
+        for (ssize_t at = 0; at < n;) {
+            struct lx_dirent *e = (void *)(some + at);
+            CHECK(e->reclen % 8 == 0 && e->reclen > 19);
+            if (!strncmp(e->name, "file-", 5)) seen |= 1 << atoi(e->name + 5);
+            at += e->reclen;
+        }
+    }
+    CHECK(seen == (1 << 20) - 1 && !lx_close(d) && lx_getdents(d, some, sizeof some) == -1);
+    for (int i = 0; i < 20; i++) snprintf(name, sizeof name, "%s/file-%d", folder, i), remove(name);
+    remove(folder);
     puts("ok");
 }

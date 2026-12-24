@@ -221,6 +221,8 @@ uint64_t bg3_register_trampoline(const char *name, Bg3HostHandler fn) {
 }
 
 uint64_t bg3_register_fast_trampoline(const char *name, Bg3HostHandler fn, const void *fast_sysv_fn) {
+    // For debugging: with every call out going the slow way, all registers are in SeCpu while it runs.
+    if (getenv("BG3_SLOW_CALLS")) fast_sysv_fn = NULL;
     pthread_mutex_lock(&g_tramp_lock);
     for (uint32_t i = 0; i < g_tramp_count; i++) {
         if (strcmp(g_tramps[i].name, name) == 0) {

@@ -277,35 +277,33 @@ static int32_t vk_thunk_CmdSetFragmentShadingRateKHR(SeCpu *c, void *ctx) {
     return sysv_ret_void(c);
 }
 
-/* Instance extension enumeration: advertise VK_KHR_xlib_surface, which the host lacks */
+/* What the game gets to see of the host's instance extensions: VK_KHR_xlib_surface in place of the host's own surface.
+ * Hidden: HDR colour spaces, which the game would pick by itself, and debug labels, which cost a call each. */
 static int32_t vk_custom_EnumerateInstanceExtensionProperties(SeCpu *c, void *ctx) {
     PFN_vkEnumerateInstanceExtensionProperties fn = (PFN_vkEnumerateInstanceExtensionProperties)ctx;
     const char *layer = (const char *)(uintptr_t)SYSV_ARG0(c);
     uint32_t *count = (uint32_t *)(uintptr_t)SYSV_ARG1(c);
     VkExtensionProperties *props = (VkExtensionProperties *)(uintptr_t)SYSV_ARG2(c);
-    if (!layer && count) {
-        if (!props) {
-            uint32_t n = 0;
-            VkResult r = fn(NULL, &n, NULL);
-            if (r == VK_SUCCESS) *count = n + 1; /* + VK_KHR_xlib_surface */
-            return sysv_ret(c, (uint64_t)(int64_t)r);
-        } else {
-            uint32_t cap = *count;
-            uint32_t n = cap > 0 ? cap - 1 : 0;
-            VkResult r = fn(NULL, &n, props);
-            if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && n < cap) {
-                memset(&props[n], 0, sizeof(props[n]));
-                snprintf(props[n].extensionName, VK_MAX_EXTENSION_NAME_SIZE, "VK_KHR_xlib_surface");
-                props[n].specVersion = 6;
-                *count = n + 1;
-            } else {
-                *count = n;
-            }
-            return sysv_ret(c, (uint64_t)(int64_t)r);
-        }
+    if (layer || !count) return sysv_ret(c, (uint64_t)(int64_t)fn(layer, count, props));
+    uint32_t n = 0, out = 0;
+    VkResult r = fn(NULL, &n, NULL);
+    VkExtensionProperties *all = calloc(n + 1, sizeof(*all));
+    if (r >= 0) r = fn(NULL, &n, all);
+    if (r < 0) {
+        free(all);
+        return sysv_ret(c, (uint64_t)(int64_t)r);
     }
-    VkResult r = fn(layer, count, props);
-    return sysv_ret(c, (uint64_t)(int64_t)r);
+    for (uint32_t i = 0; i < n; i++) {
+        if (strcmp(all[i].extensionName, "VK_EXT_swapchain_colorspace") && strcmp(all[i].extensionName, "VK_EXT_debug_utils")) all[out++] = all[i];
+    }
+    memset(&all[out], 0, sizeof(*all));
+    snprintf(all[out].extensionName, VK_MAX_EXTENSION_NAME_SIZE, "VK_KHR_xlib_surface");
+    all[out++].specVersion = 6;
+    uint32_t copy = props && *count < out ? *count : out;
+    if (props) memcpy(props, all, copy * sizeof(*all));
+    free(all);
+    *count = copy;
+    return sysv_ret(c, (uint64_t)(int64_t)(copy < out ? VK_INCOMPLETE : VK_SUCCESS));
 }
 
 /* Instance creation: swap VK_KHR_xlib_surface -> the host's own

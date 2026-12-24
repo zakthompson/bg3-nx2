@@ -20,6 +20,10 @@
 extern char **environ;
 extern char g_bg3_nxi_path[512];
 const char *bg3_thread_name(void);
+void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp);
+void bg3_list_threads(void);
+
+static void list(int sig) { (void)sig, bg3_list_threads(); } // kill -USR1
 
 // The game's code only works at 0x140000000, which is free when macOS doesn't randomise addresses.
 static int without_aslr(char **argv, int tries) {
@@ -53,22 +57,7 @@ static void crashed(int sig, siginfo_t *si, void *context) {
         const char *import = bg3_tramp_name(ts->cpu.rip);
         fprintf(stderr, "[crash] in host code (lr 0x%llx: game function 0x%llx); last import %s\n", lr, w64_jit_lookup_host_pc(lr, &off), import ? import : "unknown");
     }
-    // Return addresses on the game's stack, as far as they can be told from other numbers.
-    const Bg3ElfImage *img = bg3_elf_get_image(0);
-    uint64_t sp = fn ? h->__x[4] : ts ? ts->cpu.r[R_RSP] : 0;
-    if (sp && img && ts && sp >= (uint64_t)ts->stack_mem && sp < (uint64_t)ts->stack_mem + ts->stack_size) {
-        uint64_t end = (uint64_t)ts->stack_mem + ts->stack_size;
-        fprintf(stderr, "[crash] stack:");
-        for (int found = 0; sp < end && found < 24; sp += 8) {
-            uint64_t v = *(uint64_t *)sp;
-            if (v < img->base || v >= img->base + img->map_size) continue;
-            const uint8_t *p = (const uint8_t *)v;
-            if (p[-5] != 0xe8 && p[-2] != 0xff && p[-3] != 0xff && p[-6] != 0xff) continue; // not after a call
-            fprintf(stderr, " %llx", v);
-            found++;
-        }
-        fputc('\n', stderr);
-    }
+    if (ts) bg3_print_stack(ts, fn ? h->__x[4] : ts->cpu.r[R_RSP]);
     _exit(128 + sig);
 }
 
@@ -89,6 +78,7 @@ int main(int argc, char **argv) {
     struct sigaction sa = {.sa_sigaction = crashed, .sa_flags = SA_SIGINFO | SA_ONSTACK};
     const int fatal[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE};
     for (size_t i = 0; i < sizeof fatal / sizeof *fatal; i++) sigaction(fatal[i], &sa, NULL);
+    signal(SIGUSR1, list);
     struct rlimit files = {760, 760};
     setrlimit(RLIMIT_NOFILE, &files);
 

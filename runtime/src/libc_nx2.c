@@ -222,8 +222,10 @@ static int32_t s_syscall(SeCpu *c) {
     case 3: return ret(c, lx_close((int)a));
     case 4: return stat_path(c, (const char *)(uintptr_t)a, p);
     case 5: return ret(c, lx_fstat((int)a, p));
+    case 21: return ret(c, access((const char *)(uintptr_t)a, (int)b & ~1));
     case 186: return sysv_ret(c, (uint64_t)os_tid());
     case 202: return ret(c, lx_futex((uint32_t *)(uintptr_t)a, (int)b, (uint32_t)d, (const struct timespec *)(uintptr_t)e));
+    case 217: return ret(c, lx_getdents((int)a, p, d));
     case 257: return opened(c, p, (int)d, (int)e); // openat: only ever with the working folder or a full path
     case 318: os_random((void *)(uintptr_t)a, b); return sysv_ret(c, b);
     }

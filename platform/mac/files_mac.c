@@ -81,7 +81,16 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
         }
         if (flags & 0x10) h |= MAP_FIXED;
     }
-    void *p = mmap(at, len, prot & 3, h, fd, off);
+    void *p;
+    if (fd >= 0 && off % PAGE && !(flags & 0x10)) { // a place in the file that can't be mapped here: read it, as on the console
+        p = mmap(at, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        for (size_t done = 0; p != MAP_FAILED && done < len;) {
+            ssize_t n = pread(fd, (char *)p + done, len - done, off + (int64_t)done);
+            if (n <= 0) break;
+            done += (size_t)n;
+        }
+        if (p != MAP_FAILED && !(prot & PROT_WRITE)) mprotect(p, len, prot & 3);
+    } else p = mmap(at, len, prot & 3, h, fd, off);
     static int log = -1;
     if (log < 0) log = getenv("BG3_LOG_MEM") != NULL;
     if (log) fprintf(stderr, "[mem] mmap(%p, 0x%zx, prot %d, flags 0x%x, fd %d, 0x%llx) = %p\n", at, len, prot, flags, fd, off, p);

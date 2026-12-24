@@ -1,4 +1,4 @@
-// Descriptors that aren't files: pipes, socket pairs, eventfd, timerfd and epoll, all inside this process.
+// Descriptors that aren't files: open folders, and pipes, socket pairs, eventfd, timerfd and epoll inside this process.
 // They are for waking threads up, not for moving much data, so one lock covers them all.
 #include "linux_api.h"
 #include "os.h"
@@ -9,7 +9,7 @@
 
 enum { FIRST = 800, COUNT = 224 }; // fits in select()'s 1024
 enum { IN = 1, OUT = 4, ERR = 8, HUP = 16, NVAL = 32, ONESHOT = 1 << 30, EDGE = 1u << 31 };
-enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, EVENT, TIMER, EPOLL };
+enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, EVENT, TIMER, EPOLL, FOLDER };
 #define EFD_SEMAPHORE 1
 
 typedef struct { uint8_t *data; size_t head, used, cap; int readers, writers; } Buf;
@@ -23,6 +23,9 @@ typedef struct {
     int clock;
     Watch *watch;
     int watches;
+    lx_DIR *dir;
+    struct lx_dirent *held; // read, but didn't fit in the caller's buffer
+    struct lx_stat st;
 } Fd;
 
 static Fd g_fd[COUNT];
@@ -194,6 +197,8 @@ int lx_close(int fd) {
     Fd *f = get(fd);
     if (f) {
         Buf *in = f->in, *out = f->out;
+        if (f->dir) lx_closedir(f->dir);
+        f->dir = NULL;
         free(f->watch);
         f->kind = FREE;
         f->in = f->out = NULL;
@@ -228,6 +233,13 @@ int lx_ftruncate(int fd, int64_t size) { return fd < FIRST ? lx_file_ftruncate(f
 int lx_fdatasync(int fd) { return fd < FIRST ? lx_file_sync(fd) : fail(EINVAL); }
 int lx_fstat(int fd, struct lx_stat *st) {
     if (fd < FIRST) return lx_file_stat(fd, st);
+    gm_lock(&g_lock);
+    Fd *f = get(fd);
+    int folder = f && f->kind == FOLDER;
+    if (folder) *st = f->st;
+    gm_unlock(&g_lock);
+    if (!f) return fail(EBADF);
+    if (folder) return 0;
     memset(st, 0, sizeof *st);
     st->mode = 0010600; // a FIFO
     st->nlink = 1;
@@ -236,12 +248,43 @@ int lx_fstat(int fd, struct lx_stat *st) {
 }
 int lx_open(const char *path, int flags, int mode) {
     if (!path) return fail(EFAULT);
+    struct lx_stat st;
+    if ((flags & LX_O_DIRECTORY || !(flags & (LX_O_ACCMODE | LX_O_CREAT))) && lx_stat(path, &st) == 0 && (st.mode & 0170000) == 0040000) {
+        lx_DIR *d = lx_opendir(path);
+        if (!d) return -1;
+        gm_lock(&g_lock);
+        int fd = add(FOLDER, 0);
+        if (fd >= 0) get(fd)->dir = d, get(fd)->st = st;
+        else lx_closedir(d);
+        gm_unlock(&g_lock);
+        return fd;
+    }
     int fd = lx_file_open(path, flags, mode);
     if (fd >= FIRST) {
         lx_file_close(fd);
         return fail(EMFILE);
     }
     return fd;
+}
+ssize_t lx_getdents(int fd, void *buf, size_t n) {
+    ssize_t done = 0;
+    gm_lock(&g_lock);
+    Fd *f = get(fd);
+    if (!f || f->kind != FOLDER) done = fail(f ? ENOTDIR : EBADF);
+    else for (;;) {
+        struct lx_dirent *e = f->held ? f->held : lx_readdir(f->dir);
+        f->held = e;
+        if (!e) break;
+        if ((size_t)done + e->reclen > n) {
+            if (!done) done = fail(EINVAL);
+            break;
+        }
+        memcpy((char *)buf + done, e, e->reclen);
+        done += e->reclen;
+        f->held = NULL;
+    }
+    gm_unlock(&g_lock);
+    return done;
 }
 ssize_t lx_writev(int fd, const struct lx_iovec *v, int n) {
     ssize_t total = 0;
