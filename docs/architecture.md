@@ -66,6 +66,17 @@ table, which also covers functions with another calling convention. The addresse
 
 Crash reports look at the bytes before a return address and read them from the file (`bg3_elf_read_code`).
 
+### Reading the archives
+
+Linux keeps recently read files in memory; the console doesn't, and the game relies on it. For each small tile of a virtual
+texture it reads the 1 MB block around it, and comes back to the same hundred or so blocks up to 150 times. It also maps
+some 46,000 small files inside the archives, which on the console are reads. `platform/os/archive_cache.c` keeps 160 MB of the
+archives in 1 MB slots, filled whole for texture blocks and in parts of 128 KB otherwise. Larger reads go straight to the
+card. It gives memory back when little is free. What it does is in the console's log every 15 seconds.
+
+`BG3_CARD_MBPS=90 tools/run_mac.sh 100` imitates an SD card of that speed. The first menu then appears after about 40 s, and
+after more than 60 s without the cache (`BG3_CACHE_MB=0`).
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore

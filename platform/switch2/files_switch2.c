@@ -1,5 +1,6 @@
 // Files on the SD card. They go straight to the file service, which takes a position with each read: the game reads its
 // archives from many threads at once, and the C library's files would make them wait for each other.
+#include "../os/archive_cache.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
 #include <stdio.h>
@@ -10,13 +11,13 @@
 #include <unistd.h>
 
 enum { FIRST = 3, COUNT = 512 };
-typedef struct { FsFile f; int64_t at; int flags, used, shared; struct lx_stat st; } File;
+typedef struct { FsFile f; int64_t at; int flags, used, shared; struct lx_stat st; int cached; } File; // cached: archive_id + 1
 static File g_file[COUNT];
 static Mutex g_lock;
 
 // The game opens its archives again for every piece it maps, thousands of times a minute, and each opening takes the
 // file service several calls. So archives stay open, and every descriptor for one uses the same file.
-typedef struct { char *path; FsFile f; struct lx_stat st; } Archive;
+typedef struct { char *path; FsFile f; struct lx_stat st; int id; } Archive;
 static Archive g_archive[128];
 static int g_archives;
 static Mutex g_archive_lock;
@@ -42,6 +43,7 @@ static const Archive *open_archive(const char *path) {
         FsFileSystem *fs;
         if (lx_stat(path, &a.st) == 0 && fsdevTranslatePath(path, &fs, native) == 0 &&
             R_SUCCEEDED(fsFsOpenFile(fs, native, FsOpenMode_Read, &a.f))) {
+            a.id = archive_id(path);
             if ((a.path = strdup(path))) {
                 g_archive[g_archives] = a;
                 found = &g_archive[g_archives];
@@ -79,7 +81,7 @@ int lx_file_open(const char *path, int flags, int mode) {
     (void)mode;
     if (is_archive(path) && (flags & LX_O_ACCMODE) == 0) {
         const Archive *a = open_archive(path);
-        if (a) return add((File){.f = a->f, .flags = flags, .used = 1, .shared = 1, .st = a->st});
+        if (a) return add((File){.f = a->f, .flags = flags, .used = 1, .shared = 1, .st = a->st, .cached = a->id + 1});
     }
     struct lx_stat st;
     int there = lx_stat(path, &st) == 0;
@@ -114,11 +116,14 @@ int lx_file_close(int fd) {
     __atomic_store_n(&f->used, 0, __ATOMIC_RELEASE);
     return 0;
 }
+static ssize_t from_file(void *file, void *buf, size_t n, int64_t off) {
+    u64 got = 0;
+    return R_FAILED(fsFileRead(file, off, buf, n, FsReadOption_None, &got)) ? fail(EIO) : (ssize_t)got;
+}
 ssize_t lx_file_pread(int fd, void *buf, size_t n, int64_t off) {
     File *f = get(fd);
     if (!f) return -1;
-    u64 got = 0;
-    return R_FAILED(fsFileRead(&f->f, off, buf, n, FsReadOption_None, &got)) ? fail(EIO) : (ssize_t)got;
+    return f->cached ? archive_read(f->cached - 1, f->st.size, from_file, &f->f, buf, n, off) : from_file(&f->f, buf, n, off);
 }
 ssize_t lx_file_read(int fd, void *buf, size_t n) {
     File *f = get(fd);

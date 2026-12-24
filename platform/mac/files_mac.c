@@ -1,4 +1,5 @@
 // Files and memory for the Mac test harness, straight from macOS.
+#include "../os/archive_cache.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
 #include <stdio.h>
@@ -18,8 +19,13 @@
 #undef MADV_DONTNEED
 #undef MADV_FREE
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+
+// Archives are read as on the console, though macOS has a cache of its own.
+enum { OPEN = 1024 };
+static struct { int id; int64_t size; } g_archive[OPEN];
 
 int lx_file_open(const char *path, int f, int mode) {
     int h = f & 3;
@@ -30,12 +36,42 @@ int lx_file_open(const char *path, int f, int mode) {
     if (f & LX_O_NONBLOCK) h |= O_NONBLOCK;
     if (f & LX_O_DIRECTORY) h |= O_DIRECTORY;
     if (f & LX_O_CLOEXEC) h |= O_CLOEXEC;
-    return open(path, h, mode);
+    int fd = open(path, h, mode), id = h & 3 ? -1 : archive_id(path);
+    if (fd >= 0 && fd < OPEN && id >= 0) g_archive[fd].size = lseek(fd, 0, SEEK_END), lseek(fd, 0, SEEK_SET), g_archive[fd].id = id + 1;
+    return fd;
 }
-int lx_file_close(int fd) { return close(fd); }
-ssize_t lx_file_read(int fd, void *buf, size_t n) { return read(fd, buf, n); }
+int lx_file_close(int fd) {
+    if (fd >= 0 && fd < OPEN) g_archive[fd].id = 0;
+    return close(fd);
+}
+// With BG3_CARD_MBPS it imitates an SD card of that speed: one read at a time, each taking 0.4 ms and the transfer.
+static ssize_t from_file(void *file, void *buf, size_t n, int64_t off) {
+    static int speed = -1;
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t card; // when it is done with everything so far
+    if (speed < 0) speed = getenv("BG3_CARD_MBPS") ? atoi(getenv("BG3_CARD_MBPS")) : 0;
+    ssize_t r = pread((int)(intptr_t)file, buf, n, off);
+    if (!speed || r <= 0) return r;
+    pthread_mutex_lock(&one);
+    uint64_t now = os_monotonic_ns();
+    card = (card > now ? card : now) + 400000 + (uint64_t)r * 1000 / (uint64_t)speed;
+    uint64_t done = card;
+    pthread_mutex_unlock(&one);
+    os_sleep_ns(done - now);
+    return r;
+}
+ssize_t lx_file_pread(int fd, void *buf, size_t n, int64_t off) {
+    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return pread(fd, buf, n, off);
+    return archive_read(g_archive[fd].id - 1, g_archive[fd].size, from_file, (void *)(intptr_t)fd, buf, n, off);
+}
+ssize_t lx_file_read(int fd, void *buf, size_t n) {
+    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return read(fd, buf, n);
+    int64_t at = lseek(fd, 0, SEEK_CUR);
+    ssize_t r = lx_file_pread(fd, buf, n, at);
+    if (r > 0) lseek(fd, at + r, SEEK_SET);
+    return r;
+}
 ssize_t lx_file_write(int fd, const void *buf, size_t n) { return write(fd, buf, n); }
-ssize_t lx_file_pread(int fd, void *buf, size_t n, int64_t off) { return pread(fd, buf, n, off); }
 int64_t lx_file_lseek(int fd, int64_t off, int whence) { return lseek(fd, off, whence); }
 int lx_file_ftruncate(int fd, int64_t size) { return ftruncate(fd, size); }
 int lx_file_sync(int fd) { return fsync(fd); }
@@ -85,7 +121,7 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     if (fd >= 0 && off % PAGE && !(flags & 0x10)) { // a place in the file that can't be mapped here: read it, as on the console
         p = mmap(at, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         for (size_t done = 0; p != MAP_FAILED && done < len;) {
-            ssize_t n = pread(fd, (char *)p + done, len - done, off + (int64_t)done);
+            ssize_t n = lx_file_pread(fd, (char *)p + done, len - done, off + (int64_t)done);
             if (n <= 0) break;
             done += (size_t)n;
         }

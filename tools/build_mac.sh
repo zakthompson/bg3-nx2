@@ -8,7 +8,7 @@ source tools/caps.sh
 out="$BG3NX_FAST/build/mac"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-apple-darwin >&2
-sources=(platform/mac/{main,os_mac,files_mac,vulkan_mac,devices_mac}.c platform/os/{sync,fds,linux_misc,stdio,pad}.c
+sources=(platform/mac/{main,os_mac,files_mac,vulkan_mac,devices_mac}.c platform/os/{sync,fds,linux_misc,stdio,archive_cache,pad}.c
   runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_cache,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
 objects=()
 for s in "${sources[@]}"; do

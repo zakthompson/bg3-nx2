@@ -3,6 +3,7 @@
 //
 //   bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments for the game]
 #include "bg3_cpu.h"
+#include "../os/archive_cache.h"
 #include "../os/os.h"
 #include <errno.h>
 #include <mach-o/dyld.h>
@@ -23,7 +24,13 @@ const char *bg3_thread_name(void);
 void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp);
 void bg3_list_threads(void);
 
-static void list(int sig) { (void)sig, bg3_list_threads(); } // kill -USR1
+static void list(int sig) { // kill -USR1
+    (void)sig;
+    char text[256];
+    archive_report(text, sizeof text);
+    fprintf(stderr, "[files] %s\n", text);
+    bg3_list_threads();
+}
 
 // The game's code only works at 0x140000000, which is free when macOS doesn't randomise addresses.
 static int without_aslr(char **argv, int tries) {
