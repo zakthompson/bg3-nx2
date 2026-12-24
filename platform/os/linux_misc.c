@@ -64,11 +64,25 @@ const char *lx_strerror(int e) {
 // ---- Files by name
 #ifdef __SWITCH__
 int plat_known_file(const char *path, struct lx_stat *out);
+#else
+// So that the Mac doesn't hide what the console lacks: the game's first start there ended over /dev/urandom.
+int plat_not_on_console(const char *path) {
+    static const char *const no[] = {"/dev", "/proc", "/sys", "/etc", "/usr"};
+    for (size_t i = 0; i < sizeof no / sizeof *no; i++) {
+        size_t n = strlen(no[i]);
+        if (strncmp(path, no[i], n) || (path[n] && path[n] != '/')) continue;
+        errno = ENOENT;
+        return 1;
+    }
+    return 0;
+}
 #endif
 int lx_stat(const char *path, struct lx_stat *out) {
     struct stat st;
 #ifdef __SWITCH__
     if (plat_known_file(path, out)) return 0;
+#else
+    if (plat_not_on_console(path)) return -1;
 #endif
     if (stat(path, &st)) return -1;
     memset(out, 0, sizeof *out);
@@ -87,6 +101,9 @@ int lx_stat(const char *path, struct lx_stat *out) {
 }
 struct lx_DIR { DIR *host; int64_t n; struct lx_dirent entry; };
 lx_DIR *lx_opendir(const char *path) {
+#ifndef __SWITCH__
+    if (plat_not_on_console(path)) return NULL;
+#endif
     DIR *h = opendir(path);
     if (!h) return NULL;
     lx_DIR *d = calloc(1, sizeof *d);

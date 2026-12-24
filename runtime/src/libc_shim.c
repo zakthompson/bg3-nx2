@@ -837,6 +837,12 @@ static int32_t shim___xpg_strerror_r(SeCpu *c) {
     if (buf && len > 0) snprintf(buf, len, "%s", GUEST_STRERROR(errnum));
     return sysv_ret(c, 0);
 }
+/* GNU's returns the text. */
+static int32_t shim_strerror_r(SeCpu *c) {
+    const char *text = GUEST_STRERROR((int)SYSV_ARG0(c));
+    shim___xpg_strerror_r(c);
+    return sysv_ret(c, SYSV_ARG1(c) && SYSV_ARG2(c) ? SYSV_ARG1(c) : (uint64_t)(uintptr_t)text);
+}
 static int32_t shim_strsignal(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strsignal((int)SYSV_ARG0(c))); }
 /* The guest has its own errno, and C++'s stoi, stof and stream input look there for ERANGE.
  * macOS also sets EINVAL when there is no number, which Linux doesn't. */
@@ -1959,7 +1965,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("strtok", shim_strtok);
     bg3_register_trampoline("strtok_r", shim_strtok_r);
     bg3_register_trampoline("strerror", shim_strerror);
-    bg3_register_trampoline("strerror_r", shim___xpg_strerror_r);
+    bg3_register_trampoline("strerror_r", shim_strerror_r);
     bg3_register_trampoline("__xpg_strerror_r", shim___xpg_strerror_r);
     bg3_register_trampoline("strsignal", shim_strsignal);
     bg3_register_trampoline("strtol", shim_strtol);

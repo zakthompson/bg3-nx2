@@ -22,6 +22,8 @@ extern char g_bg3_nxi_path[512];
 const char *bg3_thread_name(void);
 void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp);
 u32 __nx_applet_exit_mode = 0;
+// The loader stays attached as a debugger, and by default a fault then ends the program without the handler below.
+u32 __nx_exception_ignoredebug = 1;
 alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
 

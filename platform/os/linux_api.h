@@ -14,6 +14,9 @@
 
 int lx_errno(int host);
 const char *lx_strerror(int linux_errno);
+#ifndef __SWITCH__
+int plat_not_on_console(const char *path); // sets errno
+#endif
 
 // ---- Memory
 #define PROT_NONE 0

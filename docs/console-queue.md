@@ -9,6 +9,11 @@ now says why on the screen; + closes it.
 The first two starts (2026-12-24, logs 1 and 2) ended at once: the console's allocator refused the first large block. See
 "Memory on the console" in `architecture.md`.
 
+The third (log 3) got into the game's own `main`: all code loaded in half a second and ran. It crashed because the console
+has no `/dev/urandom`, and because our `strerror_r` returned nothing for the error text. The Mac had hidden the first; it
+now refuses system folders as the console does. The crash handler didn't run, as the loader is attached as a debugger
+(`__nx_exception_ignoredebug`). From now on a crash should be in the log with its place.
+
 - Expected at best: the NVIDIA logo, then the loading screen with "Generating shader cache" and a percentage. It has never
   run on the console, so a black screen or a crash is just as useful.
 - Making the shader cache can take long the first time. If the percentage still rises, leave it. It is saved about 20 s

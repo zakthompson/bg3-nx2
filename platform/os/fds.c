@@ -1,4 +1,4 @@
-// Descriptors that aren't files: open folders, and pipes, socket pairs, UDP sockets, eventfd, timerfd and epoll inside this
+// Descriptors that aren't files: open folders, /dev/urandom, and pipes, socket pairs, UDP sockets, eventfd, timerfd and epoll inside this
 // process.
 // They are for waking threads up, not for moving much data, so one lock covers them all.
 #include "linux_api.h"
@@ -10,7 +10,7 @@
 
 enum { FIRST = 800, COUNT = 224 }; // fits in select()'s 1024
 enum { IN = 1, OUT = 4, ERR = 8, HUP = 16, NVAL = 32, ONESHOT = 1 << 30, EDGE = 1u << 31 };
-enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, SOCKET, EVENT, TIMER, EPOLL, FOLDER };
+enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, SOCKET, EVENT, TIMER, EPOLL, FOLDER, RANDOM };
 #define EFD_SEMAPHORE 1
 
 typedef struct { uint8_t *data; size_t head, used, cap; int readers, writers; } Buf;
@@ -96,6 +96,7 @@ static uint32_t ready(int fd, uint64_t now) {
         if (f->in) r |= (f->in->used ? IN : 0) | (f->in->writers ? 0 : HUP | (f->kind == PAIR ? IN : 0));
         if (f->out) r |= f->out->readers ? (f->out->used < f->out->cap ? OUT : 0) : ERR;
         break;
+    case RANDOM: r = IN; break;
     case SOCKET: r = OUT | (f->first || f->shut & 1 ? IN : 0); break;
     case EVENT: r = (f->value ? IN : 0) | (f->value < UINT64_MAX - 1 ? OUT : 0); break;
     case TIMER: r = expired(f, now) ? IN : 0; break;
@@ -136,6 +137,7 @@ static ssize_t receive(Fd *f, uint8_t *buf, size_t n, int peek, size_t *size, ui
     return (ssize_t)n;
 }
 static ssize_t vread(Fd *f, uint8_t *buf, size_t n) {
+    if (f->kind == RANDOM) return os_random(buf, n), (ssize_t)n;
     if (f->kind == SOCKET) return receive(f, buf, n, 0, NULL, NULL);
     if (f->kind == EVENT || f->kind == TIMER) {
         if (n < 8) return fail(EINVAL);
@@ -278,6 +280,12 @@ int lx_fstat(int fd, struct lx_stat *st) {
 }
 int lx_open(const char *path, int flags, int mode) {
     if (!path) return fail(EFAULT);
+    if (!strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random")) { // C++'s random_device throws without it
+        gm_lock(&g_lock);
+        int fd = add(RANDOM, 0);
+        gm_unlock(&g_lock);
+        return fd;
+    }
     struct lx_stat st;
     if ((flags & LX_O_DIRECTORY || !(flags & (LX_O_ACCMODE | LX_O_CREAT))) && lx_stat(path, &st) == 0 && (st.mode & 0170000) == 0040000) {
         lx_DIR *d = lx_opendir(path);

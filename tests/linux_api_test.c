@@ -80,6 +80,14 @@ static void text(uint32_t c, const char *utf8) {
 }
 
 int main(void) {
+    // C++'s random_device reads this. The console has no such file, nor anything else outside the SD card.
+    unsigned char r1[64] = {0}, r2[64] = {0}, none[64] = {0};
+    int rnd = lx_open("/dev/urandom", 0, 0);
+    struct lx_pollfd rp = {rnd, 1, 0};
+    CHECK(rnd >= 0 && lx_read(rnd, r1, 64) == 64 && lx_read(rnd, r2, 64) == 64 && memcmp(r1, r2, 64) && memcmp(r1, none, 64));
+    CHECK(lx_poll(&rp, 1, 0) == 1 && !lx_close(rnd) && lx_read(rnd, r1, 4) == -1);
+    struct lx_stat no;
+    CHECK(lx_open("/proc/self/status", 0, 0) == -1 && lx_errno(errno) == 2 && lx_stat("/etc", &no) == -1 && !lx_opendir("/usr/share"));
     // An event wakes epoll, once per write when edge-triggered.
     ev = lx_eventfd(0, LX_O_NONBLOCK);
     int ep = lx_epoll_create(0);

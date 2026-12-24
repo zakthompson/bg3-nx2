@@ -37,6 +37,7 @@
 #define LX_FUTEX(...) syscall(SYS_futex, __VA_ARGS__)
 #endif
 
+const char *bg3_thread_name(void);
 static __thread Bg3ThreadState *tls_current = NULL;
 
 Bg3ThreadState *bg3_current_thread(void) {
@@ -316,7 +317,14 @@ uint64_t bg3_lookup_or_register_import(const char *sym_name) {
     return va;
 }
 
+// For debugging: BG3_TRACE_CALLS=1 prints every call out, with the thread it is on. Very slow.
+static int trace_calls(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("BG3_TRACE_CALLS") != NULL;
+    return on;
+}
 void bg3_sync_trampolines_to_jit(void) {
+    if (trace_calls()) return; // then they all come through bg3_dispatch
     pthread_mutex_lock(&g_tramp_lock);
     uint32_t count = 0;
     uint32_t fast_count = 0;
@@ -357,6 +365,8 @@ int32_t bg3_dispatch(SeCpu *c, uint64_t target) {
             uint32_t idx = (uint32_t)(diff / BG3_TRAMP_STRIDE);
             if (idx < g_tramp_count) {
                 TrampEntry *e = &g_tramps[idx];
+                if (trace_calls()) fprintf(stderr, "[call] %s %s(0x%llx, 0x%llx, 0x%llx)\n", bg3_thread_name(), e->name, (unsigned long long)SYSV_ARG0(c),
+                                           (unsigned long long)SYSV_ARG1(c), (unsigned long long)SYSV_ARG2(c));
                 if (e->fn) return e->fn(c);
                 if (e->fn_ctx) return e->fn_ctx(c, e->ctx);
             }

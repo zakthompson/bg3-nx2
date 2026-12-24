@@ -28,6 +28,7 @@ enum { OPEN = 1024 };
 static struct { int id; int64_t size; } g_archive[OPEN];
 
 int lx_file_open(const char *path, int f, int mode) {
+    if (plat_not_on_console(path)) return -1;
     int h = f & 3;
     if (f & LX_O_CREAT) h |= O_CREAT;
     if (f & LX_O_EXCL) h |= O_EXCL;
