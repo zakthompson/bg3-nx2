@@ -15,13 +15,21 @@ pub struct JumpTable {
     pub guessed: bool,
 }
 
-/// The addresses that `lea reg, [rip + x]` takes in the module: where tables, among other things, begin. Found by
-/// looking for the instruction's bytes, so a few may be wrong.
+/// The addresses that `lea reg, [rip + x]` takes in the module's functions: where tables, among other things, begin.
 pub fn referenced(pe: &MappedPe) -> Vec<u64> {
-    let code = pe.slice_from(pe.code_lo, (pe.code_hi - pe.code_lo) as usize).unwrap_or(&[]);
-    let mut out: Vec<u64> = code.windows(7).enumerate().filter(|(_, b)| b[0] & 0xfb == 0x48 && b[1] == 0x8d && b[2] & 0xc7 == 5)
-        .map(|(i, b)| (pe.code_lo + i as u64 + 7).wrapping_add(i32::from_le_bytes(b[3..7].try_into().unwrap()) as i64 as u64))
-        .filter(|a| a % 4 == 0 && !pe.contains_code(*a)).collect();
+    let mut out = Vec::new();
+    let mut ins = Instruction::default();
+    for &(lo, hi) in &pe.pdata {
+        let Some(code) = pe.slice_from(lo, (hi - lo) as usize) else { continue };
+        let mut decoder = iced_x86::Decoder::with_ip(64, code, lo, iced_x86::DecoderOptions::NONE);
+        while decoder.can_decode() {
+            decoder.decode_out(&mut ins);
+            if ins.mnemonic() == Mnemonic::Lea && ins.is_ip_rel_memory_operand() {
+                out.push(ins.ip_rel_memory_address());
+            }
+        }
+    }
+    out.retain(|a| a % 4 == 0 && !pe.contains_code(*a));
     out.sort_unstable();
     out.dedup();
     out
@@ -329,7 +337,8 @@ fn read(pe: &MappedPe, f: &DecodedFunction, base: u64, count: Option<u64>, refer
     }
     let next = referenced.get(referenced.partition_point(|&a| a <= base)).map_or(MOST, |a| ((a - base) / 4).min(MOST));
     let possible = |t: u64| {
-        t >= f.bound_lo && t < f.bound_hi
+        // The very end stands for cases that the compiler knows can't happen.
+        t == f.bound_hi || t >= f.bound_lo && t < f.bound_hi
             && f.instructions.range(..t).next_back().is_none_or(|(_, i)| i.next_ip() <= t || f.instructions.contains_key(&t))
     };
     let mut out = Vec::new();

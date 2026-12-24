@@ -299,6 +299,17 @@ fn compile_modules_aot(
         let pe = unsafe { MappedPe::from_memory(m.base, m.image.as_ptr(), m.image.len()) };
 
         let referenced = jump_tables::referenced(&pe);
+        // BG3_AOT_EXPLAIN=<address>: only say what becomes of the jump tables of the function there.
+        if let Some(va) = std::env::var("BG3_AOT_EXPLAIN").ok().and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+            if pe.contains_code(va) {
+                let mut d = decode_function(&pe, va, 0).map_err(|e| format!("{e:?}"))?;
+                eprintln!("function 0x{va:x}, 0x{:x}..0x{:x}, {} instructions", d.bound_lo, d.bound_hi, d.instructions.len());
+                let unknown = jump_tables::resolve(&pe, &mut d, &referenced, &|_| None);
+                eprintln!("{:x?}\nnot worked out: {unknown:x?}; now {} instructions", d.jump_tables, d.instructions.len());
+                std::process::exit(0);
+            }
+            continue;
+        }
         let mut entries: BTreeSet<u64> = m
             .seeds
             .iter()

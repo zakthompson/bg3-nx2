@@ -364,6 +364,9 @@ int32_t bg3_dispatch(SeCpu *c, uint64_t target) {
          (unsigned long long)target, (unsigned long long)c->rip, (unsigned long long)c->r[R_RSP]);
     c->rip = target;
     c->error = SE_TARGET;
+#ifndef __ANDROID__
+    abort(); // the crash handler says where it came from; going on would only hide it
+#endif
     return SE_TARGET;
 }
 
