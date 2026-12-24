@@ -7,10 +7,11 @@ use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-pub const CODE_TABLE_SLOTS: usize = 1 << 19; // 524,288 slots (8 MiB — fits inside Snapdragon 8 Elite 12 MiB L2; 31.5% load at 165k funcs, 99.9%+ hit in probes 0..3!)
+pub const CODE_TABLE_SLOTS: usize = 1 << CODE_TABLE_BITS; // 16 MiB. The game's 375,599 functions fill 36%; 2^19 would push 10,587 of them into the locked fallback map
+const CODE_TABLE_BITS: u32 = 20;
 pub const CODE_TABLE_MASK: usize = CODE_TABLE_SLOTS - 1;
 pub const CODE_TABLE_HASH_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
-pub const CODE_TABLE_HASH_SHIFT: u32 = 45;
+pub const CODE_TABLE_HASH_SHIFT: u32 = 64 - CODE_TABLE_BITS;
 /// Extra trailing linear-probe slots so `slots[h + 0..8]` NEVER wraps or bounds-faults in ARM64 inline probe!
 pub const CODE_TABLE_PROBE_PAD: usize = 8;
 
@@ -360,7 +361,15 @@ impl WxArena {
 
 #[inline]
 fn clear_icache(start: *const u8, len: usize) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    unsafe {
+        // macOS traps EL0 reads of CTR_EL0.
+        extern "C" {
+            fn sys_icache_invalidate(start: *const core::ffi::c_void, len: usize);
+        }
+        sys_icache_invalidate(start as *const _, len);
+    }
+    #[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
     unsafe {
         // Explicit ARMv8 D-cache clean to PoU + I-cache invalidate to PoU.
         // Works on all Android ARM64 kernels without needing libgcc __clear_cache.

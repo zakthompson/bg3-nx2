@@ -902,6 +902,7 @@ impl Arm64Asm {
     #[inline] pub fn ins_x_gpr(&mut self, vd: u32, idx: u32, rn: u32) { let imm5 = (idx << 4) | 0b01000; self.emit(0x4E00_1C00 | ((imm5 & 31) << 16) | ((rn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn zip1_4s(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x4E80_3800 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn zip2_4s(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x4E80_7800 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn rev64_4s(&mut self, vd: u32, vn: u32) { self.emit(0x4EA0_0800 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn zip1_2d(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x4EC0_3800 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn zip2_2d(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x4EC0_7800 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn scvtf_4s(&mut self, vd: u32, vn: u32) { self.emit(0x4E21_D800 | ((vn & 31) << 5) | (vd & 31)); }

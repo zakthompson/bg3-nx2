@@ -42,6 +42,32 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 - **Memory:** 7680 MB was written with 1280 MB still free, so about 8.9 GB is really usable, shared by CPU and GPU.
 - **SD card:** 324.8 GB free, enough for the 155 GB of Linux data.
 
+## Translating the game (2026-12-24, on the Mac)
+- **Upstream's translator handles the whole game:** 375,599 of 375,599 functions in under a minute with 3 jobs; 270 MiB
+  of ARM64 code. 98 functions contain an instruction it only traps on. The 59 with names in the symbol table are AVX/AVX2
+  variants of the audio and physics code, chosen by CPUID, and `_start`. So the runtime must not report AVX. The 39
+  without names have not been checked.
+- **It runs correctly on Apple Silicon**, so translated code can be tested here without the console: `tools/test_jit.sh`.
+- **Speed against native, Apple Silicon** (`tools/cpubench/run.sh`, same C source, same results):
+
+  | Test | Upstream | Now |
+  |---|---|---|
+  | SIMD float (skinning) | 3.55x slower | 1.39x |
+  | Indirect calls | 1.51x | 1.46x |
+  | Memory bound | 0.96x | 0.98x |
+  | Hash map | 1.76x | 1.79x |
+  | Small direct calls | 2.75x | 2.97x |
+
+  Differences below about 10% are noise (the second run shared the Mac with the tests). These are small synthetic
+  loops on a different CPU, so they rank problems; they do not predict the game's frame rate.
+- **Changed in the translator:** shuffles no longer wait on each other; addresses fold into the access; no jumps to the
+  next instruction; the indirect-call table is twice as big (10,587 functions would have gone through a global lock on
+  every indirect call, now 137). Fixed: loads with a displacement of 16 MB or more read the wrong address. This game
+  version has no such load.
+- **Next target:** the call and return sequence, about 9 extra instructions per call.
+
 ## Open
-- CPU cost of translated code at 1.1 GHz (PLAN.md Gate A). The largest risk to the project.
+- CPU cost of translated code at 1.1 GHz on the console (PLAN.md Gate A). The largest risk to the project.
+- Translated code expects the game image at the fixed address 0x140000000. The console randomises its layout, so that
+  range can be taken on some launches. Needs a check at start-up and a fallback.
 - GPU clock on battery.

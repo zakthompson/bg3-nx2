@@ -1383,6 +1383,8 @@ struct DynarecCompiler<'a> {
     arm_tso: bool,
     early_ret_lbl: usize,
     shared_finish_lbl: usize,
+    /// Start of the block that is emitted right after the current one.
+    next_start: Option<u64>,
     cold_calls: Vec<ColdCallStub>,
     cold_direct_calls: Vec<ColdDirectCallStub>,
     cold_direct_tails: Vec<ColdDirectTailStub>,
@@ -1641,6 +1643,7 @@ impl<'a> DynarecCompiler<'a> {
             arm_tso,
             early_ret_lbl,
             shared_finish_lbl,
+            next_start: None,
             cold_calls: Vec::new(),
             cold_direct_calls: Vec::new(),
             cold_direct_tails: Vec::new(),
@@ -1655,6 +1658,8 @@ impl<'a> DynarecCompiler<'a> {
 
     /// Compute full guest memory effective address into `dst`. Clobbers only `T5`.
     fn compute_ea(&mut self, ins: &Instruction, dst: u32) {
+        // Scratch for wide displacements, 32-bit indexes and GS. It must differ from `dst`, which holds the partial sum.
+        let tmp = if dst == T5 { T4 } else { T5 };
         let base = ins.memory_base();
         let idx = ins.memory_index();
         let disp = ins.memory_displacement64() as i64;
@@ -1684,8 +1689,8 @@ impl<'a> DynarecCompiler<'a> {
             let ireg = if iw == 8 {
                 iidx as u32
             } else {
-                self.a.mov_reg(false, T5, iidx as u32);
-                T5
+                self.a.mov_reg(false, tmp, iidx as u32);
+                tmp
             };
             if has_acc {
                 self.a.add_reg_lsl(true, dst, dst, ireg, sh);
@@ -1704,7 +1709,7 @@ impl<'a> DynarecCompiler<'a> {
             if !has_acc {
                 self.a.mov_imm64(dst, disp as u64);
             } else if disp != 0 {
-                self.a.add_i64(true, dst, dst, disp, T5);
+                self.a.add_i64(true, dst, dst, disp, tmp);
             }
         }
 
@@ -1713,11 +1718,47 @@ impl<'a> DynarecCompiler<'a> {
                 self.a.add_reg(true, dst, dst, FS_REG);
             }
             Register::GS => {
-                self.a.ldr_uimm(T5, CPU_REG, 464, 8);
-                self.a.add_reg(true, dst, dst, T5);
+                self.a.ldr_uimm(tmp, CPU_REG, 464, 8);
+                self.a.add_reg(true, dst, dst, tmp);
             }
             _ => {}
         }
+    }
+
+    /// True if `[reg, #off]` fits one load or store of `size` bytes (scaled unsigned or unscaled signed offset).
+    #[inline]
+    fn offset_fits(off: i64, size: u32) -> bool {
+        (off >= 0 && off < 4096 * size as i64 && off & (size as i64 - 1) == 0) || (-256..=255).contains(&off)
+    }
+
+    /// Address of `ins` as `(reg, offset)` with an offset that passes `offset_fits`, in as few instructions as
+    /// possible: `[base + idx*s + disp]` is one `add` plus the access. Uses `dst` if it needs a register. Not for TSO
+    /// accesses: LDAR/STLR take no offset.
+    fn ea_with_offset(&mut self, ins: &Instruction, dst: u32, size: u32) -> (u32, i64) {
+        let (base, idx) = (ins.memory_base(), ins.memory_index());
+        let wide = |r: Register| gpr_info(r).filter(|&(_, w, _)| w == 8).map(|(i, _, _)| i as u32);
+        let seg = matches!(ins.segment_prefix(), Register::FS | Register::GS);
+        let breg = if base == Register::None || base == Register::RIP { None } else { wide(base) };
+        let ireg = if idx == Register::None { None } else { wide(idx) };
+        let (Some(b), false) = (breg, seg || (idx != Register::None && ireg.is_none())) else {
+            self.compute_ea(ins, dst);
+            return (dst, 0);
+        };
+        let mut reg = b;
+        if let Some(i) = ireg {
+            self.a.add_reg_lsl(true, dst, b, i, ins.memory_index_scale().trailing_zeros());
+            reg = dst;
+        }
+        let disp = ins.memory_displacement64() as i64;
+        if Self::offset_fits(disp, size) {
+            return (reg, disp);
+        }
+        if disp > 0 && disp < 1 << 24 && Self::offset_fits(disp & 0xFFF, size) {
+            self.a.add_imm(true, dst, reg, (disp >> 12) as u32, true);
+            return (dst, disp & 0xFFF);
+        }
+        self.a.add_i64(true, dst, reg, disp, if dst == T5 { T4 } else { T5 });
+        (dst, 0)
     }
 
     #[inline]
@@ -1845,11 +1886,16 @@ impl<'a> DynarecCompiler<'a> {
             self.a.ldr_reg(dst, breg, ireg, size, scaled);
             return;
         }
-        self.compute_ea(ins, T5);
         if self.needs_tso_for_mem(ins) {
+            self.compute_ea(ins, T5);
             self.emit_tso_load(dst, T5, size, T4);
+            return;
+        }
+        let (reg, off) = self.ea_with_offset(ins, T5, size);
+        if off >= 0 && off & (size as i64 - 1) == 0 {
+            self.a.ldr_uimm(dst, reg, off as u32, size);
         } else {
-            self.a.ldr_uimm(dst, T5, 0, size);
+            self.a.ldur(dst, reg, off as i32, size);
         }
     }
 
@@ -1869,12 +1915,17 @@ impl<'a> DynarecCompiler<'a> {
             self.a.ldrs_reg(dst, breg, ireg, size, scaled);
             return;
         }
-        self.compute_ea(ins, T5);
         if self.needs_tso_for_mem(ins) {
+            self.compute_ea(ins, T5);
             self.emit_tso_load(dst, T5, size, T4);
             self.a.sbfx(true, dst, dst, 0, size * 8);
+            return;
+        }
+        let (reg, off) = self.ea_with_offset(ins, T5, size);
+        if off >= 0 && off & (size as i64 - 1) == 0 {
+            self.a.ldrs_uimm(dst, reg, off as u32, size);
         } else {
-            self.a.ldrs_uimm(dst, T5, 0, size);
+            self.a.ldurs(dst, reg, off as i32, size);
         }
     }
 
@@ -1894,11 +1945,16 @@ impl<'a> DynarecCompiler<'a> {
             self.a.str_reg(src, breg, ireg, size, scaled);
             return;
         }
-        self.compute_ea(ins, T4);
         if self.needs_tso_for_mem(ins) {
+            self.compute_ea(ins, T4);
             self.emit_tso_store(src, T4, size, T5);
+            return;
+        }
+        let (reg, off) = self.ea_with_offset(ins, T4, size);
+        if off >= 0 && off & (size as i64 - 1) == 0 {
+            self.a.str_uimm(src, reg, off as u32, size);
         } else {
-            self.a.str_uimm(src, T4, 0, size);
+            self.a.stur(src, reg, off as i32, size);
         }
     }
 
@@ -1942,11 +1998,15 @@ impl<'a> DynarecCompiler<'a> {
             self.a.ldr_v_reg(vt, breg, ireg, bytes, scaled);
             return;
         }
-        self.compute_ea(ins, T4);
-        match bytes {
-            16 => self.a.ldr_q_uimm(vt, T4, 0),
-            8 => self.a.ldr_d_uimm(vt, T4, 0),
-            4 => self.a.ldr_s_uimm(vt, T4, 0),
+        // SSE accesses carry no TSO ordering here, the same as the folded forms above.
+        let (reg, off) = self.ea_with_offset(ins, T4, bytes);
+        match (bytes, off >= 0 && off & (bytes as i64 - 1) == 0) {
+            (16, true) => self.a.ldr_q_uimm(vt, reg, off as u32),
+            (8, true) => self.a.ldr_d_uimm(vt, reg, off as u32),
+            (4, true) => self.a.ldr_s_uimm(vt, reg, off as u32),
+            (16, false) => self.a.ldur_q(vt, reg, off as i32),
+            (8, false) => self.a.ldur_d(vt, reg, off as i32),
+            (4, false) => self.a.ldur_s(vt, reg, off as i32),
             _ => unreachable!(),
         }
     }
@@ -1991,11 +2051,15 @@ impl<'a> DynarecCompiler<'a> {
             self.a.str_v_reg(vt, breg, ireg, bytes, scaled);
             return;
         }
-        self.compute_ea(ins, T4);
-        match bytes {
-            16 => self.a.str_q_uimm(vt, T4, 0),
-            8 => self.a.str_d_uimm(vt, T4, 0),
-            4 => self.a.str_s_uimm(vt, T4, 0),
+        // SSE accesses carry no TSO ordering here, the same as the folded forms above.
+        let (reg, off) = self.ea_with_offset(ins, T4, bytes);
+        match (bytes, off >= 0 && off & (bytes as i64 - 1) == 0) {
+            (16, true) => self.a.str_q_uimm(vt, reg, off as u32),
+            (8, true) => self.a.str_d_uimm(vt, reg, off as u32),
+            (4, true) => self.a.str_s_uimm(vt, reg, off as u32),
+            (16, false) => self.a.stur_q(vt, reg, off as i32),
+            (8, false) => self.a.stur_d(vt, reg, off as i32),
+            (4, false) => self.a.stur_s(vt, reg, off as i32),
             _ => unreachable!(),
         }
     }
@@ -2878,8 +2942,10 @@ impl<'a> DynarecCompiler<'a> {
                 }
                 let saved_labels = core::mem::replace(&mut self.blk_labels, leaf_labels);
                 let saved_ret = self.inline_ret_lbl.replace(done_lbl);
+                let saved_next = self.next_start;
 
                 for (bi, &start) in leaf.starts.iter().enumerate() {
+                    self.next_start = leaf.starts.get(bi + 1).copied();
                     let lbl = self.blk_labels[&start];
                     self.a.bind(lbl);
                     let mut leaf_mode = leaf.blk_modes.get(&start).copied().unwrap_or(FlagMode::Unknown);
@@ -2905,6 +2971,7 @@ impl<'a> DynarecCompiler<'a> {
 
                 self.blk_labels = saved_labels;
                 self.inline_ret_lbl = saved_ret;
+                self.next_start = saved_next;
                 self.a.bind(done_lbl);
                 return;
             }
@@ -3026,6 +3093,51 @@ impl<'a> DynarecCompiler<'a> {
     // ------------------------------------------------------------------
     // SSE / SSE2 / SSSE3 / SSE4.1 Lowering (Permanent v0..v15!)
     // ------------------------------------------------------------------
+
+    /// `dst = [a[s0], a[s1], b[s2], b[s3]]`, for 32-bit lanes. Inserting lanes one by one into a scratch register
+    /// makes every shuffle wait for the last one that used that register, so each path here starts from a fresh value.
+    fn emit_shuffle(&mut self, dst: u32, a: u32, b: u32, s: [u32; 4]) {
+        let x = &mut self.a;
+        if a == b {
+            match s {
+                [0, 1, 2, 3] => return x.mov_v(dst, a),
+                [i, j, k, l] if i == j && j == k && k == l => return x.dup_4s_elem(dst, a, i),
+                [0, 0, 1, 1] => return x.zip1_4s(dst, a, a),
+                [2, 2, 3, 3] => return x.zip2_4s(dst, a, a),
+                [0, 0, 2, 2] => return x.trn1_4s(dst, a, a),
+                [1, 1, 3, 3] => return x.trn2_4s(dst, a, a),
+                [1, 0, 3, 2] => return x.rev64_4s(dst, a),
+                [1, 2, 3, 0] => return x.ext_16b(dst, a, a, 4),
+                [3, 0, 1, 2] => return x.ext_16b(dst, a, a, 12),
+                _ => {}
+            }
+        }
+        match s {
+            [0, 1, 0, 1] => return x.zip1_2d(dst, a, b),
+            [2, 3, 2, 3] => return x.zip2_2d(dst, a, b),
+            [0, 2, 0, 2] => return x.uzp1_4s(dst, a, b),
+            [1, 3, 1, 3] => return x.uzp2_4s(dst, a, b),
+            [2, 3, 0, 1] => return x.ext_16b(dst, a, b, 8),
+            [i, j, k, l] if i == j && k == l => {
+                x.dup_4s_elem(VT1, a, i);
+                x.dup_4s_elem(VT2, b, k);
+                return x.zip1_2d(dst, VT1, VT2);
+            }
+            _ => {}
+        }
+        // Start from whichever copy already has the most lanes in place.
+        let from_a = (s[0] == 0) as u32 + (s[1] == 1) as u32 + if a == b { (s[2] == 2) as u32 + (s[3] == 3) as u32 } else { 0 };
+        let from_b = (s[2] == 2) as u32 + (s[3] == 3) as u32;
+        let start = if from_a >= from_b { a } else { b };
+        x.mov_v(VT1, start);
+        for lane in 0..4 {
+            let src = if lane < 2 { a } else { b };
+            if src != start || s[lane as usize] != lane {
+                x.ins_v_elem(VT1, lane, src, s[lane as usize], 4);
+            }
+        }
+        x.mov_v(dst, VT1);
+    }
 
     fn emit_sse(&mut self, ins: &Instruction, m: Mnemonic) {
         match m {
@@ -3446,41 +3558,12 @@ impl<'a> DynarecCompiler<'a> {
             }
 
             // Shuffles / Unpacks / Moves
-            Mnemonic::Shufps => {
+            Mnemonic::Shufps | Mnemonic::Pshufd => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 16, VT0);
                 let imm = ins.immediate8() as u32;
-                let s0 = imm & 3;
-                let s1 = (imm >> 2) & 3;
-                let s2 = (imm >> 4) & 3;
-                let s3 = (imm >> 6) & 3;
-                if dst == src && s0 == s1 && s1 == s2 && s2 == s3 {
-                    self.a.dup_4s_elem(dst, dst, s0);
-                } else {
-                    self.a.ins_v_elem(VT1, 0, dst, s0, 4);
-                    self.a.ins_v_elem(VT1, 1, dst, s1, 4);
-                    self.a.ins_v_elem(VT1, 2, src, s2, 4);
-                    self.a.ins_v_elem(VT1, 3, src, s3, 4);
-                    self.a.mov_v(dst, VT1);
-                }
-            }
-            Mnemonic::Pshufd => {
-                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
-                let src = self.read_xmm_fast(ins, 1, 16, VT0);
-                let imm = ins.immediate8() as u32;
-                let s0 = imm & 3;
-                let s1 = (imm >> 2) & 3;
-                let s2 = (imm >> 4) & 3;
-                let s3 = (imm >> 6) & 3;
-                if s0 == s1 && s1 == s2 && s2 == s3 {
-                    self.a.dup_4s_elem(dst, src, s0);
-                } else {
-                    self.a.ins_v_elem(VT1, 0, src, s0, 4);
-                    self.a.ins_v_elem(VT1, 1, src, s1, 4);
-                    self.a.ins_v_elem(VT1, 2, src, s2, 4);
-                    self.a.ins_v_elem(VT1, 3, src, s3, 4);
-                    self.a.mov_v(dst, VT1);
-                }
+                let lo = if m == Mnemonic::Shufps { dst } else { src };
+                self.emit_shuffle(dst, lo, src, [imm & 3, (imm >> 2) & 3, (imm >> 4) & 3, (imm >> 6) & 3]);
             }
             Mnemonic::Unpcklps => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
@@ -3849,10 +3932,8 @@ impl<'a> DynarecCompiler<'a> {
             Mnemonic::Pmuludq => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
-                self.a.ins_v_elem(VT1, 0, dst, 0, 4);
-                self.a.ins_v_elem(VT1, 1, dst, 2, 4);
-                self.a.ins_v_elem(VT2, 0, rhs, 0, 4);
-                self.a.ins_v_elem(VT2, 1, rhs, 2, 4);
+                self.a.uzp1_4s(VT1, dst, dst);
+                self.a.uzp1_4s(VT2, rhs, rhs);
                 self.a.umull_2d(dst, VT1, VT2);
             }
             Mnemonic::Haddps => {
@@ -3890,11 +3971,13 @@ impl<'a> DynarecCompiler<'a> {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 16, VT0);
                 let imm = ins.immediate8() as u32;
-                self.a.ins_v_elem(VT1, 0, src, imm & 3, 2);
-                self.a.ins_v_elem(VT1, 1, src, (imm >> 2) & 3, 2);
-                self.a.ins_v_elem(VT1, 2, src, (imm >> 4) & 3, 2);
-                self.a.ins_v_elem(VT1, 3, src, (imm >> 6) & 3, 2);
-                self.a.ins_v_elem(VT1, 1, src, 1, 8);
+                self.a.mov_v(VT1, src);
+                for lane in 0..4 {
+                    let from = (imm >> (2 * lane)) & 3;
+                    if from != lane {
+                        self.a.ins_v_elem(VT1, lane, src, from, 2);
+                    }
+                }
                 self.a.mov_v(dst, VT1);
             }
             Mnemonic::Pextrb => {
@@ -4659,7 +4742,9 @@ impl<'a> DynarecCompiler<'a> {
                 };
                 self.emit_branch_cond(cc, cur_mode, tgt_lbl);
                 if let Some(&fall_lbl) = self.blk_labels.get(&next_pc) {
-                    self.a.b(fall_lbl);
+                    if self.next_start != Some(next_pc) {
+                        self.a.b(fall_lbl);
+                    }
                 } else {
                     self.emit_direct_tail_jmp(next_pc);
                 }
@@ -4678,7 +4763,9 @@ impl<'a> DynarecCompiler<'a> {
                 };
                 self.a.cbz(m == Mnemonic::Jrcxz, RCX_REG, tgt_lbl);
                 if let Some(&fall_lbl) = self.blk_labels.get(&next_pc) {
-                    self.a.b(fall_lbl);
+                    if self.next_start != Some(next_pc) {
+                        self.a.b(fall_lbl);
+                    }
                 } else {
                     self.emit_direct_tail_jmp(next_pc);
                 }
@@ -4692,7 +4779,9 @@ impl<'a> DynarecCompiler<'a> {
                 ) {
                     let target = ins.near_branch_target();
                     if let Some(&lbl) = self.blk_labels.get(&target) {
-                        self.a.b(lbl);
+                        if self.next_start != Some(target) {
+                            self.a.b(lbl);
+                        }
                     } else {
                         self.emit_direct_tail_jmp(target);
                     }
@@ -4834,6 +4923,7 @@ impl<'a> DynarecCompiler<'a> {
         }
 
         for (bi, &start) in starts.iter().enumerate() {
+            self.next_start = starts.get(bi + 1).copied();
             let lbl = self.blk_labels[&start];
             self.a.bind(lbl);
             let mut mode = blk_modes.get(&start).copied().unwrap_or(FlagMode::Unknown);
