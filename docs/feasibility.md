@@ -44,9 +44,9 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 
 ## Translating the game (2026-12-24, on the Mac)
 - **Upstream's translator handles the whole game:** 375,599 of 375,599 functions in under a minute with 3 jobs; 270 MiB
-  of ARM64 code. 98 functions contain an instruction it only traps on. The 59 with names in the symbol table are AVX/AVX2
-  variants of the audio and physics code, chosen by CPUID, and `_start`. So the runtime must not report AVX. The 39
-  without names have not been checked.
+  of ARM64 code. 98 functions contain an instruction it only traps on. 51 have names: AVX/AVX2 variants
+  of the audio and physics code, chosen by CPUID, and `_start`. Of the 47 without names, 28 use AVX and 2 use MULX. The
+  other 17 are not explained yet; some use LZCNT/SHLX. The runtime must not report AVX or BMI2.
 - **It runs correctly on Apple Silicon**, so translated code can be tested here without the console: `tools/test_jit.sh`.
 - **Speed against native, Apple Silicon** (`tools/cpubench/run.sh`, same C source, same results):
 
@@ -70,4 +70,5 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 - CPU cost of translated code at 1.1 GHz on the console (PLAN.md Gate A). The largest risk to the project.
 - Translated code expects the game image at the fixed address 0x140000000. The console randomises its layout, so that
   range can be taken on some launches. Needs a check at start-up and a fallback.
+- 17 functions with an unsupported instruction that is not yet identified: which one, and does the game call them?
 - GPU clock on battery.
