@@ -1,0 +1,42 @@
+// What the runtime needs from the machine it runs on. One implementation per target: platform/mac, platform/switch2.
+// Times are nanoseconds. Everything the game itself can see (numbers, structs) is in linux_api.h instead.
+#ifndef BG3_OS_H
+#define BG3_OS_H
+#include <stddef.h>
+#include <stdint.h>
+
+// ---- Memory
+// Zeroed, readable and writable memory at exactly `at`, or NULL if something else is there.
+void *os_map_fixed(uint64_t at, size_t size);
+
+// Memory for translated code: write to `rw`, using `exec` as its address, then seal it. After that `rw` is gone.
+typedef struct { uint8_t *rw; uint64_t exec; size_t size; void *priv; } OsCode;
+int os_code_alloc(OsCode *c, size_t size);
+int os_code_seal(OsCode *c);
+
+uint64_t os_total_memory(void); // what the game may believe the machine has, in bytes
+uint64_t os_free_memory(void);
+
+// ---- Waiting on a 32-bit word. A negative timeout means forever. May return early for no reason.
+#define OS_TIMED_OUT 1
+int os_futex_wait(uint32_t *word, uint32_t expected, int64_t timeout_ns);
+void os_futex_wake(uint32_t *word, int count);
+
+// ---- Threads
+int os_tid(void);
+// Starts a thread that nobody joins at this level. Returns 0, or -1.
+int os_thread_start(void (*fn)(void *), void *arg, size_t host_stack);
+__attribute__((noreturn)) void os_thread_exit(void);
+void os_thread_name(const char *name); // the calling thread
+void os_yield(void);
+void os_sleep_ns(uint64_t ns);
+static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }
+
+// ---- Clocks
+uint64_t os_monotonic_ns(void);
+uint64_t os_realtime_ns(void); // since 1970
+
+// ---- Other
+void os_random(void *out, size_t size);
+int os_cpu_count(void);
+#endif

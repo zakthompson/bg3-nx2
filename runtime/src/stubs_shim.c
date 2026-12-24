@@ -5,7 +5,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
 #include <sys/random.h>
+#else
+#include "../../platform/os/linux_names.h"
+#endif
 
 /* ============================================================================
  * Clean-room offline SteamAPI + NVSDK NGX + OpenSSL 1.1 stubs

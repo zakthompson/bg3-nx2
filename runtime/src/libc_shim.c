@@ -1,30 +1,36 @@
 #define _GNU_SOURCE
 #include "bg3_cpu.h"
 
-#include <arpa/inet.h>
 #include <ctype.h>
-#include <dirent.h>
-#include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <fenv.h>
-#include <ifaddrs.h>
 #include <locale.h>
-#include <malloc.h>
 #include <math.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <pthread.h>
-#include <pwd.h>
-#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+#include <wchar.h>
+#include <wctype.h>
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <fenv.h>
+#include <ifaddrs.h>
+#include <malloc.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <pwd.h>
+#include <sched.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
@@ -45,10 +51,13 @@
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
-#include <wchar.h>
-#include <wctype.h>
+#define LX_ERRNO(e) (e)
+#define GUEST_STRERROR(e) strerror(e)
+#else
+#define GUEST_STRERROR(e) lx_strerror(e)
+#include "../../platform/os/alloc.h"
+#include "../../platform/os/linux_names.h"
+#endif
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -86,13 +95,14 @@ uint64_t bg3_resolve_data_import(const char *sym_name) {
 
 static inline void sync_errno(void) {
     Bg3ThreadState *ts = bg3_current_thread();
-    if (ts) ts->guest_errno = errno;
+    if (ts) ts->guest_errno = LX_ERRNO(errno);
 }
 
 /* ============================================================================
  * x86-64 glibc ABI Struct & Flag Translators
  * ============================================================================ */
 
+#ifdef __linux__
 typedef struct X86Stat64 {
     uint64_t st_dev;
     uint64_t st_ino;
@@ -155,6 +165,7 @@ static int x86_to_host_oflags(int xf) {
     return hf;
 }
 
+#endif
 /* ============================================================================
  * glibc ctype tables (exact little-endian _ISbit layout!)
  * ============================================================================ */
@@ -818,12 +829,12 @@ static int32_t shim_strcspn(SeCpu *c) { return sysv_ret(c, (uint64_t)strcspn((co
 static int32_t shim_strdup(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strdup((const char *)(uintptr_t)SYSV_ARG0(c))); }
 static int32_t shim_strtok(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strtok((char *)(uintptr_t)SYSV_ARG0(c), (const char *)(uintptr_t)SYSV_ARG1(c))); }
 static int32_t shim_strtok_r(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strtok_r((char *)(uintptr_t)SYSV_ARG0(c), (const char *)(uintptr_t)SYSV_ARG1(c), (char **)(uintptr_t)SYSV_ARG2(c))); }
-static int32_t shim_strerror(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strerror((int)SYSV_ARG0(c))); }
+static int32_t shim_strerror(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)GUEST_STRERROR((int)SYSV_ARG0(c))); }
 static int32_t shim___xpg_strerror_r(SeCpu *c) {
     int errnum = (int)SYSV_ARG0(c);
     char *buf = (char *)(uintptr_t)SYSV_ARG1(c);
     size_t len = (size_t)SYSV_ARG2(c);
-    if (buf && len > 0) snprintf(buf, len, "%s", strerror(errnum));
+    if (buf && len > 0) snprintf(buf, len, "%s", GUEST_STRERROR(errnum));
     return sysv_ret(c, 0);
 }
 static int32_t shim_strsignal(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strsignal((int)SYSV_ARG0(c))); }
@@ -868,6 +879,7 @@ static int32_t shim_qsort(SeCpu *c) {
  * File, Directory & STDIO Shims
  * ============================================================================ */
 
+#ifdef __linux__
 static int32_t shim_open(SeCpu *c) {
     const char *path = (const char *)(uintptr_t)SYSV_ARG0(c);
     int hf = x86_to_host_oflags((int)SYSV_ARG1(c));
@@ -1054,6 +1066,7 @@ static int32_t shim_utimes(SeCpu *c) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+#endif
 /* STDIO */
 static int32_t shim_fopen(SeCpu *c) {
     const char *path = (const char *)(uintptr_t)SYSV_ARG0(c);
@@ -1106,6 +1119,7 @@ static int32_t shim_perror(SeCpu *c) { perror((const char *)(uintptr_t)SYSV_ARG0
  * System Info, Time, Env, Signals, Process, Sockets, Polling
  * ============================================================================ */
 
+#ifdef __linux__
 static int32_t shim_getenv(SeCpu *c) {
     const char *k = (const char *)(uintptr_t)SYSV_ARG0(c);
     return sysv_ret(c, k ? (uint64_t)(uintptr_t)getenv(k) : 0);
@@ -1430,6 +1444,7 @@ static int32_t shim_strftime(SeCpu *c) { return sysv_ret(c, (uint64_t)strftime((
 static int32_t shim_tzset(SeCpu *c) { tzset(); return sysv_ret_void(c); }
 static int32_t shim_difftime(SeCpu *c) { sysv_fret_d(c, difftime((time_t)SYSV_ARG0(c), (time_t)SYSV_ARG1(c))); return sysv_ret_void(c); }
 
+#endif
 /* Random / Exit / Signals */
 static int32_t shim_rand(SeCpu *c) { return sysv_ret(c, (uint64_t)rand()); }
 static int32_t shim_srand(SeCpu *c) { srand((unsigned int)SYSV_ARG0(c)); return sysv_ret_void(c); }
@@ -1483,21 +1498,26 @@ static X86GlibcLocale *get_glibc_c_locale(void) {
     return &g_c_locale;
 }
 
+#ifdef __linux__
 static int32_t shim_setlocale(SeCpu *c) {
     const char *loc = (const char *)(uintptr_t)SYSV_ARG1(c);
     const char *r = setlocale((int)SYSV_ARG0(c), loc);
     return sysv_ret(c, (uint64_t)(uintptr_t)(r ? r : "C"));
 }
+#endif
 static int32_t shim_newlocale(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)get_glibc_c_locale()); }
 static int32_t shim_uselocale(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)get_glibc_c_locale()); }
 static int32_t shim_freelocale(SeCpu *c) { return sysv_ret_void(c); }
+#ifdef __linux__
 static int32_t shim_localeconv(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)localeconv()); }
+#endif
 static int32_t shim_wcslen(SeCpu *c) { return sysv_ret(c, (uint64_t)wcslen((const wchar_t *)(uintptr_t)SYSV_ARG0(c))); }
 static int32_t shim_wcscmp(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)wcscmp((const wchar_t *)(uintptr_t)SYSV_ARG0(c), (const wchar_t *)(uintptr_t)SYSV_ARG1(c))); }
 static int32_t shim_wcschr(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)wcschr((const wchar_t *)(uintptr_t)SYSV_ARG0(c), (wchar_t)SYSV_ARG1(c))); }
 static int32_t shim_wmemchr(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)wmemchr((const wchar_t *)(uintptr_t)SYSV_ARG0(c), (wchar_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c))); }
 static int32_t shim_btowc(SeCpu *c) { return sysv_ret(c, (uint64_t)btowc((int)SYSV_ARG0(c))); }
 static int32_t shim_wctob(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)wctob((wint_t)SYSV_ARG0(c))); }
+#ifdef __linux__
 static int32_t shim_mbrtowc(SeCpu *c) { return sysv_ret(c, (uint64_t)mbrtowc((wchar_t *)(uintptr_t)SYSV_ARG0(c), (const char *)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c), (mbstate_t *)(uintptr_t)SYSV_ARG3(c))); }
 static int32_t shim_wcrtomb(SeCpu *c) { return sysv_ret(c, (uint64_t)wcrtomb((char *)(uintptr_t)SYSV_ARG0(c), (wchar_t)SYSV_ARG1(c), (mbstate_t *)(uintptr_t)SYSV_ARG2(c))); }
 static int32_t shim_mbtowc(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)mbtowc((wchar_t *)(uintptr_t)SYSV_ARG0(c), (const char *)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c))); }
@@ -1505,6 +1525,7 @@ static int32_t shim_mbsrtowcs(SeCpu *c) { return sysv_ret(c, (uint64_t)mbsrtowcs
 static int32_t shim_mbsnrtowcs(SeCpu *c) { return sysv_ret(c, (uint64_t)mbsnrtowcs((wchar_t *)(uintptr_t)SYSV_ARG0(c), (const char **)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c), (size_t)SYSV_ARG3(c), (mbstate_t *)(uintptr_t)SYSV_ARG4(c))); }
 static int32_t shim_wcsnrtombs(SeCpu *c) { return sysv_ret(c, (uint64_t)wcsnrtombs((char *)(uintptr_t)SYSV_ARG0(c), (const wchar_t **)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c), (size_t)SYSV_ARG3(c), (mbstate_t *)(uintptr_t)SYSV_ARG4(c))); }
 static int32_t shim_wcstombs(SeCpu *c) { return sysv_ret(c, (uint64_t)wcstombs((char *)(uintptr_t)SYSV_ARG0(c), (const wchar_t *)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c))); }
+#endif
 static int32_t shim_tolower_l(SeCpu *c) { return sysv_ret(c, (uint64_t)tolower((int)SYSV_ARG0(c))); }
 static int32_t shim_toupper_l(SeCpu *c) { return sysv_ret(c, (uint64_t)toupper((int)SYSV_ARG0(c))); }
 static int32_t shim_towlower_l(SeCpu *c) { return sysv_ret(c, (uint64_t)towlower((wint_t)SYSV_ARG0(c))); }
@@ -1524,6 +1545,7 @@ static int32_t shim_wcscoll_l(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)
 static int32_t shim_strxfrm_l(SeCpu *c) { return sysv_ret(c, (uint64_t)strxfrm((char *)(uintptr_t)SYSV_ARG0(c), (const char *)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c))); }
 static int32_t shim_wcsxfrm_l(SeCpu *c) { return sysv_ret(c, (uint64_t)wcsxfrm((wchar_t *)(uintptr_t)SYSV_ARG0(c), (const wchar_t *)(uintptr_t)SYSV_ARG1(c), (size_t)SYSV_ARG2(c))); }
 
+#ifdef __linux__
 /* Sockets, Pipes, Eventfd, Epoll, Poll */
 static int32_t shim_pipe(SeCpu *c) {
     int r = pipe((int *)(uintptr_t)SYSV_ARG0(c));
@@ -1708,6 +1730,7 @@ static int32_t shim_getpwuid_r(SeCpu *c) {
     if (res) *res = pwd;
     return sysv_ret(c, 0);
 }
+#endif
 static int32_t shim___xpg_basename(SeCpu *c) {
     char *p = (char *)(uintptr_t)SYSV_ARG0(c);
     if (!p || !*p) return sysv_ret(c, (uint64_t)(uintptr_t)".");
@@ -1795,6 +1818,7 @@ static uint64_t fast_errno_location(void) {
     static int fallback_errno = 0;
     return (uint64_t)(uintptr_t)(ts ? &ts->guest_errno : &fallback_errno);
 }
+#ifdef __linux__
 static uint64_t fast_sched_yield(void) {
     bg3_smart_yield();
     return 0;
@@ -1830,12 +1854,17 @@ static uint64_t fast_clock_gettime(uint64_t clkid, uint64_t tp) {
     }
     return 0;
 }
+#endif
 static uint64_t fast_aligned_alloc(uint64_t align, uint64_t sz) {
     void *p = NULL;
     if (align < sizeof(void *)) align = sizeof(void *);
     if (posix_memalign(&p, (size_t)align, (size_t)sz) != 0) p = NULL;
     return (uint64_t)(uintptr_t)p;
 }
+
+#ifndef __linux__
+void bg3_register_libc_nx2_shims(void); /* the calls that depend on the machine: libc_nx2.c */
+#endif
 
 void bg3_register_libc_shims(void) {
     init_glibc_ctype_tables();
@@ -1937,6 +1966,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("__xpg_basename", shim___xpg_basename);
 
     /* Files / Dirs / STDIO */
+#ifdef __linux__
     bg3_register_trampoline("open", shim_open);
     bg3_register_trampoline("open64", shim_open);
     bg3_register_trampoline("creat64", shim_creat64);
@@ -1972,6 +2002,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("readdir64", shim_readdir64);
     bg3_register_trampoline("sendfile64", shim_sendfile64);
     bg3_register_trampoline("utimes", shim_utimes);
+#endif
 
     bg3_register_trampoline("fopen", shim_fopen);
     bg3_register_trampoline("fopen64", shim_fopen);
@@ -2002,6 +2033,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("perror", shim_perror);
 
     /* System / Env / Time / Process */
+#ifdef __linux__
     bg3_register_trampoline("getenv", shim_getenv);
     bg3_register_trampoline("sysconf", shim_sysconf);
     bg3_register_trampoline("getpagesize", shim_getpagesize);
@@ -2049,6 +2081,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("strftime_l", shim_strftime);
     bg3_register_trampoline("tzset", shim_tzset);
     bg3_register_trampoline("difftime", shim_difftime);
+#endif
 
     bg3_register_trampoline("rand", shim_rand);
     bg3_register_trampoline("srand", shim_srand);
@@ -2076,17 +2109,22 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("catclose", shim_noop0);
 
     /* Locale & Widechar */
+#ifdef __linux__
     bg3_register_trampoline("setlocale", shim_setlocale);
+#endif
     bg3_register_trampoline("newlocale", shim_newlocale);
     bg3_register_trampoline("uselocale", shim_uselocale);
     bg3_register_trampoline("freelocale", shim_freelocale);
+#ifdef __linux__
     bg3_register_trampoline("localeconv", shim_localeconv);
+#endif
     bg3_register_trampoline("wcslen", shim_wcslen);
     bg3_register_trampoline("wcscmp", shim_wcscmp);
     bg3_register_trampoline("wcschr", shim_wcschr);
     bg3_register_trampoline("wmemchr", shim_wmemchr);
     bg3_register_trampoline("btowc", shim_btowc);
     bg3_register_trampoline("wctob", shim_wctob);
+#ifdef __linux__
     bg3_register_trampoline("mbrtowc", shim_mbrtowc);
     bg3_register_trampoline("wcrtomb", shim_wcrtomb);
     bg3_register_trampoline("mbtowc", shim_mbtowc);
@@ -2094,6 +2132,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("mbsnrtowcs", shim_mbsnrtowcs);
     bg3_register_trampoline("wcsnrtombs", shim_wcsnrtombs);
     bg3_register_trampoline("wcstombs", shim_wcstombs);
+#endif
     bg3_register_trampoline("tolower_l", shim_tolower_l);
     bg3_register_trampoline("toupper_l", shim_toupper_l);
     bg3_register_trampoline("towlower_l", shim_towlower_l);
@@ -2114,6 +2153,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("strxfrm_l", shim_strxfrm_l);
     bg3_register_trampoline("wcsxfrm_l", shim_wcsxfrm_l);
 
+#ifdef __linux__
     /* Polling & Sockets */
     bg3_register_trampoline("pipe", shim_pipe);
     bg3_register_trampoline("eventfd", shim_eventfd);
@@ -2150,6 +2190,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("pselect", shim_pselect);
     bg3_register_trampoline("recvmsg", shim_recvmsg);
     bg3_register_trampoline("sendmsg", shim_sendmsg);
+#endif
 
     /* Math (zero-SeCpu fast-sysv: SysV xmm0..xmm7 == AAPCS64 v0..v7, return in v0/x0!) */
     bg3_register_fast_trampoline("sin", shim_sin, (const void *)sin);
@@ -2195,4 +2236,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("_setjmp", shim__setjmp);
     bg3_register_trampoline("setjmp", shim__setjmp);
     bg3_register_trampoline("longjmp", shim_longjmp);
+#ifndef __linux__
+    bg3_register_libc_nx2_shims();
+#endif
 }

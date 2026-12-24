@@ -4,17 +4,21 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
-#include <time.h>
-#include <unistd.h>
+#else
+#include "../../platform/os/linux_names.h"
+#endif
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -25,6 +29,12 @@
 #define LOGI(...) do { fprintf(stderr, "[sysv] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGW(...) do { fprintf(stderr, "[sysv][WARN] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) do { fprintf(stderr, "[sysv][ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
+#endif
+
+#ifdef __linux__
+#define LX_ERRNO(e) (e)
+#define LX_GETTID() ((int)syscall(SYS_gettid))
+#define LX_FUTEX(...) syscall(SYS_futex, __VA_ARGS__)
 #endif
 
 static __thread Bg3ThreadState *tls_current = NULL;
@@ -72,8 +82,8 @@ static int32_t bg3_cpuid_handler(void *ctx, uint32_t leaf, uint32_t subleaf, uin
             /* EDX: SYSCALL(11), NX(20), RDTSCP(27), LM(29) */
             out[3] = (1u << 11) | (1u << 20) | (1u << 27) | (1u << 29);
             break;
-        case 0x80000002u: memcpy(out, "Qualcomm Oryon (", 16); break;
-        case 0x80000003u: memcpy(out, "BG3-JIT x86-64) ", 16); break;
+        case 0x80000002u: memcpy(out, "ARM Cortex-A78C ", 16); break;
+        case 0x80000003u: memcpy(out, "(translated x86)", 16); break;
         case 0x80000004u: memcpy(out, "                ", 16); break;
         case 0x80000008u:
             out[0] = 0x00003028; /* 48-bit virt, 40-bit phys */
@@ -142,7 +152,7 @@ Bg3ThreadState *bg3_thread_create_state(size_t stack_size) {
     ts->tls_mem = tls_mem;
     ts->tls_size = tls_total;
     ts->fs_base = fs_base;
-    ts->tid = (int)syscall(SYS_gettid);
+    ts->tid = LX_GETTID();
     ts->guest_errno = 0;
 
     ts->cpu.r[R_RSP] = ((uint64_t)(uintptr_t)(stk + alloc_sz - 256)) & ~15ULL;
@@ -401,34 +411,34 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
     uint64_t a3 = c->r[R_R10];
     uint64_t a4 = c->r[R_R8];
     uint64_t a5 = c->r[R_R9];
-    int64_t res = -ENOSYS;
+    int64_t res = -38; /* ENOSYS */
 
     switch (nr) {
         case 0: /* read */
             res = read((int)a0, (void *)(uintptr_t)a1, (size_t)a2);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 1: /* write */
             res = write((int)a0, (const void *)(uintptr_t)a1, (size_t)a2);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 3: /* close */
             res = close((int)a0);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 9: /* mmap */ {
             int flags = (int)a3;
             void *p = mmap((void *)(uintptr_t)a0, (size_t)a1, (int)a2, flags, (int)a4, (off_t)a5);
-            res = (p == MAP_FAILED) ? -errno : (int64_t)(uintptr_t)p;
+            res = (p == MAP_FAILED) ? -LX_ERRNO(errno) : (int64_t)(uintptr_t)p;
             break;
         }
         case 10: /* mprotect */
             res = mprotect((void *)(uintptr_t)a0, (size_t)a1, (int)a2);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 11: /* munmap */
             res = munmap((void *)(uintptr_t)a0, (size_t)a1);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 28: /* madvise */ {
             int adv = (int)a2;
@@ -436,7 +446,7 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
             if (adv == 8) adv = MADV_DONTNEED;
 #endif
             res = madvise((void *)(uintptr_t)a0, (size_t)a1, adv);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         }
         case 13: /* rt_sigaction */
@@ -478,30 +488,30 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
             break;
         case 186: /* gettid */ {
             Bg3ThreadState *ts = bg3_current_thread();
-            res = (int64_t)(ts ? ts->tid : (int)syscall(SYS_gettid));
+            res = (int64_t)(ts ? ts->tid : LX_GETTID());
             break;
         }
         case 202: /* futex */
         {
             extern uint64_t g_bg3_futex_cnt;
             __atomic_fetch_add(&g_bg3_futex_cnt, 1, __ATOMIC_RELAXED);
-            res = syscall(SYS_futex, (uint32_t *)(uintptr_t)a0, (int)a1, (uint32_t)a2,
+            res = LX_FUTEX((uint32_t *)(uintptr_t)a0, (int)a1, (uint32_t)a2,
                           (const struct timespec *)(uintptr_t)a3, (uint32_t *)(uintptr_t)a4, (uint32_t)a5);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         }
         case 228: /* clock_gettime */
             res = clock_gettime((clockid_t)a0, (struct timespec *)(uintptr_t)a1);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         case 318: /* getrandom */
             res = getrandom((void *)(uintptr_t)a0, (size_t)a1, (unsigned int)a2);
-            if (res < 0) res = -errno;
+            if (res < 0) res = -LX_ERRNO(errno);
             break;
         default:
             LOGW("Unhandled x86-64 syscall nr=%llu (a0=0x%llx a1=0x%llx)",
                  (unsigned long long)nr, (unsigned long long)a0, (unsigned long long)a1);
-            res = -ENOSYS;
+            res = -38; /* ENOSYS */
             break;
     }
     c->r[R_RAX] = (uint64_t)res;

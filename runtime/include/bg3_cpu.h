@@ -54,7 +54,7 @@ struct SeCpu {
     uint64_t steps;
     uint64_t step_limit;
     int32_t error;
-    int32_t _pad0;
+    uint32_t switch_case; // for translated code
     SeDispatchFn64 dispatch;
     uint32_t call_depth;
     uint32_t call_limit;

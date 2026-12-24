@@ -1,0 +1,27 @@
+#!/bin/bash
+# Builds the console program from the runtime, the engine and platform/switch2. Prints the .nro's path.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source tools/env.sh
+source "$DEVKITPRO/switch2vars.sh"
+out="$BG3NX_FAST/build/switch2"
+mkdir -p "$out"
+tools/build_rt.sh aarch64-unknown-none >&2
+sources=(platform/switch2/{main,os_switch2,files_switch2}.c platform/mac/no_vulkan.c platform/os/{sync,fds,linux_misc,stdio}.c
+  runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
+objects=()
+todo=()
+for s in "${sources[@]}"; do
+  o="$out/$(basename "$s" .c).o"
+  objects+=("$o")
+  if [[ ! -e $o || $s -nt $o || -n $(find runtime/include platform/os runtime/src -name '*.h' -newer "$o" | head -1) ]]; then todo+=("$s"); fi
+done
+if (( ${#todo[@]} )); then
+  printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
+    'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -ffunction-sections -fdata-sections $CPPFLAGS -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
+fi
+aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
+  "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -lkaihen -lnx -lm -o "$out/bg3-nx2.elf"
+"$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "0.1.0" "$out/bg3-nx2.nacp" >/dev/null
+"$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" >/dev/null
+echo "$out/bg3-nx2.nro"

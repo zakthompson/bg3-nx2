@@ -7,9 +7,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/mman.h>
+#else
+#include "../../platform/os/linux_api.h"
+#include "../../platform/os/os.h"
+#endif
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -35,7 +40,9 @@ static int g_text_seg_count = 0;
 void bg3_elf_evict_text(void) {
     for (int i = 0; i < g_text_seg_count; i++) {
         if (g_text_segs[i].addr && g_text_segs[i].len > 0) {
+#ifdef __linux__
             madvise(g_text_segs[i].addr, g_text_segs[i].len, MADV_DONTNEED);
+#endif
         }
     }
 }
@@ -72,6 +79,34 @@ static size_t align_up_sz(size_t v, size_t a) {
     return (v + (a - 1)) & ~(a - 1);
 }
 
+#ifndef __linux__
+/* The whole image goes into ordinary memory at the one address its translated code was made for. */
+#define open(path, flags) lx_open(path, 0, 0)
+#define pread(fd, buf, n, off) lx_pread(fd, buf, n, off)
+#define close(fd) lx_close(fd)
+static void *load_segments(int fd, const char *path, const Elf64_Phdr *ph, int n, uint64_t min_va, size_t span, uint64_t at) {
+    uint8_t *mem = os_map_fixed(at, span);
+    if (!mem) {
+        LOGE("%s: the memory at 0x%llx is taken", path, (unsigned long long)at);
+        return NULL;
+    }
+    for (int i = 0; i < n; i++) {
+        if (ph[i].p_type != PT_LOAD) continue;
+        for (uint64_t done = 0; done < ph[i].p_filesz;) {
+            uint64_t left = ph[i].p_filesz - done;
+            ssize_t r = pread(fd, mem + (ph[i].p_vaddr - min_va) + done, left < (8u << 20) ? left : 8u << 20,
+                              (int64_t)(ph[i].p_offset + done));
+            if (r <= 0) {
+                LOGE("%s: read failed: %s", path, strerror(errno));
+                return NULL;
+            }
+            done += (uint64_t)r;
+        }
+    }
+    return mem;
+}
+#endif
+
 static int load_one_elf(const char *path, const char *soname, uint64_t pref_base,
                         Bg3ElfImage *out, const char *cache_dir, int is_main) {
     int fd = open(path, O_RDONLY);
@@ -79,12 +114,6 @@ static int load_one_elf(const char *path, const char *soname, uint64_t pref_base
         LOGE("open(%s) failed: %s", path, strerror(errno));
         return -1;
     }
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        close(fd);
-        return -1;
-    }
-
     Elf64_Ehdr eh;
     if (pread(fd, &eh, sizeof(eh), 0) != (ssize_t)sizeof(eh)) {
         close(fd);
@@ -123,6 +152,7 @@ static int load_one_elf(const char *path, const char *soname, uint64_t pref_base
     }
     size_t span = (size_t)(max_va - min_va);
 
+#ifdef __linux__
     /* Reserve deterministic VA span as PROT_NONE (0 physical RAM until segments are mapped). */
     void *mem = mmap((void *)(uintptr_t)pref_base, span,
                      PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -218,6 +248,16 @@ static int load_one_elf(const char *path, const char *soname, uint64_t pref_base
             }
         }
     }
+#else
+    void *mem = load_segments(fd, path, phdrs, eh.e_phnum, min_va, span, pref_base);
+    if (!mem) {
+        free(phdrs);
+        close(fd);
+        return -1;
+    }
+    uint64_t base = pref_base - min_va;
+    int got_fixed = 1;
+#endif
 
     memset(out, 0, sizeof(*out));
     snprintf(out->name, sizeof(out->name), "%s", soname);
@@ -495,6 +535,7 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
     }
     bg3_sync_trampolines_to_jit();
     {
+#ifdef __linux__
         extern const uint8_t bg3_aot_bundle_start[] __attribute__((weak));
         extern const uint8_t bg3_aot_bundle_end[]   __attribute__((weak));
         int has_aot = 0;
@@ -505,9 +546,14 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
             LOGI("Linked ARM64 AOT bundle detected (%.1f MiB) with Lazy-JIT fallback",
                  aot_len / (1024.0 * 1024.0));
         }
+#else
+        if (w64_jit_open_cache("") <= 0) return -1; /* there is no translator to fall back on */
+#endif
+#ifdef __linux__
         if (((cache_dir && cache_dir[0]) || has_aot) && g_images[0].base == 0x140000000ULL) {
             w64_jit_open_cache(cache_dir ? cache_dir : "");
         }
+#endif
         /* Drop file-backed x86-64 .text pages from RSS now that cached ARM64 code is loaded.
          * Cold functions still fault in cleanly on demand from bin/bg3 if Lazy-JIT ever compiles them. */
         bg3_elf_evict_text();
@@ -553,7 +599,7 @@ int bg3_elf_run_main(const char *game_dir, const char *user_dir, int argc, char 
     setenv("XDG_DATA_HOME", user_dir, 1);
     setenv("XDG_STATE_HOME", user_dir, 1);
     setenv("HOME", user_dir, 1);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || !defined(__linux__)
     /* Activate BG3's native handheld/Steam Deck memory & controller defaults unless explicitly overridden. */
     {
         const char *sd = getenv("BG3_STEAMDECK");

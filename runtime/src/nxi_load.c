@@ -1,0 +1,64 @@
+// Reads the linked image (`bg3-link` makes it) and gives the engine (rt/) what it needs from C.
+#include "bg3_cpu.h"
+#include "../../platform/os/linux_api.h"
+#include "../../platform/os/os.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define LOG(...) do { fprintf(stderr, "[code] " __VA_ARGS__); fputc('\n', stderr); } while (0)
+
+char g_bg3_nxi_path[512];
+
+void *bg3_rt_alloc(size_t size, size_t align) { return align <= 16 ? malloc(size) : aligned_alloc(align, (size + align - 1) & ~(align - 1)); }
+void bg3_rt_free(void *p) { free(p); }
+void bg3_rt_log(const char *text, size_t len) { LOG("%.*s", (int)len, text); }
+void bg3_rt_abort(void) { fflush(stderr); abort(); }
+void *bg3_rt_x87(void) {
+    static __thread _Alignas(16) uint8_t state[256];
+    return state;
+}
+
+int32_t bg3_rt_load(const uint8_t *meta, size_t meta_len, uint8_t *code, uint64_t exec, uint64_t main_span);
+
+void w64_jit_set_aot_bundle(const uint8_t *p, size_t n) { (void)p, (void)n; }
+
+static int read_all(int fd, uint8_t *to, size_t n, int64_t at) {
+    while (n) {
+        ssize_t r = lx_pread(fd, to, n < (8u << 20) ? n : 8u << 20, at);
+        if (r <= 0) return -1;
+        to += r, at += r, n -= (size_t)r;
+    }
+    return 0;
+}
+
+// Returns the number of functions, or a negative number.
+int32_t w64_jit_open_cache(const char *unused) {
+    (void)unused;
+    struct { char magic[8]; uint32_t version, code_version, helpers, fns, relocs, imports; uint64_t code_offset, code_size; } h;
+    uint64_t t0 = os_monotonic_ns();
+    int fd = lx_open(g_bg3_nxi_path, 0, 0);
+    if (fd < 0 || read_all(fd, (uint8_t *)&h, sizeof h, 0) || memcmp(h.magic, "BG3NXI\0", 8)) {
+        LOG("%s is missing or isn't a linked image", g_bg3_nxi_path);
+        if (fd >= 0) lx_close(fd);
+        return -1;
+    }
+    OsCode code;
+    int32_t n = -1;
+    uint8_t *meta = malloc(h.code_offset);
+    if (!meta || os_code_alloc(&code, h.code_size)) LOG("no memory for %llu MiB of code", (unsigned long long)h.code_size >> 20);
+    else if (read_all(fd, meta, h.code_offset, 0) || read_all(fd, code.rw, h.code_size, (int64_t)h.code_offset)) LOG("%s is cut short", g_bg3_nxi_path);
+    else {
+        n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size);
+        if (n < 0) LOG("the engine refused the image: %d (-2: made by another version, -3: for another version of the game)", n);
+        else if (os_code_seal(&code)) {
+            LOG("couldn't make the code executable");
+            n = -1;
+        } else LOG("%llu MiB of code at 0x%llx, ready in %llu ms", (unsigned long long)h.code_size >> 20,
+                   (unsigned long long)code.exec, (unsigned long long)(os_monotonic_ns() - t0) / 1000000);
+    }
+    free(meta);
+    lx_close(fd);
+    return n;
+}

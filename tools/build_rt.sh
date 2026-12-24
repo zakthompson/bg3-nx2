@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Builds the engine for the console and for this Mac. Prints the two libraries' paths.
+# Builds the engine for the console and for this Mac. Prints the libraries' paths.
+# usage: build_rt.sh [aarch64-unknown-none | aarch64-apple-darwin]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/env.sh
 export CARGO_TARGET_DIR="$BG3NX_FAST/build/rt"
 cd rt
-RUSTFLAGS="-C relocation-model=pic -C target-cpu=cortex-a78c" cargo +1.97.0 build --release --locked --target aarch64-unknown-none
-cargo +1.97.0 build --release --locked --target aarch64-apple-darwin
-ls "$CARGO_TARGET_DIR"/aarch64-{unknown-none,apple-darwin}/release/libbg3rt.a
+targets=("$@")
+[ $# -gt 0 ] || targets=(aarch64-unknown-none aarch64-apple-darwin)
+for t in "${targets[@]}"; do
+  flags=
+  [ "$t" = aarch64-unknown-none ] && flags="-C relocation-model=pic -C target-cpu=cortex-a78c"
+  RUSTFLAGS="$flags" cargo +1.97.0 build --release --locked --target "$t"
+  ls "$CARGO_TARGET_DIR/$t/release/libbg3rt.a"
+done
