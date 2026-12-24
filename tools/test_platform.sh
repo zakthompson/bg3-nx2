@@ -6,12 +6,26 @@ cd "$(dirname "$0")/.."
 out="$BG3NX_FAST/build/tests"
 mkdir -p "$out"
 run() {
-  clang -std=gnu11 -O2 -g -Wall -Wextra "tests/$1.c" platform/os/{sync,fds,linux_misc,stdio,pages,archive_cache}.c platform/mac/{os_mac,files_mac}.c -o "$out/$1"
+  clang -std=gnu11 -O2 -g -Wall -Wextra "tests/$1.c" platform/os/{sync,fds,linux_misc,stdio,pages,blocks,archive_cache}.c platform/mac/{os_mac,files_mac}.c -o "$out/$1"
   result=$("$out/$1" | tail -1) || { echo "$1: failed: $result"; return 1; }
   echo "$1: $result"
 }
-tests=()
-for t in sync_test linux_api_test pages_test archive_cache_test; do
+# Against the console's own allocator, if its library is here.
+console_heap() {
+  local lib="${DEVKITPRO:-/opt/devkitpro}/libounce/lib/libounce.a" gnu="${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin/aarch64-none-elf" dir="$out/console_heap"
+  [[ -e $lib ]] || { echo "console_heap_test: skipped: no libounce"; return; }
+  mkdir -p "$dir"
+  (cd "$dir" && "$gnu-ar" x "$lib" malloc.o heap_pages.o)
+  "$gnu-gcc" -O2 -ffreestanding -fno-builtin -march=armv8.2-a -mtp=soft -c tests/console_heap/stand_ins.c -o "$dir/stand_ins.o"
+  "$gnu-ld" -T tests/console_heap/link.ld "$dir"/{stand_ins,malloc,heap_pages}.o -o "$dir/heap.elf"
+  "$gnu-objcopy" -O binary "$dir/heap.elf" "$dir/heap.bin"
+  clang -std=gnu11 -O2 -g -Wall -Wextra tests/console_heap_test.c -o "$out/console_heap_test"
+  result=$("$out/console_heap_test" "$dir/heap.bin" | tail -1) || { echo "console_heap_test: failed: $result"; return 1; }
+  echo "console_heap_test: $result"
+}
+console_heap &
+tests=($!)
+for t in sync_test linux_api_test pages_test blocks_test archive_cache_test; do
   run $t &
   tests+=($!)
 done

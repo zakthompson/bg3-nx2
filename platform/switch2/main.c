@@ -78,6 +78,26 @@ static u64 held_buttons(void) {
     }
     return held;
 }
+// The game didn't start, so nothing else draws on the screen: say so, or it looks as if nothing happened.
+static void show_failure(const char *log) {
+    consoleInit(NULL);
+    printf("\n  Baldur's Gate 3 couldn't start. The end of %s:\n\n", log);
+    FILE *f = fopen(log, "r");
+    char line[256];
+    long size = f && !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
+    if (f) fseek(f, size > 1500 ? size - 1500 : 0, SEEK_SET);
+    while (f && fgets(line, sizeof line, f)) printf("  %s", line);
+    if (f) fclose(f);
+    printf("\n  Press + to close.\n");
+    PadState pad;
+    padInitializeAny(&pad);
+    while (appletMainLoop()) {
+        padUpdate(&pad);
+        if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
+        consoleUpdate(NULL);
+    }
+    consoleExit(NULL);
+}
 int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
@@ -108,10 +128,12 @@ int main(void) {
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
     char *args[] = {exe, no_reporter, NULL};
-    int r = bg3_elf_load_all(ROOT "/game/bin", "") ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", 2, args);
+    int failed = bg3_elf_load_all(ROOT "/game/bin", "");
+    int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", 2, args);
     fprintf(stderr, "[main] ended with %d\n", r);
     fflush(stderr);
     fsync(STDERR_FILENO);
+    if (failed) show_failure(text);
     return r;
 }
 

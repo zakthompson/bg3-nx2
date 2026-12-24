@@ -1,11 +1,11 @@
 // os.h on the Switch 2: the only file that calls the kernel directly.
 #include "../os/os.h"
+#include "../os/blocks.h"
 #include "../os/linux_api.h"
 #include "../os/pages.h"
 #include "../os/sync.h"
 #include "switch2.h"
 #include <kaihen.h>
-#include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,7 +28,7 @@ static Result map_image(void *to, void *from, size_t size, u32 permission) {
 void *os_map_fixed(uint64_t at, size_t size) {
     size = (size + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     size_t lead = at & (BLOCK - 1); // the same place within a large block on both sides
-    uint8_t *from = memalign(BLOCK, lead + size);
+    uint8_t *from = blocks_alloc(lead + size, BLOCK);
     if (!from) {
         fprintf(stderr, "[mem] no memory for %zu MiB at 0x%llx\n", size >> 20, (unsigned long long)at);
         return NULL;
@@ -39,13 +39,13 @@ void *os_map_fixed(uint64_t at, size_t size) {
     virtmemUnlock();
     if (R_SUCCEEDED(rc)) return (void *)at;
     fprintf(stderr, "[mem] couldn't map %zu MiB at 0x%llx: 0x%x\n", size >> 20, (unsigned long long)at, rc);
-    free(from);
+    blocks_free(from, lead + size);
     return NULL;
 }
 
 int os_code_alloc(OsCode *c, size_t size) {
     size = (size + BLOCK - 1) & ~(size_t)(BLOCK - 1);
-    void *from = memalign(BLOCK, size);
+    void *from = blocks_alloc(size, BLOCK);
     if (!from) return -1;
     virtmemLock();
     uintptr_t to = (uintptr_t)virtmemFindCodeMemory(size + BLOCK, SMALL_PAGE);
@@ -53,7 +53,7 @@ int os_code_alloc(OsCode *c, size_t size) {
     c->priv = to ? virtmemAddReservation((void *)to, size) : NULL;
     virtmemUnlock();
     if (!c->priv) {
-        free(from);
+        blocks_free(from, size);
         return -1;
     }
     c->rw = from, c->exec = to, c->size = size;
@@ -104,14 +104,14 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
         } else if (!b && !(flags & MAP_FIXED_NOREPLACE) && pages_owns(at, len)) p = at;
     } else if (len <= PAGES_MOST) {
         p = pages_alloc(len);
-    } else if ((p = memalign(len >= SEGMENT ? SEGMENT : len >= BLOCK ? BLOCK : SMALL_PAGE, len))) {
+    } else if ((p = blocks_alloc(len, len >= SEGMENT ? SEGMENT : SMALL_PAGE))) {
         if (g_count == g_space) {
             int space = g_space ? g_space * 2 : 256;
             Block *more = realloc(g_blocks, (size_t)space * sizeof *more);
             if (more) g_blocks = more, g_space = space;
         }
         if (g_count < g_space) g_blocks[g_count++] = (Block){(uintptr_t)p, len, 0};
-        else free(p), p = NULL;
+        else blocks_free(p, len), p = NULL;
     }
     mutexUnlock(&g_lock);
     if (!p) {
@@ -133,15 +133,13 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
 int lx_munmap(void *at, size_t len) {
     len = (len + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     if (pages_free(at, len)) return 0;
-    void *give = NULL;
     mutexLock(&g_lock);
     Block *b = find((uintptr_t)at);
     if (b && (b->gone += len) >= b->size) {
-        give = (void *)b->at;
+        blocks_free((void *)b->at, b->size);
         *b = g_blocks[--g_count];
     }
     mutexUnlock(&g_lock);
-    free(give);
     return 0;
 }
 int lx_mprotect(void *at, size_t len, int prot) { (void)at, (void)len, (void)prot; return 0; }

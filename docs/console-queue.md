@@ -3,8 +3,11 @@
 Tests waiting for a person at the console, to run in one sitting. Start each from hbmenu in title takeover (hold R).
 
 ## Q-3: the game's first run
-Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`). If it says that the address is taken, close it and
-start it again; that is a matter of luck for now.
+Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`). If it can't start, it
+now says why on the screen; + closes it.
+
+The first two starts (2026-12-24, logs 1 and 2) ended at once: the console's allocator refused the first large block. See
+"Memory on the console" in `architecture.md`.
 
 - Expected at best: the NVIDIA logo, then the loading screen with "Generating shader cache" and a percentage. It has never
   run on the console, so a black screen or a crash is just as useful.

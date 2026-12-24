@@ -89,7 +89,7 @@ void bg3_rt_entry_area(uint64_t from, uint64_t to);
 static void *load_segments(int fd, const char *path, const Elf64_Phdr *ph, int n, uint64_t min_va, size_t span, uint64_t at) {
     uint8_t *mem = os_map_fixed(at, span);
     if (!mem) {
-        LOGE("%s: the memory at 0x%llx is taken", path, (unsigned long long)at);
+        LOGE("%s: couldn't get %zu MiB at 0x%llx", path, span >> 20, (unsigned long long)at);
         return NULL;
     }
     for (int i = 0; i < n; i++) {
@@ -526,7 +526,7 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
 
 #ifndef __linux__
     if (!os_map_fixed(BG3_TRAMP_BASE, BG3_TRAMP_SIZE)) {
-        LOGE("the memory for the library functions' addresses is taken");
+        LOGE("couldn't get the memory for the library functions' addresses");
         return -1;
     }
     bg3_rt_entry_area(BG3_TRAMP_BASE, BG3_TRAMP_BASE + BG3_TRAMP_SIZE);
@@ -552,10 +552,16 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
     if (access(p_osi, R_OK) == 0) {
         if (load_one_elf(p_osi, "libOsiris.so", 0x150000000ULL, &g_images[g_image_count], cache_dir, 0) == 0)
             g_image_count++;
+#ifndef __linux__
+        else return -1;
+#endif
     }
     if (access(p_bnk, R_OK) == 0) {
         if (load_one_elf(p_bnk, "libBink2x64.so", 0x158000000ULL, &g_images[g_image_count], cache_dir, 0) == 0)
             g_image_count++;
+#ifndef __linux__
+        else return -1;
+#endif
     }
 
     for (int i = 0; i < g_image_count; i++) {

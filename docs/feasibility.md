@@ -71,5 +71,6 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 ## Open
 - CPU cost of translated code at 1.1 GHz on the console (PLAN.md Gate A). The largest risk to the project.
 - Translated code expects the game image at the fixed address 0x140000000. The console randomises its layout, so that
-  range can be taken on some launches. Needs a check at start-up and a fallback.
+  range can be taken on some launches; the program then says so on the screen. Not seen so far: both failed starts of
+  2026-12-24 were the allocator's doing (see "Memory on the console" in architecture.md).
 - GPU clock on battery.

@@ -1,16 +1,9 @@
 #include "pages.h"
+#include "blocks.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __APPLE__
-static void *memalign(size_t align, size_t size) {
-    void *p = NULL;
-    return posix_memalign(&p, align, size) ? NULL : p;
-}
-#else
-#include <malloc.h>
-#endif
 
 enum { PER_CHUNK = PAGES_CHUNK / PAGES_PAGE, WORDS = PER_CHUNK / 64, MOST_CHUNKS = 2048 };
 typedef struct {
@@ -79,7 +72,7 @@ void *pages_alloc(size_t size) {
     }
     if (!p && g_count < MOST_CHUNKS) {
         Chunk *c = calloc(1, sizeof *c);
-        if (c && (c->at = memalign(PAGES_CHUNK, PAGES_CHUNK))) {
+        if (c && (c->at = blocks_alloc(PAGES_CHUNK, PAGES_PAGE))) {
             c->free = c->longest = PER_CHUNK;
             mark(c, 0, n, 1);
             int i = chunk_after(c->at);
@@ -102,7 +95,7 @@ int pages_free(void *at, size_t size) {
         if (c->free == PER_CHUNK)
             for (int k = 0; k < g_count; k++) spare += g_chunk[k]->free == PER_CHUNK;
         if (spare > 1) {
-            free(c->at);
+            blocks_free(c->at, PAGES_CHUNK);
             free(c);
             memmove(g_chunk + i, g_chunk + i + 1, (size_t)(--g_count - i) * sizeof *g_chunk);
         }

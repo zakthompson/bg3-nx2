@@ -145,6 +145,15 @@ The game keeps its own shader cache, but saves it only when it ends in an orderl
 stores the driver's pipeline cache (`pipelines-0.bin` in the settings folder) whenever it has grown and compiling has
 paused, and loads it at the next start. On the Mac this cuts the time to the first menu from about 90 to 30 seconds.
 
+## Memory on the console
+libounce's allocator puts the heap into one large pool, except for at most 128 MiB. Requests with an alignment over
+64 KiB never use the pool, only what is left beside it. The game's image wants 2 MiB, and the game's own allocator
+32 MiB, so `platform/os/blocks.c` takes regions of 288 MiB without an alignment and cuts aligned blocks from them. The
+gaps cost about 400 MiB for 4.3 GiB of requests, and smaller blocks can still use part of that.
+
+`tests/console_heap_test.c` runs libounce's own `malloc.o` on the Mac, with the console's heap size and the requests of a
+real session. Anything about console memory can be tried there first.
+
 ## Library calls
 
 Each function the game imports gets a small stub that enters the runtime: C library, threads, SDL2, audio or Vulkan.
