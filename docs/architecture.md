@@ -1,17 +1,24 @@
 # How it works
 
 ```
-on the computer    bg3, libOsiris.so, libBink2x64.so (x86-64)  ->  bg3-aot  ->  bundle of ARM64 code
-on the console     loader + bundle + runtime  ->  the game's code runs, and its library calls go to the runtime
+on the computer    bg3, libOsiris.so, libBink2x64.so (x86-64)  ->  bg3-aot  ->  bundle  ->  bg3-link  ->  bg3.nxi
+on the console     loader + engine + bg3.nxi  ->  the game's code runs, and its library calls go to the runtime
 ```
+
+There is no translator on the console ([why](decisions/002-no-translator-on-the-console.md)).
 
 | Folder | Contents |
 |---|---|
-| `jit/` | The translator, in Rust. `bg3-aot` translates whole programs in advance |
+| `jit/` | The translator, in Rust. `bg3-aot` translates whole programs; `bg3-link` joins the result into one image |
+| `rt/` | The engine: loads the image and finds the target of indirect calls. For the console and the Mac |
 | `runtime/` | Loads the game's Linux executables and stands in for the libraries they use |
-| `platform/switch2/` | Code for the console |
+| `platform/os/` | Linux behaviour that is the same everywhere: descriptors, waiting, memory pages, controller events |
+| `platform/switch2/`, `platform/mac/` | What differs: memory, files, threads, display, sound, controllers |
 | `android/`, `docker/` | The original Android app and its build |
-| `tools/` | Scripts for building, testing and fetching the game's files |
+| `tools/` | Scripts for building, testing, fetching the game's files and sending them to the console |
+
+The Mac version is a test harness. It runs the same translated code with the same runtime, so most faults are found
+without the console.
 
 ## Translated code
 
@@ -32,6 +39,15 @@ adds the stronger ordering only to functions that use atomic instructions.
 
 The code expects the game at fixed addresses: `0x140000000` for `bg3`, `0x150000000` for `libOsiris` and `0x158000000`
 for `libBink2`.
+
+### Addresses that must be known in advance
+
+- **Functions:** from the exception tables' list of functions, symbols, relocations, and references found in the code.
+- **`switch` statements:** the translator follows the code before the jump to find the table and its length. Where the
+  code has no length check, it takes entries for as long as they lead into the same function.
+- **C++ exception handlers:** the game brings its own unwinder, which works on the game's stack and then jumps to a
+  handler. Each handler is an extra way into its function. A call that comes back with "go to handler H" checks
+  whether H belongs to its own function; if not, it returns to its caller with the same message.
 
 ## Library calls
 

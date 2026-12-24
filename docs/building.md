@@ -1,6 +1,7 @@
 # Building and testing
 
-There is no playable build yet. These steps work today, on an Apple Silicon Mac.
+There is no playable build yet. These steps work today, on an Apple Silicon Mac. The game runs there up to its first
+menu screen; the console program is built but untested.
 
 ## Setup
 
@@ -13,6 +14,12 @@ There is no playable build yet. These steps work today, on an Apple Silicon Mac.
    ```
 
    Compiler output goes to `~/.local/share/bg3-nx2` instead; set `BG3NX_FAST` to change that.
+
+3. For the Mac test harness, unpack `MoltenVK-macos.tar` from
+   [MoltenVK 1.4.2](https://github.com/KhronosGroup/MoltenVK/releases/tag/v1.4.2) into
+   `$BG3NX_STORE/tools/moltenvk-1.4.2/`.
+4. To send files to the console, add `export BG3NX_CONSOLE=<its address>:<port>` to `tools/env.local.sh`, and run an FTP
+   server on it.
 
 Scripts use 3 parallel jobs at background priority, to leave the computer usable. `BG3NX_JOBS=8` changes the number;
 `BG3NX_FOREGROUND=1` uses normal priority.
@@ -27,9 +34,17 @@ It can be stopped and run again. It expects
 
 | Command | What it does |
 |---|---|
-| `tools/test_jit.sh` | Tests the translator by running its output on the Mac |
+| `tools/build_aot.sh` | Translates and links the game (1 to 2 minutes). It reads `bg3`, `libOsiris.so` and `libBink2x64.so` from `$BG3NX_FAST/game-bin` |
+| `tools/build_mac.sh` | Builds the Mac test harness |
+| `tools/run_mac.sh 300` | Runs the game in it for 300 seconds. `BG3_SHOT_EVERY=5` saves a picture every 5 seconds |
+| `tools/pad.sh down ry+` | Presses buttons and moves sticks in the running game |
+| `tools/build_switch2.sh` | Builds the console program |
+| `tools/console.py code`, `data`, `logs <folder>` | Sends the program or the game's data to the console, or fetches the logs. Load `tools/env.sh` first |
+| `tools/test_jit.sh`, `tools/test_platform.sh` | Test the translator and the platform layer |
 | `BG3NX_FOREGROUND=1 tools/cpubench/run.sh` | Compares the speed of translated and native code |
 | `make -C platform/switch2/probe` | Builds the console check program (needs `DEVKITPRO` set) |
+
+The console program and `bg3.nxi` must come from the same version of the source; send both after a change.
 
 On the console, start homebrew by holding R while opening a game. Opened any other way, it doesn't get enough memory.
 

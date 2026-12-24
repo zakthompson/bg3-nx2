@@ -10,9 +10,53 @@
 #include <unistd.h>
 
 enum { FIRST = 3, COUNT = 512 };
-typedef struct { FsFile f; int64_t at; int flags, used; struct lx_stat st; } File;
+typedef struct { FsFile f; int64_t at; int flags, used, shared; struct lx_stat st; } File;
 static File g_file[COUNT];
 static Mutex g_lock;
+
+// The game opens its archives again for every piece it maps, thousands of times a minute, and each opening takes the
+// file service several calls. So archives stay open, and every descriptor for one uses the same file.
+typedef struct { char *path; FsFile f; struct lx_stat st; } Archive;
+static Archive g_archive[128];
+static int g_archives;
+static Mutex g_archive_lock;
+
+static int is_archive(const char *path) {
+    size_t n = strlen(path);
+    return n > 4 && !strcmp(path + n - 4, ".pak");
+}
+static const Archive *archive(const char *path) {
+    int n = __atomic_load_n(&g_archives, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++)
+        if (!strcmp(g_archive[i].path, path)) return &g_archive[i];
+    return NULL;
+}
+// Opens it if need be. NULL: no such file, or no more room.
+static const Archive *open_archive(const char *path) {
+    const Archive *found = archive(path);
+    if (found) return found;
+    mutexLock(&g_archive_lock);
+    if (!(found = archive(path)) && g_archives < (int)(sizeof g_archive / sizeof *g_archive)) {
+        Archive a;
+        char native[FS_MAX_PATH];
+        FsFileSystem *fs;
+        if (lx_stat(path, &a.st) == 0 && fsdevTranslatePath(path, &fs, native) == 0 &&
+            R_SUCCEEDED(fsFsOpenFile(fs, native, FsOpenMode_Read, &a.f))) {
+            if ((a.path = strdup(path))) {
+                g_archive[g_archives] = a;
+                found = &g_archive[g_archives];
+                __atomic_store_n(&g_archives, g_archives + 1, __ATOMIC_RELEASE);
+            } else fsFileClose(&a.f);
+        }
+    }
+    mutexUnlock(&g_archive_lock);
+    return found;
+}
+int plat_known_file(const char *path, struct lx_stat *out) {
+    const Archive *a = is_archive(path) ? archive(path) : NULL;
+    if (a) *out = a->st;
+    return a != NULL;
+}
 
 static int fail(int e) { errno = e; return -1; }
 static File *get(int fd) {
@@ -22,8 +66,21 @@ static File *get(int fd) {
     return NULL;
 }
 
+static int add(File f) {
+    mutexLock(&g_lock);
+    int i = 0;
+    while (i < COUNT && g_file[i].used) i++;
+    if (i < COUNT) g_file[i] = f;
+    mutexUnlock(&g_lock);
+    return i < COUNT ? i + FIRST : fail(EMFILE);
+}
+
 int lx_file_open(const char *path, int flags, int mode) {
     (void)mode;
+    if (is_archive(path) && (flags & LX_O_ACCMODE) == 0) {
+        const Archive *a = open_archive(path);
+        if (a) return add((File){.f = a->f, .flags = flags, .used = 1, .shared = 1, .st = a->st});
+    }
     struct lx_stat st;
     int there = lx_stat(path, &st) == 0;
     int writes = (flags & LX_O_ACCMODE) != 0;
@@ -45,20 +102,15 @@ int lx_file_open(const char *path, int flags, int mode) {
         return fail(EACCES);
     if (writes && flags & LX_O_TRUNC && there) fsFileSetSize(&file, 0);
 
-    mutexLock(&g_lock);
-    int i = 0;
-    while (i < COUNT && g_file[i].used) i++;
-    if (i < COUNT) g_file[i] = (File){.f = file, .flags = flags, .used = 1, .st = st};
-    mutexUnlock(&g_lock);
-    if (i < COUNT) return i + FIRST;
-    fsFileClose(&file);
-    return fail(EMFILE);
+    int fd = add((File){.f = file, .flags = flags, .used = 1, .st = st});
+    if (fd < 0) fsFileClose(&file);
+    return fd;
 }
 int lx_file_close(int fd) {
     File *f = get(fd);
     if (!f) return -1;
     if ((f->flags & LX_O_ACCMODE) != 0) fsFileFlush(&f->f);
-    fsFileClose(&f->f);
+    if (!f->shared) fsFileClose(&f->f);
     __atomic_store_n(&f->used, 0, __ATOMIC_RELEASE);
     return 0;
 }

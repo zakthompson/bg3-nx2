@@ -5,6 +5,7 @@
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
 //   sdmc:/bg3-nx2/user                  saves and settings
 #include "bg3_cpu.h"
+#include "switch2.h"
 #include "../os/os.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -14,9 +15,10 @@
 #include <unistd.h>
 #include <switch.h>
 
-#define ROOT "sdmc:/bg3-nx2"
+#define ROOT "/bg3-nx2" // without "sdmc:", as the game expects paths to start with a slash
 extern char g_bg3_nxi_path[512];
 const char *bg3_thread_name(void);
+void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp);
 u32 __nx_applet_exit_mode = 0;
 alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
@@ -34,11 +36,17 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
         const char *import = bg3_tramp_name(ts->cpu.rip);
         fprintf(stderr, "[crash] in host code (lr 0x%lx); last import %s\n", d->lr.x, import ? import : "unknown");
     }
+    if (ts) bg3_print_stack(ts, fn ? d->cpu_gprs[4].x : ts->cpu.r[R_RSP]);
     fflush(stderr);
     fsync(STDERR_FILENO);
 }
+// The C library's would end the program without a word.
+void abort(void) {
+    __builtin_trap(); // to the above
+}
 
 int main(void) {
+    chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
     mkdir(ROOT "/user", 0777);
@@ -51,6 +59,7 @@ int main(void) {
     setenv("MIMALLOC_PURGE_DELAY", "-1", 0);
     setenv("BG3_SHOT_DIR", ROOT "/logs", 0);
     setenv("BG3_SHOT_EVERY", "10", 0);
+    switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
             (unsigned long long)os_total_memory() >> 20, (unsigned long long)os_free_memory() >> 20, os_cpu_count());

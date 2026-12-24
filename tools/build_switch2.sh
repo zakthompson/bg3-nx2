@@ -7,14 +7,14 @@ source "$DEVKITPRO/switch2vars.sh"
 out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
-sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2}.c platform/os/{sync,fds,linux_misc,stdio,pad,pages}.c
+sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor}.c platform/os/{sync,fds,linux_misc,stdio,pad,pages}.c
   runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot}.c)
 objects=()
 todo=()
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"
   objects+=("$o")
-  if [[ ! -e $o || $s -nt $o || -n $(find runtime/include platform/os runtime/src -name '*.h' -newer "$o" | head -1) ]]; then todo+=("$s"); fi
+  if [[ ! -e $o || $s -nt $o || -n $(find runtime/include platform/os platform/switch2 runtime/src -name '*.h' -newer "$o" | head -1) ]]; then todo+=("$s"); fi
 done
 if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \

@@ -33,6 +33,7 @@
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
+volatile uint64_t bg3_frames_presented;
 
 /* ============================================================================
  * Native Vulkan 1.3 Direct SysV -> ARM64/x86-64 Bridge
@@ -4350,7 +4351,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         }
     }
 
-    frames++;
+    bg3_frames_presented = ++frames;
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);

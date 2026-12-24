@@ -2,7 +2,7 @@
 
 An experimental port of Baldur's Gate 3 to the Nintendo Switch 2, as homebrew.
 
-**It does not run the game yet.** There is nothing to install. See [Status](#status).
+**It does not run the game on the console yet.** There is nothing to install. See [Status](#status).
 
 It starts from the game's own Linux (Steam Deck) build. The game's x86-64 code is translated to ARM64 ahead of time, on
 your computer, from your own copy. A small runtime on the console then stands in for Linux: it loads the game and gives
@@ -23,10 +23,10 @@ translator and most of the runtime are that project's work.
 | Part | State |
 |---|---|
 | Console checks: running translated code, memory, Vulkan, SD card | Passed on a real console |
-| Translating the game | All 375,599 functions translate; 98 contain an instruction that isn't supported |
-| Running translated code | Test programs only, on an Apple Silicon Mac |
-| Runtime on the console | In progress |
-| Menu, gameplay | Not yet |
+| Translating the game | All 376,281 functions and 215,662 C++ exception handlers; 98 functions contain an instruction that isn't supported |
+| Running the game's code in the Mac test harness | Reaches the first menu screen at 60 fps, with sound and controller |
+| Console program | Builds; the game hasn't been run with it yet |
+| Gameplay | Not yet |
 
 The biggest open question is speed: the console's CPU runs at about 1.1 GHz in handheld mode. The target is a steady
 30 fps in handheld for Acts 1 and 2. Measurements are in [docs/feasibility.md](docs/feasibility.md).

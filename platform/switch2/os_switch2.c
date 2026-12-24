@@ -3,6 +3,7 @@
 #include "../os/linux_api.h"
 #include "../os/pages.h"
 #include "../os/sync.h"
+#include "switch2.h"
 #include <kaihen.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -174,6 +175,15 @@ static u32 core_mask(void) {
         mask = v ? (u32)v : 7;
     }
     return mask;
+}
+int switch2_core_idle(int core, uint64_t *ticks) {
+    if (!(core_mask() >> core & 1)) return 0;
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core); // the kernel only tells about the core one is on
+    u64 v = 0;
+    Result rc = svcGetInfo(&v, InfoType_IdleTickCount, INVALID_HANDLE, (u64)-1);
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, core_mask());
+    *ticks = v;
+    return R_SUCCEEDED(rc);
 }
 int os_cpu_count(void) { return __builtin_popcount(core_mask()); }
 int os_tid(void) {

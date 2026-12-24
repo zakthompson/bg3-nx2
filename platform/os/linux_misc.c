@@ -55,8 +55,14 @@ const char *lx_strerror(int e) {
 }
 
 // ---- Files by name
+#ifdef __SWITCH__
+int plat_known_file(const char *path, struct lx_stat *out);
+#endif
 int lx_stat(const char *path, struct lx_stat *out) {
     struct stat st;
+#ifdef __SWITCH__
+    if (plat_known_file(path, out)) return 0;
+#endif
     if (stat(path, &st)) return -1;
     memset(out, 0, sizeof *out);
     out->dev = (uint64_t)st.st_dev;

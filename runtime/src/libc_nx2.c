@@ -80,6 +80,10 @@ static int32_t s_readlink(SeCpu *c) {
 }
 static int32_t s_getcwd(SeCpu *c) {
     char *r = getcwd(ARG(char *, 0), SYSV_ARG1(c));
+#ifdef __SWITCH__
+    // Here it starts with the name of the device, "sdmc:". The game shouldn't see that.
+    if (r && strchr(r, ':')) memmove(r, strchr(r, ':') + 1, strlen(strchr(r, ':') + 1) + 1);
+#endif
     if (!r) ret(c, -1);
     else return sysv_ret(c, PTR(r));
     c->r[R_RAX] = 0;
