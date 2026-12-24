@@ -5,7 +5,7 @@
 //! engine's trampolines and `LATE_SLOTS` × `SLOT_SIZE` bytes for host functions registered at run time.
 
 pub const MAGIC: [u8; 8] = *b"BG3NXI\0\0";
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const TRAMP_SIZE: usize = 0x1_0000;
 pub const LATE_SLOTS: usize = 2048;
 /// Room for one import stub.

@@ -49,6 +49,12 @@ for `libBink2`.
   handler. Each handler is an extra way into its function. A call that comes back with "go to handler H" checks
   whether H belongs to its own function; if not, it returns to its caller with the same message.
 
+### Shaders between runs
+
+The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore
+stores the driver's pipeline cache (`pipelines-0.bin` in the settings folder) whenever it has grown and compiling has
+paused, and loads it at the next start. On the Mac this cuts the time to the first menu from about 90 to 30 seconds.
+
 ## Library calls
 
 Each function the game imports gets a small stub that enters the runtime: C library, threads, SDL2, audio or Vulkan.

@@ -390,6 +390,29 @@ impl Arm64Asm {
                 | (rd & 31),
         );
     }
+    /// The encoding of a constant for AND, ORR, EOR and ANDS, if it has one: a run of ones, rotated, in elements of 2 to 64 bits.
+    pub fn logical_imm(sf: bool, imm: u64) -> Option<u32> {
+        let v = if sf { imm } else { (imm & 0xFFFF_FFFF) | imm << 32 };
+        if v == 0 || v == !0 {
+            return None;
+        }
+        let mut size = 64u32;
+        while size > 2 && v == v.rotate_right(size / 2) {
+            size /= 2;
+        }
+        let elem = v & (!0 >> (64 - size));
+        let ones = elem.count_ones();
+        let run = !0u64 >> (64 - ones);
+        let rotated = |r: u32| ((run >> r) | if r == 0 { 0 } else { run << (size - r) }) & (!0 >> (64 - size));
+        let immr = (0..size).find(|&r| rotated(r) == elem)?;
+        let imms = (!(size * 2 - 1) & 0x3F) | (ones - 1);
+        Some(((size == 64) as u32) << 22 | immr << 16 | imms << 10)
+    }
+    /// `enc` is from `logical_imm`. For the first three, register 31 as `rd` would be SP.
+    #[inline] pub fn and_enc(&mut self, sf: bool, rd: u32, rn: u32, enc: u32) { debug_assert!(rd != 31); self.emit(((sf as u32) << 31) | 0x1200_0000 | enc | (rn << 5) | rd); }
+    #[inline] pub fn orr_enc(&mut self, sf: bool, rd: u32, rn: u32, enc: u32) { debug_assert!(rd != 31); self.emit(((sf as u32) << 31) | 0x3200_0000 | enc | (rn << 5) | rd); }
+    #[inline] pub fn eor_enc(&mut self, sf: bool, rd: u32, rn: u32, enc: u32) { debug_assert!(rd != 31); self.emit(((sf as u32) << 31) | 0x5200_0000 | enc | (rn << 5) | rd); }
+    #[inline] pub fn ands_enc(&mut self, sf: bool, rd: u32, rn: u32, enc: u32) { self.emit(((sf as u32) << 31) | 0x7200_0000 | enc | (rn << 5) | rd); }
     #[inline] pub fn cmp_imm(&mut self, sf: bool, rn: u32, imm12: u32) { self.subs_imm(sf, XZR, rn, imm12, false); }
     #[inline] pub fn cmn_imm(&mut self, sf: bool, rn: u32, imm12: u32) { self.adds_imm(sf, XZR, rn, imm12, false); }
 

@@ -34,6 +34,11 @@
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
 volatile uint64_t bg3_frames_presented;
+#ifndef __ANDROID__
+void vk_cache_init(PFN_vkGetPipelineCacheData get);
+int32_t vk_cache_create(SeCpu *c, void *host_fn);
+int32_t vk_cache_destroy(SeCpu *c, void *host_fn);
+#endif
 
 /* ============================================================================
  * Native Vulkan 1.3 Direct SysV -> ARM64/x86-64 Bridge
@@ -4496,6 +4501,12 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_AcquireNextImageKHR, host_fn);
     } else if (strcmp(name, "vkAcquireNextImage2KHR") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_AcquireNextImage2KHR, host_fn);
+#ifndef __ANDROID__
+    } else if (strcmp(name, "vkCreatePipelineCache") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_cache_create, host_fn);
+    } else if (strcmp(name, "vkDestroyPipelineCache") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_cache_destroy, host_fn);
+#endif
     } else if (strcmp(name, "vkCreateImage") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImage, host_fn);
     } else if (vk_cvrs_mode() >= 3 && strcmp(name, "vkCreateBuffer") == 0) {
@@ -4679,6 +4690,9 @@ static int32_t shim_vkGetDeviceProcAddr(SeCpu *c) {
         return sysv_ret(c, bg3_vk_dlsym("vkGetDeviceProcAddr"));
     }
     void *fn = (void *)g_vk_gdpa(dev, name);
+#ifndef __ANDROID__
+    if (strcmp(name, "vkCreatePipelineCache") == 0) vk_cache_init((PFN_vkGetPipelineCacheData)g_vk_gdpa(dev, "vkGetPipelineCacheData"));
+#endif
     uint64_t va = wrap_vk_symbol(name, fn);
     if (!va) LOGW("the driver has no %s", name);
     return sysv_ret(c, va);

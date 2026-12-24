@@ -1224,60 +1224,41 @@ impl<'a> DynarecCompiler<'a> {
 
     /// Compute full guest memory effective address into `dst`. Clobbers only `T5`.
     fn compute_ea(&mut self, ins: &Instruction, dst: u32) {
-        // Scratch for wide displacements, 32-bit indexes and GS. It must differ from `dst`, which holds the partial sum.
+        self.compute_ea_sized(ins, dst, true)
+    }
+
+    /// `sf` false: only the low 32 bits, zero-extended. `dst` may be one of the address's own registers.
+    fn compute_ea_sized(&mut self, ins: &Instruction, dst: u32, sf: bool) {
+        // Scratch for wide displacements and GS. It must differ from `dst`, which holds the partial sum.
         let tmp = if dst == T5 { T4 } else { T5 };
-        let base = ins.memory_base();
-        let idx = ins.memory_index();
-        let disp = ins.memory_displacement64() as i64;
+        let disp = ins.memory_displacement64();
+        let reg = |r: Register| if r == Register::None || r == Register::RIP { None } else { gpr_info(r) };
+        let (base, idx) = (reg(ins.memory_base()), reg(ins.memory_index()));
+        // With 32-bit registers the whole sum has 32 bits.
+        let sf = sf && base.or(idx).is_none_or(|(_, w, _)| w == 8);
+        let sh = ins.memory_index_scale().trailing_zeros();
+        match (base, idx) {
+            (Some((b, ..)), Some((i, ..))) => self.a.add_reg_lsl(sf, dst, b as u32, i as u32, sh),
+            (Some((b, ..)), None) if disp == 0 || dst == b as u32 => {
+                if dst != b as u32 || !sf {
+                    self.a.mov_reg(sf, dst, b as u32);
+                }
+            }
+            (Some((b, ..)), None) => self.a.add_i64(sf, dst, b as u32, disp as i64, tmp),
+            (None, Some((i, ..))) if sh == 0 => {
+                if dst != i as u32 || !sf {
+                    self.a.mov_reg(sf, dst, i as u32);
+                }
+            }
+            (None, Some((i, ..))) => self.a.lsl_imm(sf, dst, i as u32, sh),
+            (None, None) if sf => self.a.mov_imm64(dst, disp),
+            (None, None) => self.a.mov_imm32(dst, disp as u32),
+        }
+        let added = matches!((base, idx), (None, None)) || matches!((base, idx), (Some((b, ..)), None) if dst != b as u32);
+        if !added && disp != 0 {
+            self.a.add_i64(sf, dst, dst, disp as i64, tmp);
+        }
         let seg = ins.segment_prefix();
-
-        let mut has_acc = false;
-        if base == Register::RIP {
-            self.a.mov_imm64(dst, ins.memory_displacement64());
-            has_acc = true;
-        } else if base != Register::None {
-            let (bidx, bw, _) = gpr_info(base).unwrap();
-            if bw == 8 {
-                if dst != bidx as u32 {
-                    self.a.mov_reg(true, dst, bidx as u32);
-                }
-            } else {
-                // 32-bit address override zero-extends
-                self.a.mov_reg(false, dst, bidx as u32);
-            }
-            has_acc = true;
-        }
-
-        if idx != Register::None {
-            let (iidx, iw, _) = gpr_info(idx).unwrap();
-            let scale = ins.memory_index_scale();
-            let sh = scale.trailing_zeros();
-            let ireg = if iw == 8 {
-                iidx as u32
-            } else {
-                self.a.mov_reg(false, tmp, iidx as u32);
-                tmp
-            };
-            if has_acc {
-                self.a.add_reg_lsl(true, dst, dst, ireg, sh);
-            } else if sh == 0 {
-                if dst != ireg {
-                    self.a.mov_reg(true, dst, ireg);
-                }
-                has_acc = true;
-            } else {
-                self.a.lsl_imm(true, dst, ireg, sh);
-                has_acc = true;
-            }
-        }
-
-        if base != Register::RIP {
-            if !has_acc {
-                self.a.mov_imm64(dst, disp as u64);
-            } else if disp != 0 {
-                self.a.add_i64(true, dst, dst, disp, tmp);
-            }
-        }
 
         match seg {
             Register::FS => {
@@ -1304,6 +1285,15 @@ impl<'a> DynarecCompiler<'a> {
         let (base, idx) = (ins.memory_base(), ins.memory_index());
         let wide = |r: Register| gpr_info(r).filter(|&(_, w, _)| w == 8).map(|(i, _, _)| i as u32);
         let seg = matches!(ins.segment_prefix(), Register::FS | Register::GS);
+        if base == Register::RIP && !seg {
+            // Global data. Most of the address's low 16 bits can go into the access, which saves loading them.
+            let at = ins.memory_displacement64();
+            let low = (at & 0xFFFF) as i64;
+            if low != 0 && Self::offset_fits(low, size) {
+                self.a.mov_imm64(dst, at & !0xFFFF);
+                return (dst, low);
+            }
+        }
         let breg = if base == Register::None || base == Register::RIP { None } else { wide(base) };
         let ireg = if idx == Register::None { None } else { wide(idx) };
         let (Some(b), false) = (breg, seg || (idx != Register::None && ireg.is_none())) else {
@@ -1346,13 +1336,14 @@ impl<'a> DynarecCompiler<'a> {
         if self.needs_tso_for_mem(ins) {
             return None;
         }
-        if matches!(ins.segment_prefix(), Register::FS | Register::GS) {
-            return None;
-        }
-        if ins.memory_index() != Register::None {
+        if ins.segment_prefix() == Register::GS || ins.memory_index() != Register::None {
             return None;
         }
         let base = ins.memory_base();
+        if ins.segment_prefix() == Register::FS {
+            // fs:0x28 is read twice in every function with a stack protector.
+            return (base == Register::None).then(|| (FS_REG, ins.memory_displacement64() as i64));
+        }
         if base == Register::None || base == Register::RIP {
             return None;
         }
@@ -1720,6 +1711,36 @@ impl<'a> DynarecCompiler<'a> {
         tmp
     }
 
+    /// An 8/16-bit operand in the low bits of the returned register, with anything above it.
+    fn read_low(&mut self, ins: &Instruction, op: u32, width: u32, tmp: u32) -> u32 {
+        match gpr_info(ins.op_register(op)) {
+            Some((idx, _, false)) if ins.op_kind(op) == OpKind::Register => idx as u32,
+            _ => {
+                self.read_op_to(ins, op, width, tmp);
+                tmp
+            }
+        }
+    }
+
+    /// `rd = rn + imm` or `rn - imm` in one instruction, if there is one for this constant. x - (-k) and x + k give the
+    /// same flags, the carry included, for every k but 0.
+    fn add_sub_const(&mut self, is_sub: bool, set_flags: bool, sf: bool, rd: u32, rn: u32, imm: u64) -> bool {
+        let simm = if sf { imm as i64 } else { imm as u32 as i32 as i64 };
+        let (is_sub, k) = if simm < 0 { (!is_sub, simm.unsigned_abs()) } else { (is_sub, simm as u64) };
+        let (k, high) = match k {
+            0..=0xFFF => (k as u32, false),
+            0x1000..=0xFF_FFFF if k & 0xFFF == 0 => ((k >> 12) as u32, true),
+            _ => return false,
+        };
+        match (is_sub, set_flags) {
+            (true, true) => self.a.subs_imm(sf, rd, rn, k, high),
+            (true, false) => self.a.sub_imm(sf, rd, rn, k, high),
+            (false, true) => self.a.adds_imm(sf, rd, rn, k, high),
+            (false, false) => self.a.add_imm(sf, rd, rn, k, high),
+        }
+        true
+    }
+
     fn write_op_from(&mut self, ins: &Instruction, op: u32, val: u32, width: u32) {
         match ins.op_kind(op) {
             OpKind::Register => self.write_gpr_from(ins.op_register(op), val),
@@ -1877,26 +1898,8 @@ impl<'a> DynarecCompiler<'a> {
             let dst = didx as u32;
             let rd = if write_dst { dst } else { XZR };
 
-            // Immediate12 fast path (1 single ARM64 instruction!)
             if let Some(imm) = self.op_imm_u64(ins, 1) {
-                let simm = if sf { imm as i64 } else { (imm as u32 as i32) as i64 };
-                if simm >= 0 && simm < 4096 {
-                    if is_sub {
-                        if set_flags { self.a.subs_imm(sf, rd, dst, simm as u32, false); }
-                        else { self.a.sub_imm(sf, rd, dst, simm as u32, false); }
-                    } else {
-                        if set_flags { self.a.adds_imm(sf, rd, dst, simm as u32, false); }
-                        else { self.a.add_imm(sf, rd, dst, simm as u32, false); }
-                    }
-                    return;
-                }
-                // Note: for non-flag ADD/SUB we can also negate small negative imms!
-                if !set_flags && simm < 0 && (-simm) < 4096 {
-                    if is_sub {
-                        self.a.add_imm(sf, rd, dst, (-simm) as u32, false);
-                    } else {
-                        self.a.sub_imm(sf, rd, dst, (-simm) as u32, false);
-                    }
+                if self.add_sub_const(is_sub, set_flags, sf, rd, dst, imm) {
                     return;
                 }
             }
@@ -1912,28 +1915,42 @@ impl<'a> DynarecCompiler<'a> {
             return;
         }
 
+        if w < 4 && !write_dst {
+            return self.emit_small_cmp(ins, w, live);
+        }
+
         // General path (memory dst, or 8/16-bit)
-        self.read_op_to(ins, 0, w, T0);
-        self.read_op_to(ins, 1, w, T1);
         if w >= 4 {
             let sf = w == 8;
             let rd = if write_dst { T2 } else { XZR };
+            self.read_op_to(ins, 0, w, T0);
+            if let Some(imm) = self.op_imm_u64(ins, 1) {
+                if self.add_sub_const(is_sub, set_flags, sf, rd, T0, imm) {
+                    if write_dst {
+                        self.write_op_from(ins, 0, T2, w);
+                    }
+                    return;
+                }
+            }
+            let rhs = self.read_op_fast(ins, 1, w, T1);
             if is_sub {
-                if set_flags { self.a.subs_reg(sf, rd, T0, T1); }
-                else { self.a.sub_reg(sf, rd, T0, T1); }
+                if set_flags { self.a.subs_reg(sf, rd, T0, rhs); }
+                else { self.a.sub_reg(sf, rd, T0, rhs); }
             } else {
-                if set_flags { self.a.adds_reg(sf, rd, T0, T1); }
-                else { self.a.add_reg(sf, rd, T0, T1); }
+                if set_flags { self.a.adds_reg(sf, rd, T0, rhs); }
+                else { self.a.add_reg(sf, rd, T0, rhs); }
             }
             if write_dst {
                 self.write_op_from(ins, 0, T2, w);
             }
         } else {
-            // 8/16-bit shift-to-MSB trick gives 100% exact N, Z, C, V!
+            // Bits above the value don't matter here: the shift, or the write at the end, drops them.
+            let a = self.read_low(ins, 0, w, T0);
+            let b = self.read_low(ins, 1, w, T1);
             if set_flags {
                 let sh = 32 - w * 8;
-                self.a.lsl_imm(false, T2, T0, sh);
-                self.a.lsl_imm(false, T3, T1, sh);
+                self.a.lsl_imm(false, T2, a, sh);
+                self.a.lsl_imm(false, T3, b, sh);
                 if is_sub {
                     self.a.subs_reg(false, T2, T2, T3);
                 } else {
@@ -1945,14 +1962,107 @@ impl<'a> DynarecCompiler<'a> {
                 }
             } else {
                 if is_sub {
-                    self.a.sub_reg(false, T2, T0, T1);
+                    self.a.sub_reg(false, T2, a, b);
                 } else {
-                    self.a.add_reg(false, T2, T0, T1);
+                    self.a.add_reg(false, T2, a, b);
                 }
                 if write_dst {
                     self.write_op_from(ins, 0, T2, w);
                 }
             }
+        }
+    }
+
+    /// 8/16-bit `CMP`. Equality and unsigned order are the same for the zero-extended values; the rest needs the values
+    /// at the top of the register.
+    fn emit_small_cmp(&mut self, ins: &Instruction, w: u32, live: u32) {
+        let sh = 32 - w * 8;
+        let imm = self.op_imm_u64(ins, 1).map(|v| v as u32 & (u32::MAX >> sh));
+        self.read_op_to(ins, 0, w, T0);
+        if live & !(RflagsBits::ZF | RflagsBits::CF) == 0 {
+            match imm {
+                Some(v) if v < 4096 => self.a.cmp_imm(false, T0, v),
+                _ => {
+                    self.read_op_to(ins, 1, w, T1);
+                    self.a.cmp_reg(false, T0, T1);
+                }
+            }
+            return;
+        }
+        match imm {
+            Some(0) => {
+                self.a.lsl_imm(false, T2, T0, sh);
+                self.a.cmp_imm(false, T2, 0);
+            }
+            Some(v) => {
+                self.a.lsl_imm(false, T2, T0, sh);
+                self.a.mov_imm32(T3, v << sh);
+                self.a.cmp_reg(false, T2, T3);
+            }
+            None => {
+                self.read_op_to(ins, 1, w, T1);
+                self.a.lsl_imm(false, T2, T0, sh);
+                self.a.lsl_imm(false, T3, T1, sh);
+                self.a.cmp_reg(false, T2, T3);
+            }
+        }
+    }
+
+    /// 8/16-bit `TEST` where one side is a constant, or both are the same register. False: not one of these.
+    fn emit_small_test(&mut self, ins: &Instruction, w: u32, live: u32) -> bool {
+        let sh = 32 - w * 8;
+        let all = u32::MAX >> sh;
+        let same = ins.op0_kind() == OpKind::Register && ins.op1_kind() == OpKind::Register && ins.op0_register() == ins.op1_register();
+        let mask = if same { all } else if let Some(v) = self.op_imm_u64(ins, 1) { v as u32 & all } else { return false };
+        // The mask removes whatever is above the value, so a register can be used as it is.
+        let val = match ins.op0_kind() {
+            OpKind::Register if !gpr_info(ins.op0_register()).unwrap().2 => gpr_info(ins.op0_register()).unwrap().0 as u32,
+            _ => {
+                self.read_op_to(ins, 0, w, T0);
+                T0
+            }
+        };
+        if live & !RflagsBits::ZF == 0 {
+            match Arm64Asm::logical_imm(false, mask as u64) {
+                Some(enc) => self.a.ands_enc(false, XZR, val, enc),
+                None => {
+                    self.a.mov_imm32(T1, mask);
+                    self.a.tst_reg(false, val, T1);
+                }
+            }
+        } else if mask == all {
+            self.a.lsl_imm(false, T3, val, sh);
+            self.a.cmp_imm(false, T3, 0); // C=1 (CF=0), V=0
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// `rd = rn <m> operand 1` for 32/64-bit AND, OR, XOR and TEST, with the flags if `set_flags`.
+    fn emit_logic_wide(&mut self, ins: &Instruction, m: Mnemonic, w: u32, rd: u32, rn: u32, set_flags: bool) {
+        let sf = w == 8;
+        match self.op_imm_u64(ins, 1).and_then(|v| Arm64Asm::logical_imm(sf, v)) {
+            Some(enc) => match m {
+                Mnemonic::Test => self.a.ands_enc(sf, XZR, rn, enc),
+                Mnemonic::And if set_flags => self.a.ands_enc(sf, rd, rn, enc),
+                Mnemonic::And => self.a.and_enc(sf, rd, rn, enc),
+                Mnemonic::Or => self.a.orr_enc(sf, rd, rn, enc),
+                _ => self.a.eor_enc(sf, rd, rn, enc),
+            },
+            None => {
+                let rhs = self.read_op_fast(ins, 1, w, T1);
+                match m {
+                    Mnemonic::Test => self.a.tst_reg(sf, rn, rhs),
+                    Mnemonic::And if set_flags => self.a.ands_reg(sf, rd, rn, rhs),
+                    Mnemonic::And => self.a.and_reg(sf, rd, rn, rhs),
+                    Mnemonic::Or => self.a.orr_reg(sf, rd, rn, rhs),
+                    _ => self.a.eor_reg(sf, rd, rn, rhs),
+                }
+            }
+        }
+        if set_flags && matches!(m, Mnemonic::Or | Mnemonic::Xor) {
+            self.a.cmp_imm(sf, rd, 0);
         }
     }
 
@@ -2116,60 +2226,27 @@ impl<'a> DynarecCompiler<'a> {
             return;
         }
 
-        // Fast 32/64-bit register destination path
         if w >= 4 && ins.op0_kind() == OpKind::Register {
-            let sf = w == 8;
             let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
-            let dst = didx as u32;
-            let rhs = self.read_op_fast(ins, 1, w, T1);
-            match m {
-                Mnemonic::Test => self.a.tst_reg(sf, dst, rhs),
-                Mnemonic::And => {
-                    if set_flags { self.a.ands_reg(sf, dst, dst, rhs); }
-                    else { self.a.and_reg(sf, dst, dst, rhs); }
-                }
-                Mnemonic::Or => {
-                    self.a.orr_reg(sf, dst, dst, rhs);
-                    if set_flags { self.a.cmp_imm(sf, dst, 0); }
-                }
-                Mnemonic::Xor => {
-                    self.a.eor_reg(sf, dst, dst, rhs);
-                    if set_flags { self.a.cmp_imm(sf, dst, 0); }
-                }
-                _ => unreachable!(),
-            }
+            return self.emit_logic_wide(ins, m, w, didx as u32, didx as u32, set_flags);
+        }
+        if w < 4 && m == Mnemonic::Test && self.emit_small_test(ins, w, live) {
             return;
         }
 
-        self.read_op_to(ins, 0, w, T0);
-        self.read_op_to(ins, 1, w, T1);
         if w >= 4 {
-            let sf = w == 8;
-            let rd = if write_dst { T2 } else { XZR };
-            match m {
-                Mnemonic::Test => self.a.tst_reg(sf, T0, T1),
-                Mnemonic::And => {
-                    if set_flags { self.a.ands_reg(sf, rd, T0, T1); }
-                    else { self.a.and_reg(sf, rd, T0, T1); }
-                }
-                Mnemonic::Or => {
-                    self.a.orr_reg(sf, T2, T0, T1);
-                    if set_flags { self.a.cmp_imm(sf, T2, 0); }
-                }
-                Mnemonic::Xor => {
-                    self.a.eor_reg(sf, T2, T0, T1);
-                    if set_flags { self.a.cmp_imm(sf, T2, 0); }
-                }
-                _ => unreachable!(),
-            }
+            self.read_op_to(ins, 0, w, T0);
+            self.emit_logic_wide(ins, m, w, T2, T0, set_flags);
             if write_dst {
                 self.write_op_from(ins, 0, T2, w);
             }
         } else {
+            let a = self.read_low(ins, 0, w, T0);
+            let b = self.read_low(ins, 1, w, T1);
             match m {
-                Mnemonic::Test | Mnemonic::And => self.a.and_reg(false, T2, T0, T1),
-                Mnemonic::Or => self.a.orr_reg(false, T2, T0, T1),
-                Mnemonic::Xor => self.a.eor_reg(false, T2, T0, T1),
+                Mnemonic::Test | Mnemonic::And => self.a.and_reg(false, T2, a, b),
+                Mnemonic::Or => self.a.orr_reg(false, T2, a, b),
+                Mnemonic::Xor => self.a.eor_reg(false, T2, a, b),
                 _ => unreachable!(),
             }
             if set_flags {
@@ -2303,6 +2380,18 @@ impl<'a> DynarecCompiler<'a> {
         }
 
         // Variable count in CL (note: live == 0 guaranteed by step_flag_mode!)
+        if w >= 4 && ins.op0_kind() == OpKind::Register && !matches!(m, Mnemonic::Rol) {
+            // ARM uses as many bits of the count as x86 does.
+            let (d, _, _) = gpr_info(ins.op0_register()).unwrap();
+            let d = d as u32;
+            match m {
+                Mnemonic::Shr => self.a.lsrv(sf, d, d, RCX_REG),
+                Mnemonic::Sar => self.a.asrv(sf, d, d, RCX_REG),
+                Mnemonic::Ror => self.a.rorv(sf, d, d, RCX_REG),
+                _ => self.a.lslv(sf, d, d, RCX_REG),
+            }
+            return;
+        }
         self.read_op_to(ins, 0, w, T0);
         if w == 8 {
             self.a.ubfx(true, T2, RCX_REG, 0, 6); // cl & 63
@@ -2558,12 +2647,11 @@ impl<'a> DynarecCompiler<'a> {
                 self.direct_branches.push((patch_off, tva, false));
             }
 
-            // Single-branch combined check: T1 == 0 iff RA_REG == resume_pc && RC_REG == 0!
-            // Leaves T0 = resume_pc ready for `shared_finish_lbl` if taken!
+            // The address alone tells: after an error it is never a real one (see `emit_result`), and with
+            // SE_TAIL_PENDING, "go to the return address" is a return. T0 is for `shared_finish_lbl`.
             self.a.ldr_lit64(T0, resume_pc);
-            self.a.sub_reg(true, T1, RA_REG, T0);
-            self.a.orr_reg(true, T1, T1, RC_REG);
-            self.a.cbnz(true, T1, finish_lbl);
+            self.a.cmp_reg(true, RA_REG, T0);
+            self.a.b_cond(Cond::Ne, finish_lbl);
             self.a.bind(post_call_lbl);
 
             self.cold_direct_calls.push(ColdDirectCallStub {
@@ -2603,9 +2691,8 @@ impl<'a> DynarecCompiler<'a> {
 
         self.a.bind(after_call_lbl);
         self.a.ldr_lit64(T0, resume_pc);
-        self.a.sub_reg(true, T1, RA_REG, T0);
-        self.a.orr_reg(true, T1, T1, RC_REG);
-        self.a.cbnz(true, T1, finish_lbl);
+        self.a.cmp_reg(true, RA_REG, T0);
+        self.a.b_cond(Cond::Ne, finish_lbl);
         self.a.bind(post_call_lbl);
 
         self.cold_calls.push(ColdCallStub {
@@ -2615,6 +2702,46 @@ impl<'a> DynarecCompiler<'a> {
             post_call_lbl,
             resume_pc,
         });
+    }
+
+    /// The end of `RET`, once the return address is in `RA_REG` and off the stack.
+    fn emit_return(&mut self) {
+        self.a.movz(false, RC_REG, SE_OK as u16, 0);
+        if self.has_calls {
+            self.a.ldp64_post(FP, LR, SP, 16);
+        }
+        self.a.ret();
+    }
+
+    /// Two pushes, two pops, or a pop and a return as one access. Returns the second instruction.
+    fn emit_stack_pair(&mut self, ins: &Instruction) -> Option<Instruction> {
+        let reg = |i: &Instruction| {
+            let (r, w, _) = (i.op0_kind() == OpKind::Register).then(|| gpr_info(i.op0_register()))??;
+            (w == 8 && r as u32 != RSP_REG).then_some(r as u32)
+        };
+        let m = ins.mnemonic();
+        if !matches!(m, Mnemonic::Push | Mnemonic::Pop) || self.blk_labels.contains_key(&ins.next_ip()) {
+            return None;
+        }
+        let next = *self.decoded.instructions.get(&ins.next_ip())?;
+        let first = reg(ins)?;
+        if m == Mnemonic::Pop && next.mnemonic() == Mnemonic::Ret && next.op_count() == 0 {
+            self.a.ldp64_post(first, RA_REG, RSP_REG, 16);
+            self.emit_return();
+            return Some(next);
+        }
+        if next.mnemonic() != m {
+            return None;
+        }
+        let second = reg(&next)?;
+        if m == Mnemonic::Push {
+            self.a.stp64_pre(second, first, RSP_REG, -16);
+        } else if first != second {
+            self.a.ldp64_post(first, second, RSP_REG, 16);
+        } else {
+            return None;
+        }
+        Some(next)
     }
 
     /// Emit direct external tail jump to `target_va`: 1-word patchable `B` (0 insns overhead in leaves!).
@@ -3766,6 +3893,8 @@ impl<'a> DynarecCompiler<'a> {
                     } else {
                         self.store_mem(ins, sidx as u32, w);
                     }
+                } else if ins.op0_kind() == OpKind::Memory && self.op_imm_u64(ins, 1) == Some(0) {
+                    self.store_mem(ins, XZR, w);
                 } else {
                     self.read_op_to(ins, 1, w, T0);
                     self.write_op_from(ins, 0, T0, w);
@@ -3793,6 +3922,10 @@ impl<'a> DynarecCompiler<'a> {
                     if dw == 4 {
                         self.a.mov_reg(false, didx as u32, didx as u32);
                     }
+                } else if ins.op1_kind() == OpKind::Register && dw >= 4 {
+                    let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
+                    let (sidx, _, high) = gpr_info(ins.op1_register()).unwrap();
+                    self.a.sbfx(dw == 8, didx as u32, sidx as u32, if high { 8 } else { 0 }, sw * 8);
                 } else {
                     self.read_op_to(ins, 1, sw, T0);
                     self.a.sbfx(true, T0, T0, 0, sw * 8);
@@ -3802,17 +3935,9 @@ impl<'a> DynarecCompiler<'a> {
 
             Mnemonic::Lea => {
                 let dw = op_byte_size(ins, 0);
-                if dw == 8 && ins.op0_kind() == OpKind::Register {
+                if dw >= 4 {
                     let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
-                    // Careful: compute_ea into didx directly if didx isn't memory_index!
-                    let uses_didx_as_index = ins.memory_index() != Register::None
-                        && gpr_info(ins.memory_index()).map(|(i, _, _)| i as u32) == Some(didx as u32);
-                    if !uses_didx_as_index {
-                        self.compute_ea(ins, didx as u32);
-                    } else {
-                        self.compute_ea(ins, T0);
-                        self.a.mov_reg(true, didx as u32, T0);
-                    }
+                    self.compute_ea_sized(ins, didx as u32, dw == 8);
                 } else {
                     self.compute_ea(ins, T0);
                     self.write_op_from(ins, 0, T0, dw);
@@ -3909,6 +4034,11 @@ impl<'a> DynarecCompiler<'a> {
 
             Mnemonic::Not => {
                 let w = op_byte_size(ins, 0);
+                if w >= 4 && ins.op0_kind() == OpKind::Register {
+                    let (d, _, _) = gpr_info(ins.op0_register()).unwrap();
+                    self.a.mvn_reg(w == 8, d as u32, d as u32);
+                    return false;
+                }
                 self.read_op_to(ins, 0, w, T0);
                 self.a.mvn_reg(w == 8, T1, T0);
                 self.write_op_from(ins, 0, T1, w);
@@ -4399,11 +4529,7 @@ impl<'a> DynarecCompiler<'a> {
                         self.a.add_i64(true, RSP_REG, RSP_REG, imm, T0);
                     }
                 }
-                self.a.movz(false, RC_REG, SE_OK as u16, 0);
-                if self.has_calls {
-                    self.a.ldp64_post(FP, LR, SP, 16);
-                }
-                self.a.ret();
+                self.emit_return();
                 return true;
             }
 
@@ -4537,6 +4663,15 @@ impl<'a> DynarecCompiler<'a> {
                     // Keep the case's number for the jump: the load often overwrites it.
                     let (index, _, _) = gpr_info(ins.memory_index()).unwrap();
                     self.a.str_uimm(index as u32, CPU_REG, OFF_SWITCH_CASE, 4);
+                }
+                if let Some(next) = self.emit_stack_pair(ins) {
+                    // Neither of them touches flags.
+                    if next.mnemonic() == Mnemonic::Ret {
+                        terminated = true;
+                        break;
+                    }
+                    pc = next.next_ip();
+                    continue;
                 }
                 let is_term = self.lower_insn(ins, mode);
                 mode = step_flag_mode(ins, mode, live_after).unwrap_or(FlagMode::Unknown);

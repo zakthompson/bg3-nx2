@@ -8,7 +8,8 @@ start it again; that is a matter of luck for now.
 
 - Expected at best: the NVIDIA logo, then the loading screen with "Generating shader cache" and a percentage. It has never
   run on the console, so a black screen or a crash is just as useful.
-- Making the shader cache can take long the first time. If the percentage still rises, leave it.
+- Making the shader cache can take long the first time. If the percentage still rises, leave it. It is saved about 20 s
+  after it is done, so later starts should be much quicker. If there is time, start the game a second time to see.
 - The first screen after loading is Larian's licence agreement. It is yours to accept (A).
 - Let it run for 5 minutes, or until it crashes. If the menu appears, try the buttons and listen for sound.
 - Close it with HOME, then X. Turn FTP back on; the log and a picture of the screen every 10 s are in

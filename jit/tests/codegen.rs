@@ -25,6 +25,10 @@ impl Code {
         Self { mem, n: snippets.len(), stack: vec![0; 512] }
     }
     fn run(&mut self, i: usize, cpu: &mut SeCpu) {
+        assert_eq!(self.result(i, cpu), SE_OK, "snippet {i}");
+        assert_eq!(cpu.rip, RET);
+    }
+    fn result(&mut self, i: usize, cpu: &mut SeCpu) -> i32 {
         assert!(i < self.n);
         let va = self.mem.as_ptr() as u64 + 0x1000 + (i * SLOT) as u64;
         let pe = unsafe { decoder::MappedPe::from_memory(self.mem.as_ptr() as u64, self.mem.as_ptr(), self.mem.len()) };
@@ -34,8 +38,7 @@ impl Code {
         unsafe { *(sp as *mut u64) = RET; }
         cpu.r[4] = sp;
         cpu.call_limit = 64;
-        assert_eq!(unsafe { w64_jit_call(cpu, va) }, SE_OK, "snippet {i}");
-        assert_eq!(cpu.rip, RET);
+        unsafe { w64_jit_call(cpu, va) }
     }
 }
 fn cpu() -> Box<SeCpu> { unsafe { Box::new(core::mem::zeroed()) } }
@@ -201,4 +204,294 @@ fn a_switch() {
         if case == 0 { compiled = count(); }
     }
     assert_eq!(count(), compiled, "a case was translated on its own");
+}
+
+/// Runs `code` with these registers; returns the registers after it.
+fn regs(c: &mut Code, i: usize, set: &[(usize, u64)]) -> [u64; 16] {
+    let mut s = cpu();
+    for &(r, v) in set { s.r[r] = v; }
+    c.run(i, &mut s);
+    core::array::from_fn(|r| s.r[r])
+}
+
+/// x86 `a <op> b` in `bits` bits: the result (of `cmp` and `test`: `a`) and whether condition `cc` holds after it.
+/// `op` is the instruction's number in x86's own order: add or adc sbb and sub xor cmp, and 8 for test.
+fn model(op: u8, cc: u8, a: u64, b: u64, bits: u32) -> (u64, bool) {
+    let m = u64::MAX >> (64 - bits);
+    let (a, b) = (a & m, b & m);
+    let top = |v: u64| v >> (bits - 1) & 1 == 1;
+    let (r, cf, of) = match op {
+        0 => { let r = a.wrapping_add(b) & m; (r, r < a, top(a) == top(b) && top(r) != top(a)) }
+        5 | 7 => { let r = a.wrapping_sub(b) & m; (r, a < b, top(a) != top(b) && top(r) != top(a)) }
+        1 => (a | b, false, false),
+        6 => (a ^ b, false, false),
+        _ => (a & b, false, false),
+    };
+    let (zf, sf) = (r == 0, top(r));
+    let v = match cc >> 1 { 0 => of, 1 => cf, 2 => zf, 3 => cf || zf, 4 => sf, 6 => sf != of, 7 => zf || sf != of, _ => unreachable!() };
+    (if op >= 7 { a } else { r }, v != (cc & 1 == 1))
+}
+
+#[test]
+fn every_condition_after_arithmetic() {
+    let _g = LOCK.lock().unwrap();
+    // The first operand is rcx, ch or [rdi]; the second is rdx or a constant. The condition goes to r8.
+    #[derive(Clone, Copy, PartialEq)] enum To { Reg, High, Mem }
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for op in [0u8, 1, 4, 5, 6, 7, 8] {
+        for to in [To::Reg, To::High, To::Mem] {
+            for bits in if to == To::High { &[8u32][..] } else { &[8, 16, 32, 64] } {
+                let bits = *bits;
+                let imms: Vec<Option<u32>> = match (op, bits) {
+                    (_, 8) => vec![None, Some(0), Some(1), Some(5), Some(0x7F), Some(0x80), Some(0xBF), Some(0xFF)],
+                    (_, 16) => vec![None, Some(0), Some(1), Some(0xFFF), Some(0x1000), Some(0x8001), Some(0xFFFF)],
+                    _ => vec![None, Some(0), Some(1), Some(0xFFF), Some(0x1000), Some(0x12_3000), Some(0x12_3001), Some(0x100_0000), Some(u32::MAX), Some(0xFFFF_F000), Some(0x8000_0000)],
+                };
+                for imm in imms {
+                    for cc in (0..16u8).filter(|c| c >> 1 != 5) { // no parity
+                        let mut b = match bits { 16 => vec![0x66], 64 => vec![0x48], _ => vec![] };
+                        let wide = (bits != 8) as u8;
+                        let rm = match to { To::Reg => 0xC1u8, To::High => 0xC5, To::Mem => 0x07 };
+                        match imm {
+                            None => b.extend_from_slice(&[if op == 8 { 0x84 } else { op << 3 } | wide, rm | 2 << 3]),
+                            Some(v) => {
+                                b.extend_from_slice(&if op == 8 { [0xF6 | wide, rm] } else { [0x80 | wide, rm | op << 3] });
+                                b.extend_from_slice(&v.to_le_bytes()[..(bits as usize / 8).min(4)]);
+                            }
+                        }
+                        b.extend_from_slice(&[0x41, 0x0F, 0x90 | cc, 0xC0]); // setcc r8b
+                        code.push(b);
+                        info.push((op, to, bits, imm, cc));
+                    }
+                }
+            }
+        }
+    }
+    for (b, bits) in [(vec![0x84, 0xC9], 8u32), (vec![0x66, 0x85, 0xC9], 16), (vec![0x85, 0xC9], 32)] { // test cl, cl and so on
+        for cc in (0..16u8).filter(|c| c >> 1 != 5) {
+            code.push([&b[..], &[0x41, 0x0F, 0x90 | cc, 0xC0]].concat());
+            info.push((8, To::Reg, bits, Some(u32::MAX), cc));
+        }
+    }
+    let mut c = Code::new(&code);
+    let vals = [0u64, 1, 0x7F, 0x80, 0x8080, 0x1000, 0x12_3000, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF, 0x1234_5678_9ABC_4001, 1 << 63, u64::MAX];
+    let mut bad = Vec::new();
+    for (i, &(op, to, bits, imm, cc)) in info.iter().enumerate() {
+        for a in vals {
+            // One other value for each is enough when neither is a constant: there are thousands of these.
+            for b in if imm.is_some() { vec![0x77] } else { vec![a, vals[(i + a as usize % 7) % vals.len()]] } {
+                let mut cell = [a, 0x5A5A_5A5A_5A5A_5A5A];
+                let r = regs(&mut c, i, &[(1, a), (2, b), (7, cell.as_mut_ptr() as u64), (8, 0xAA00)]);
+                let by = imm.map_or(b, |v| if bits == 64 { v as i32 as i64 as u64 } else { v as u64 });
+                let sh = if to == To::High { 8 } else { 0 };
+                let (res, cond) = model(op, cc, a >> sh, by, bits);
+                let m = (u64::MAX >> (64 - bits)) << sh;
+                let merged = a & !m | res << sh;
+                let cell = unsafe { core::ptr::read_volatile(&cell) };
+                let ok = match to {
+                    To::Mem => cell[0] == merged && r[1] == a,
+                    _ => r[1] == if bits == 32 && op < 7 { res } else { merged } && cell[0] == a,
+                };
+                if !ok || cell[1] != 0x5A5A_5A5A_5A5A_5A5A || r[2] != b || r[8] != 0xAA00 | cond as u64 {
+                    bad.push(format!("{:02x?}: {a:#x} {by:#x}", code[i]));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong, first: {:#?}", bad.len(), &bad[..bad.len().min(8)]);
+}
+
+#[test]
+fn every_logical_constant() {
+    let _g = LOCK.lock().unwrap();
+    // Every run of ones at every rotation, in elements of 2 to 64 bits; and the same with one bit flipped.
+    let mut consts = std::collections::BTreeSet::from([0u64, u64::MAX, 5, 0x1234_5678]);
+    for size in [2u32, 4, 8, 16, 32, 64] {
+        for ones in 1..size {
+            for rot in 0..size {
+                let run = (1u64 << ones) - 1;
+                let e = if rot == 0 { run } else { (run >> rot | run << (size - rot)) & (u64::MAX >> (64 - size)) };
+                let v = (0..64 / size).fold(0u64, |v, k| v | e << (k * size));
+                consts.insert(v);
+                assert!(bg3jit::arm64_asm::Arm64Asm::logical_imm(true, v).is_some(), "{v:#x}");
+            }
+        }
+    }
+    let mut enc = std::collections::HashSet::new();
+    for &v in &consts {
+        if let Some(e) = bg3jit::arm64_asm::Arm64Asm::logical_imm(true, v) { assert!(enc.insert(e), "{v:#x} shares its encoding"); }
+    }
+    assert_eq!(enc.len(), 5334); // as many as the architecture has
+    // As 32-bit constants, and sign-extended for 64 bits. and, or, xor: result in rcx.
+    let c32: std::collections::BTreeSet<u32> = consts.iter().map(|&v| v as u32).filter(|v| v.count_ones() % 3 != 1 || *v < 0x1000).collect();
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for &v in &c32 {
+        for (op, modrm) in [(0, 0xE1u8), (1, 0xC9), (2, 0xF1)] {
+            for wide in [false, true] {
+                let mut b = if wide { vec![0x48] } else { vec![] };
+                b.extend_from_slice(&[0x81, modrm]);
+                b.extend_from_slice(&v.to_le_bytes());
+                code.push(b);
+                info.push((op, wide, v));
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    let a = 0x9E37_79B9_7F4A_7C15u64;
+    for (i, &(op, wide, v)) in info.iter().enumerate() {
+        let k = v as i32 as i64 as u64;
+        let r = match op { 0 => a & k, 1 => a | k, _ => a ^ k };
+        let want = if wide { r } else { r & 0xFFFF_FFFF };
+        assert_eq!(regs(&mut c, i, &[(1, a)])[1], want, "op {op} wide {wide} constant {v:#x}");
+    }
+}
+
+#[test]
+fn every_lea_form() {
+    let _g = LOCK.lock().unwrap();
+    // lea with 64/32/16-bit results and 64/32-bit addresses, where the result may be one of the address's registers.
+    let disps = [0i32, 1, 0x7FF, 0x1000, 0x1234_5678, -1, -0x1000, -0x1234_5678];
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for prefix in 0..6usize {
+        for dst in [0u8, 6, 7] {
+            for form in 0..6u8 {
+                for d in disps {
+                    let mut b = if prefix >= 3 { vec![0x67] } else { vec![] };
+                    match prefix % 3 { 0 => b.push(0x48), 1 => {} _ => b.push(0x66) }
+                    b.push(0x8D);
+                    match form {
+                        0 => b.push(0x87 | dst << 3), // [rdi + disp]
+                        5 => b.extend_from_slice(&[0x04 | dst << 3, 0x80 | 6 << 3 | 5]), // [rsi*4 + disp]
+                        f => b.extend_from_slice(&[0x84 | dst << 3, (f - 1) << 6 | 6 << 3 | 7]), // [rdi + rsi*{1,2,4,8} + disp]
+                    }
+                    b.extend_from_slice(&d.to_le_bytes());
+                    code.push(b);
+                    info.push((prefix, dst as usize, form, d));
+                }
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    let (rdi, rsi, rax) = (0xFEDC_BA98_F654_3210u64, 0x0123_4567_89AB_CDEFu64, 0x5555_6666_7777_8888u64);
+    for (i, &(prefix, dst, form, d)) in info.iter().enumerate() {
+        let mut ea = d as i64 as u64;
+        if form != 5 { ea = ea.wrapping_add(rdi); }
+        if form > 0 { ea = ea.wrapping_add(rsi << if form == 5 { 2 } else { form - 1 }); }
+        if prefix >= 3 { ea &= 0xFFFF_FFFF; }
+        let old = [rax, 0, 0, 0, 0, 0, rsi, rdi][dst];
+        let want = match prefix % 3 { 0 => ea, 1 => ea & 0xFFFF_FFFF, _ => old & !0xFFFF | ea & 0xFFFF };
+        let r = regs(&mut c, i, &[(0, rax), (6, rsi), (7, rdi)]);
+        assert_eq!(r[dst], want, "{:02x?}", code[i]);
+        for (k, v) in [(0, rax), (6, rsi), (7, rdi)] { if k != dst { assert_eq!(r[k], v, "{:02x?} changed register {k}", code[i]); } }
+    }
+}
+
+#[test]
+fn pushes_and_pops() {
+    let _g = LOCK.lock().unwrap();
+    // push/pop runs of every length up to 5 (rax, rcx, rdx, rbx, rsi), popped in the same order, so the values swap ends.
+    let regs_ = [0u8, 1, 2, 3, 6];
+    let mut code = Vec::new();
+    for n in 1..=5usize {
+        let mut b: Vec<u8> = regs_[..n].iter().map(|r| 0x50 | r).collect();
+        b.extend(regs_[..n].iter().map(|r| 0x58 | r));
+        code.push(b);
+    }
+    code.push(vec![0x50, 0x51, 0x58, 0x58, 0x51, 0x54, 0x5A, 0x59]); // the same register twice, and rsp itself
+    let mut c = Code::new(&code);
+    let set: Vec<(usize, u64)> = regs_.iter().map(|&r| (r as usize, 0x1111 * (r as u64 + 1))).collect();
+    for n in 1..=5usize {
+        let r = regs(&mut c, n - 1, &set);
+        for k in 0..5 { assert_eq!(r[set[k].0], set[if k < n { n - 1 - k } else { k }].1, "{n} registers, number {k}"); }
+    }
+    let sp = (c.stack.as_ptr() as u64 + 2048) & !15;
+    let r = regs(&mut c, 5, &set);
+    assert_eq!((r[0], r[1], r[2], r[4]), (set[0].1, set[1].1, sp - 8, sp + 8));
+}
+
+#[test]
+fn errors_get_out_of_nested_calls() {
+    let _g = LOCK.lock().unwrap();
+    // 0 calls 1, 1 calls 2, and 2 divides by rcx after a call to 3 that returns normally. Then each adds 1 to r8.
+    let call = |from: usize, at: usize, to: usize| {
+        let rel = (to * SLOT) as i32 - (from * SLOT + at + 5) as i32;
+        [&[0xE8][..], &rel.to_le_bytes()].concat()
+    };
+    let inc = [0x49u8, 0xFF, 0xC0];
+    let mut code = vec![[call(0, 0, 1), inc.to_vec()].concat(), [call(1, 0, 2), inc.to_vec()].concat()];
+    code.push([call(2, 0, 3), vec![0xF7, 0xF1], inc.to_vec()].concat());
+    code.push(vec![0x31, 0xD2]); // xor edx, edx
+    let mut c = Code::new(&code);
+    for (divisor, ok) in [(3u64, true), (0, false), (7, true)] {
+        let mut s = cpu();
+        (s.r[0], s.r[1]) = (100, divisor);
+        let rc = c.result(0, &mut s);
+        assert_eq!(rc == SE_OK, ok, "dividing by {divisor}: {rc}");
+        assert_eq!(s.r[8], if ok { 3 } else { 0 });
+        assert_eq!(s.rip >> 63, ok as u64, "the mark for errors is still in the address: {:#x}", s.rip); // RET has that bit
+        if ok { assert_eq!((s.r[0], s.rip), (100 / divisor, RET)); }
+    }
+}
+
+#[test]
+fn extensions_shifts_and_constant_stores() {
+    let _g = LOCK.lock().unwrap();
+    // (code, what it leaves in rdx, from rcx = a and rdx = b)
+    type F = fn(u64, u64) -> u64;
+    let on_regs: Vec<(&[u8], F)> = vec![
+        (&[0x48, 0x63, 0xD1], |a, _| a as i32 as i64 as u64), // movsxd rdx, ecx
+        (&[0x48, 0x0F, 0xBE, 0xD1], |a, _| a as i8 as i64 as u64), // movsx rdx, cl
+        (&[0x0F, 0xBE, 0xD1], |a, _| a as i8 as i32 as u32 as u64), // movsx edx, cl
+        (&[0x0F, 0xBE, 0xD5], |a, _| (a >> 8) as i8 as i32 as u32 as u64), // movsx edx, ch
+        (&[0x0F, 0xBF, 0xD1], |a, _| a as i16 as i32 as u32 as u64), // movsx edx, cx
+        (&[0x48, 0x0F, 0xBF, 0xD1], |a, _| a as i16 as i64 as u64), // movsx rdx, cx
+        (&[0x66, 0x0F, 0xBE, 0xD1], |a, b| b & !0xFFFF | a as i8 as i16 as u16 as u64), // movsx dx, cl
+        (&[0xF7, 0xD2], |_, b| !b & 0xFFFF_FFFF), // not edx
+        (&[0x48, 0xF7, 0xD2], |_, b| !b), // not rdx
+        (&[0x66, 0xF7, 0xD2], |_, b| b ^ 0xFFFF), // not dx
+        (&[0xD3, 0xE2], |a, b| ((b as u32) << (a & 31)) as u64), // shl edx, cl
+        (&[0x48, 0xD3, 0xE2], |a, b| b << (a & 63)),
+        (&[0xD3, 0xEA], |a, b| ((b as u32) >> (a & 31)) as u64), // shr edx, cl
+        (&[0x48, 0xD3, 0xEA], |a, b| b >> (a & 63)),
+        (&[0xD3, 0xFA], |a, b| ((b as i32) >> (a & 31)) as u32 as u64), // sar edx, cl
+        (&[0x48, 0xD3, 0xFA], |a, b| ((b as i64) >> (a & 63)) as u64),
+        (&[0xD3, 0xCA], |a, b| (b as u32).rotate_right(a as u32 & 31) as u64), // ror edx, cl
+        (&[0x48, 0xD3, 0xCA], |a, b| b.rotate_right(a as u32 & 63)),
+        (&[0xD3, 0xC2], |a, b| (b as u32).rotate_left(a as u32 & 31) as u64), // rol edx, cl
+        (&[0x48, 0xD3, 0xC2], |a, b| b.rotate_left(a as u32 & 63)),
+    ];
+    // Stores of a constant to [rdi], and accesses through fs.
+    let stores: [(&[u8], usize, u64); 6] = [
+        (&[0xC6, 0x07, 0], 1, 0), (&[0x66, 0xC7, 0x07, 0, 0], 2, 0), (&[0xC7, 0x07, 0, 0, 0, 0], 4, 0), (&[0x48, 0xC7, 0x07, 0, 0, 0, 0], 8, 0),
+        (&[0x48, 0xC7, 0x07, 0xFE, 0xFF, 0xFF, 0xFF], 8, -2i64 as u64), (&[0x48, 0xC7, 0x87, 0, 0, 0, 0, 5, 0, 0, 0], 8, 5),
+    ];
+    let mut code: Vec<Vec<u8>> = on_regs.iter().map(|c| c.0.to_vec()).chain(stores.iter().map(|c| c.0.to_vec())).collect();
+    let fs = code.len();
+    code.push(vec![0x64, 0x48, 0x8B, 0x14, 0x25, 0x28, 0, 0, 0]); // mov rdx, fs:[0x28]
+    code.push(vec![0x64, 0x48, 0x8B, 0x14, 0x25, 0xF0, 0xFF, 0xFF, 0xFF]); // mov rdx, fs:[-0x10]
+    code.push(vec![0x64, 0x48, 0x3B, 0x0C, 0x25, 0x28, 0, 0, 0, 0x0F, 0x94, 0xC2]); // cmp rcx, fs:[0x28]; sete dl
+    code.push(vec![0x64, 0x48, 0x8B, 0x57, 0x08]); // mov rdx, fs:[rdi + 8]
+    let mut c = Code::new(&code);
+    for a in [0u64, 1, 7, 0x1F, 0x20, 0x3F, 0x80, 0x8081, 0x7FFF_FF7F, 0x8000_0000, 0xFEDC_BA98_F654_B2A1, u64::MAX] {
+        for b in [0u64, 1, 0x8000_0001, 0x9E37_79B9_7F4A_7C15, u64::MAX] {
+            for (i, (code, f)) in on_regs.iter().enumerate() {
+                assert_eq!(regs(&mut c, i, &[(1, a), (2, b)])[2], f(a, b), "{code:02x?}: {a:#x} {b:#x}");
+            }
+        }
+    }
+    for (i, &(code, n, v)) in stores.iter().enumerate() {
+        let mut cell = [0xEEu8; 16];
+        regs(&mut c, on_regs.len() + i, &[(7, cell.as_mut_ptr() as u64 + 3)]);
+        let cell = unsafe { core::ptr::read_volatile(&cell) };
+        assert_eq!(&cell[3..3 + n], &v.to_le_bytes()[..n], "{code:02x?}");
+        assert!(cell[..3].iter().chain(&cell[3 + n..]).all(|&x| x == 0xEE), "{code:02x?}");
+    }
+    let tls: [u64; 16] = core::array::from_fn(|k| 0x1000 + k as u64);
+    for (i, want) in [0x1000 + 4 + 5, 0x1000 + 4 - 2, 1, 0x1000 + 4 + 3 + 1] .into_iter().enumerate() {
+        let mut s = cpu();
+        s.fs_base = tls[4..].as_ptr() as u64;
+        (s.r[1], s.r[7]) = (0x1000 + 4 + 5, 24);
+        c.run(fs + i, &mut s);
+        assert_eq!(s.r[2], want, "fs access {i}");
+    }
 }

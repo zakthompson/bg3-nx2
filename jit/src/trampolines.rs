@@ -108,6 +108,31 @@ pub fn emit_reload_all(a: &mut Arm64Asm) {
     a.ldr_uimm(FS_REG, CPU_REG, 6704, 8);
 }
 
+/// Goes to `done` unless `RC_REG` is an error.
+fn emit_unless_error(a: &mut Arm64Asm, done: usize) {
+    a.cbz(false, RC_REG, done);
+    a.sub_imm(false, T5, RC_REG, SE_TAIL_PENDING as u32, false);
+    a.cbz(false, T5, done);
+}
+
+/// Takes a result code from C or Rust code. After an error, the address in `RA_REG` gets its top bit set: the check after
+/// a call only compares that address with the expected one, and an old address could look right by chance.
+fn emit_result(a: &mut Arm64Asm) {
+    let done = a.new_label();
+    a.mov_reg(false, RC_REG, 0);
+    emit_unless_error(a, done);
+    a.movz(true, T5, 0x8000, 48);
+    a.orr_reg(true, RA_REG, RA_REG, T5);
+    a.bind(done);
+}
+/// Takes the mark off again, before others see the address.
+fn emit_unmark(a: &mut Arm64Asm) {
+    let done = a.new_label();
+    emit_unless_error(a, done);
+    a.ubfx(true, RA_REG, RA_REG, 0, 63);
+    a.bind(done);
+}
+
 pub fn emit_dynarec_enter(table_ptr: u64, rt_ptr: u64) -> Result<Vec<u8>, String> {
     let mut a = Arm64Asm::new(128);
     // Save AAPCS64 callee-saved x19..x30 (96B) + d8..d15 (64B) = 160B.
@@ -134,6 +159,7 @@ pub fn emit_dynarec_enter(table_ptr: u64, rt_ptr: u64) -> Result<Vec<u8>, String
 
     // Store guest GPRs, XMMs, rip (x16) back to cpu
     emit_flush_all(&mut a);
+    emit_unmark(&mut a);
     a.str_uimm(RA_REG, CPU_REG, 128, 8);
     a.mov_reg(false, 0, RC_REG); // return rc in w0
 
@@ -163,8 +189,8 @@ pub fn emit_tramp_call_c_abi() -> Result<Vec<u8>, String> {
     emit_flush_all(&mut a);
     a.mov_reg(true, 0, CPU_REG);
     a.blr(RA_REG);
-    a.mov_reg(false, RC_REG, 0);
     a.ldr_uimm(RA_REG, CPU_REG, 128, 8);
+    emit_result(&mut a);
     emit_reload_all(&mut a);
     a.ldp64_post(FP, LR, SP, 16);
     a.ret();
@@ -183,8 +209,8 @@ pub fn emit_tramp_call_miss() -> Result<Vec<u8>, String> {
     a.mov_reg(true, 2, T1);
     a.ldr_uimm(T5, RT_REG, OFF_FN_MISS, 8);
     a.blr(T5);
-    a.mov_reg(false, RC_REG, 0);
     a.ldr_uimm(RA_REG, CPU_REG, 128, 8);
+    emit_result(&mut a);
     emit_reload_all(&mut a);
     a.ldp64_post(FP, LR, SP, 16);
     a.ret();
@@ -198,6 +224,7 @@ pub fn emit_tramp_finish_direct() -> Result<Vec<u8>, String> {
     let mut a = Arm64Asm::new(80);
     a.stp64_pre(FP, LR, SP, -16);
     emit_flush_all(&mut a);
+    emit_unmark(&mut a);
     a.str_uimm(RA_REG, CPU_REG, 128, 8); // cpu->rip = x16
     a.mov_reg(true, 0, CPU_REG);
     a.mov_reg(false, 1, RC_REG);
@@ -205,8 +232,8 @@ pub fn emit_tramp_finish_direct() -> Result<Vec<u8>, String> {
     a.add_imm(true, 3, SP, 16, false); // where the call site keeps the address to go on at
     a.ldr_uimm(T5, RT_REG, OFF_FN_FINISH, 8);
     a.blr(T5);
-    a.mov_reg(false, RC_REG, 0);
     a.ldr_uimm(RA_REG, CPU_REG, 128, 8);
+    emit_result(&mut a);
     emit_reload_all(&mut a);
     a.ldp64_post(FP, LR, SP, 16);
     a.ret();
@@ -226,7 +253,7 @@ pub fn emit_tramp_idiv() -> Result<Vec<u8>, String> {
     a.mov_reg(false, 3, T2);
     a.ldr_uimm(T5, RT_REG, OFF_FN_IDIV, 8);
     a.blr(T5);
-    a.mov_reg(false, RC_REG, 0);
+    emit_result(&mut a);
     emit_reload_all(&mut a);
     a.ldp64_post(FP, LR, SP, 16);
     a.ret();
@@ -248,7 +275,7 @@ pub fn emit_tramp_rep() -> Result<Vec<u8>, String> {
     a.mov_reg(false, 2, T1);
     a.ldr_uimm(T5, RT_REG, OFF_FN_REP, 8);
     a.blr(T5);
-    a.mov_reg(false, RC_REG, 0);
+    emit_result(&mut a);
     emit_reload_all(&mut a);
     a.ldp64_post(FP, LR, SP, 16);
     a.ret();
