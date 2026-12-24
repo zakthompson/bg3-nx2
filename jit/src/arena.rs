@@ -7,23 +7,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-pub const CODE_TABLE_SLOTS: usize = 1 << CODE_TABLE_BITS; // 16 MiB. The game's 375,599 functions fill 36%; 2^19 would push 10,587 of them into the locked fallback map
-const CODE_TABLE_BITS: u32 = 20;
-pub const CODE_TABLE_MASK: usize = CODE_TABLE_SLOTS - 1;
-pub const CODE_TABLE_HASH_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
-pub const CODE_TABLE_HASH_SHIFT: u32 = 64 - CODE_TABLE_BITS;
-/// Extra trailing linear-probe slots so `slots[h + 0..8]` NEVER wraps or bounds-faults in ARM64 inline probe!
-pub const CODE_TABLE_PROBE_PAD: usize = 8;
-
-/// Low-bit pointer tags stored in `CodeTable` slots (`fn_ptr` is always >= 4-byte aligned):
-/// - `0`: Direct AArch64 Register-Pinned Dynarec function (no EH)
-/// - `TAG_EH (1)`: Cranelift function with `.pdata` EH handler (dispatched via `EH_CALL_HOOK`)
-/// - `TAG_C_ABI (2)`: Standard C-ABI function (`extern "C" fn(*mut SeCpu) -> i32`: Cranelift or C shim)
-/// - `TAG_FAST_SYSV (3)`: Zero-spill native SysV integer C function (`extern "C" fn(u64..u64) -> u64`)
-pub const TAG_EH: usize = 1;
-pub const TAG_C_ABI: usize = 2;
-pub const TAG_FAST_SYSV: usize = 3;
-pub const TAG_MASK: usize = 3;
+pub use crate::abi::*;
 
 const CACHE_SLOTS: usize = CODE_TABLE_SLOTS;
 const CACHE_MASK: usize = CODE_TABLE_MASK;

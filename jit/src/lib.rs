@@ -1,16 +1,20 @@
 //! Clean-room `libninahjit.so` entrypoint: on-device x86-64 -> ARM64/x86-64 Cranelift JIT
 //! for multi-module Win64 PE images (zero copyrighted game bytes).
 
+pub mod abi;
 pub mod arena;
 pub mod arm64_asm;
 pub mod arm64_dynarec;
 pub mod cache;
 pub mod cpu;
 pub mod decoder;
+pub mod div_mul;
 pub mod lower;
 pub mod lower_ext;
 pub mod memory;
 pub mod sha256;
+pub mod trampolines;
+pub mod x87_env;
 
 #[cfg(not(target_arch = "aarch64"))]
 use crate::arena::TAG_FAST_SYSV;

@@ -3,6 +3,10 @@
 
 #![allow(dead_code)]
 
+extern crate alloc;
+
+use alloc::{format, string::String, vec::Vec};
+
 /// ARM64 condition codes (4-bit `cond` field).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u32)]

@@ -3,6 +3,8 @@
 //! x87 fallback, and relocatable helper table for persistent on-device code cache).
 
 use crate::cpu::*;
+#[allow(unused_imports)]
+use crate::x87_env::*;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
@@ -944,7 +946,7 @@ pub unsafe extern "C" fn se_jit_rep_string(c: *mut SeCpu, op_flags: u32, elem_si
 // Minimal thread-local x87 FPU fallback (covers legacy d3dx9_42.dll / CRT sites)
 // ============================================================================
 
-struct X87State {
+pub struct X87State {
     st: [f64; 8],
     top: usize,
     sw: u16,
@@ -952,7 +954,7 @@ struct X87State {
 }
 
 impl X87State {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self { st: [0.0; 8], top: 0, sw: 0, _cw: 0x037f }
     }
     #[inline]
@@ -970,10 +972,6 @@ impl X87State {
         self.top = (self.top + 1) & 7;
         v
     }
-}
-
-std::thread_local! {
-    static X87: core::cell::RefCell<X87State> = const { core::cell::RefCell::new(X87State::new()) };
 }
 
 /// Minimal x87 FPU helper.
@@ -1026,8 +1024,7 @@ pub unsafe extern "C" fn se_jit_x87_op(c: *mut SeCpu, op: u32, addr_or_reg: u64,
         }
     };
 
-    X87.with(|cell| {
-        let mut s = cell.borrow_mut();
+    crate::x87_env::with(|s| {
         let i = (addr_or_reg & 7) as usize;
         match op {
             1 => { let v = load_f32(c, addr_or_reg); s.push(v); }
