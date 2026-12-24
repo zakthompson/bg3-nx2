@@ -184,7 +184,7 @@ void bg3_thread_destroy_state(Bg3ThreadState *ts) {
  * Host Trampoline Registry (SysV AMD64 guest -> host C handlers)
  * ============================================================================ */
 
-#define MAX_TRAMPS 4096
+#define MAX_TRAMPS (BG3_TRAMP_SIZE / BG3_TRAMP_STRIDE)
 
 typedef struct TrampEntry {
     char name[160];

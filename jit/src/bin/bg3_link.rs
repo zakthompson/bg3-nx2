@@ -79,6 +79,18 @@ fn read_plt(elf: &[u8], base: u64, out: &mut Vec<(u64, u64)>) {
     }
 }
 
+/// Every address in the data of an ELF file (`R_X86_64_RELATIVE`).
+fn read_pointers(elf: &[u8], base: u64, out: &mut Vec<u64>) {
+    let (sh, size, n) = (u64_at(elf, 40) as usize, u16_at(elf, 58) as usize, u16_at(elf, 60) as usize);
+    for i in 0..n {
+        let at = sh + i * size;
+        if u32_at(elf, at + 4) == 4 { // SHT_RELA
+            let (off, len) = (u64_at(elf, at + 24) as usize, u64_at(elf, at + 32) as usize);
+            out.extend((off..off + len).step_by(24).filter(|&o| u64_at(elf, o + 8) == 8).map(|o| base + u64_at(elf, o + 16)));
+        }
+    }
+}
+
 fn branch(from: u64, to: u64, link: bool) -> u32 {
     let d = to as i64 - from as i64;
     assert!(d % 4 == 0 && (-(1 << 27)..(1 << 27)).contains(&d), "branch out of range: {d}");
@@ -102,8 +114,11 @@ fn main() {
     let bundle = read(&args[1]);
     let (mut recs, pad_recs, main_span) = read_records(&bundle);
     let mut plt = Vec::new();
+    let mut pointers = Vec::new();
     for (name, base) in [("bg3", 0x1_4000_0000), ("libOsiris.so", 0x1_5000_0000), ("libBink2x64.so", 0x1_5800_0000)] {
-        read_plt(&read(&format!("{}/{name}", args[2])), base, &mut plt);
+        let elf = read(&format!("{}/{name}", args[2]));
+        read_plt(&elf, base, &mut plt);
+        read_pointers(&elf, base, &mut pointers);
     }
     let plt_index: HashMap<u64, usize> = plt.iter().enumerate().map(|(i, p)| (p.0, i)).collect();
     recs.retain(|r| !plt_index.contains_key(&r.va));
@@ -234,6 +249,22 @@ fn main() {
     // The unwinder's jump mustn't find them, or it would run them without unwinding the host's stack.
     fns.retain(|f| !own.contains(&f.va));
 
+    // The map of entries holds 4 bytes per function, so of two that start closer together only the first is in it. The
+    // other can still be called directly, but nothing may hold its address.
+    let mut free_from = 0;
+    let mut crowded = BTreeSet::new();
+    for f in &mut fns { // in order of address
+        if f.va < free_from {
+            f.tag |= CROWDED;
+            crowded.insert(f.va);
+        } else {
+            free_from = f.va + 4;
+        }
+    }
+    for p in &pointers {
+        assert!(!crowded.contains(p), "the function at 0x{p:x} is called through a pointer, but has no room in the map");
+    }
+
     let header = Header {
         magic: MAGIC,
         version: VERSION,
@@ -259,8 +290,8 @@ fn main() {
     let mut f = std::fs::File::create(&args[3]).unwrap();
     f.write_all(&meta).and_then(|_| f.write_all(&code)).unwrap();
     eprintln!(
-        "[bg3-link] {} functions, {} exception handlers ({} of them functions by themselves), {} imports, {} helper slots; calls: {direct} direct, {relayed} relayed, {to_import} to imports, {unlinked} unlinked; {:.1} MiB",
-        fns.len(), pads.len(), own.len(), plt.len(), relocs.len(), (meta.len() + code.len()) as f64 / 1048576.0
+        "[bg3-link] {} functions, {} exception handlers ({} of them functions by themselves), {} imports, {} helper slots; calls: {direct} direct, {relayed} relayed, {to_import} to imports, {unlinked} unlinked; {} crowded; {:.1} MiB",
+        fns.len(), pads.len(), own.len(), plt.len(), relocs.len(), crowded.len(), (meta.len() + code.len()) as f64 / 1048576.0
     );
 }
 

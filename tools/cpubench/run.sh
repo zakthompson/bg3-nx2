@@ -11,5 +11,5 @@ clang -target x86_64-unknown-linux-gnu $CF -fPIC -ffreestanding -fno-stack-prote
 "$LLD" -flavor gnu -shared --eh-frame-hdr --hash-style=both -z max-page-size=65536 "$B/x86.o" -o "$B/work.so"
 clang $CF -c $W/work.c -o "$B/native.o"
 clang -O2 $W/bench.c "$B/native.o" "$CARGO_TARGET_DIR/release/libbg3jit.a" -framework CoreFoundation -o "$B/cpubench"
-"$CARGO_TARGET_DIR/release/bg3-aot" "$B/work.so" "$B/work.bundle" --jobs "$BG3NX_JOBS"
+"$CARGO_TARGET_DIR/release/bg3-aot" "$B/work.so" "$B/work.bundle" --jobs "$BG3NX_JOBS" --no-entry-map
 "$B/cpubench" "$B/work.so" "$B/work.bundle"

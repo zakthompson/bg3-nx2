@@ -165,7 +165,9 @@ void bg3_sync_trampolines_to_jit(void);
 uint64_t w64_jit_lookup_host_pc(size_t host_pc, size_t *off_out);
 
 /* Host-side BG3 ELF runtime & SysV dispatch API. */
-#define BG3_TRAMP_BASE  0x0000000010000000ULL
+/* Behind the last image. The engine writes there where each function is, so it has to be memory. */
+#define BG3_TRAMP_BASE  0x0000000158080000ULL
+#define BG3_TRAMP_SIZE  0x10000ULL
 #define BG3_TRAMP_STRIDE 16ULL
 #define BG3_RET_SENTINEL 0x000000000F000000ULL
 

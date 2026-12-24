@@ -5,7 +5,7 @@
 //! engine's trampolines and `LATE_SLOTS` × `SLOT_SIZE` bytes for host functions registered at run time.
 
 pub const MAGIC: [u8; 8] = *b"BG3NXI\0\0";
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const TRAMP_SIZE: usize = 0x1_0000;
 pub const LATE_SLOTS: usize = 2048;
 /// Room for one import stub.
@@ -30,7 +30,8 @@ pub struct Header {
     pub pad_count: u64,
 }
 
-/// A translated function. `tag` is one of `abi::TAG_*`.
+/// A translated function. `tag` is one of `abi::TAG_*`, plus `CROWDED` if it starts less than 4 bytes after another one,
+/// so that the map of entries has no room for it.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct FnEntry {
@@ -67,5 +68,6 @@ pub struct Pad {
     /// The code's offset, and in its low two bits the tag, or `PAD_INSIDE`.
     pub off: u32,
 }
+pub const CROWDED: u32 = 8;
 pub const PAD_BASE: u64 = 0x1_4000_0000;
 pub const PAD_INSIDE: u32 = 3;

@@ -66,7 +66,7 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   version has no such load.
 - **Float to integer:** values that don't fit, and NaN, now give the smallest integer as on x86. ARM saturates, which broke
   the usual conversion to u64 for large values.
-- **Next target:** indirect calls, about 18 instructions each.
+- **Indirect calls** take 9 instructions instead of about 18; see "the map of entries" in architecture.md.
 
 ## Open
 - CPU cost of translated code at 1.1 GHz on the console (PLAN.md Gate A). The largest risk to the project.

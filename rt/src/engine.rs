@@ -92,6 +92,24 @@ fn insert(mut va: u64, mut f: usize) {
     INSERT_LOCK.store(false, Release);
 }
 
+/// Where the game's x86 code would be, and the addresses that stand for library functions. For each function that
+/// translated code can branch to as it is, the 4 bytes at its address say where that is, from the start of the code
+/// (see `ENTRY_MAP` in the translator). At offset 0 is the trampoline that searches the table.
+static AREAS: [(AtomicU64, AtomicU64); 4] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 4];
+static AREA_COUNT: AtomicUsize = AtomicUsize::new(0);
+#[no_mangle]
+pub extern "C" fn bg3_rt_entry_area(from: u64, to: u64) {
+    let n = AREA_COUNT.load(Relaxed);
+    AREAS[n].0.store(from, Relaxed);
+    AREAS[n].1.store(to, Relaxed);
+    AREA_COUNT.store(n + 1, Release);
+}
+unsafe fn publish(va: u64, f: usize, code: usize) {
+    if f & TAG_MASK == 0 && AREAS[..AREA_COUNT.load(Acquire)].iter().any(|a| a.0.load(Relaxed) <= va && va + 4 <= a.1.load(Relaxed)) {
+        core::ptr::write_unaligned(va as *mut u32, (f - code) as u32);
+    }
+}
+
 fn unpack(raw: usize) -> (SeNtFn64, usize) {
     (unsafe { transmute::<usize, SeNtFn64>(raw & !TAG_MASK) }, raw & TAG_MASK)
 }
@@ -164,6 +182,7 @@ pub unsafe extern "C" fn w64_jit_register_fast_sysv(target: u64, f: *const c_voi
         insert(target, f as usize | TAG_FAST_SYSV); // `load` replaces it with the stub.
     } else {
         insert(target, stub_of(slot));
+        publish(target, stub_of(slot), CODE_BASE.load(Relaxed));
     }
 }
 
@@ -225,6 +244,8 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         assert!(at <= TRAMP_SIZE);
         exec + start
     };
+    let direct_tail_tramp = emit(emit_tramp_direct_tail().unwrap());
+    assert!(direct_tail_tramp == exec); // offset 0; for calls too, as `blr` has set the return address
     let rt = alloc::boxed::Box::new(DynarecRuntime {
         call_c_abi: emit(emit_tramp_call_c_abi().unwrap()),
         call_miss: emit(emit_tramp_call_miss().unwrap()),
@@ -239,11 +260,12 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         fn_cmpxchg16b: memory::se_jit_lock_cmpxchg16b as *const () as usize,
         call_fast_sysv: emit(emit_tramp_call_fast_sysv().unwrap()),
         direct_call_tramp: emit(emit_tramp_direct_call().unwrap()),
-        direct_tail_tramp: emit(emit_tramp_direct_tail().unwrap()),
+        direct_tail_tramp,
         hash_mul: CODE_TABLE_HASH_MUL,
+        table: code_table_slots_ptr(),
     });
     let rt = alloc::boxed::Box::into_raw(rt);
-    let enter = emit(emit_dynarec_enter(code_table_slots_ptr(), rt as u64).unwrap());
+    let enter = emit(emit_dynarec_enter(exec as u64, rt as u64).unwrap());
 
     let mut stub = |off: usize, bytes: Vec<u8>| {
         assert!(bytes.len() <= SLOT_SIZE);
@@ -263,7 +285,7 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         }
     }
     for f in fns {
-        insert(f.va, (exec + f.off as usize) | f.tag as usize);
+        insert(f.va, (exec + f.off as usize) | (f.tag & !CROWDED) as usize);
     }
 
     // Imports: go straight to whatever the loader resolved each one to.
@@ -294,6 +316,14 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
     for r in rels {
         let Some(a) = memory::helper_address(r.id as u16) else { return -5 };
         code[r.off as usize..][..8].copy_from_slice(&a.to_le_bytes());
+    }
+
+    let crowded: Vec<u64> = fns.iter().filter(|f| f.tag & CROWDED != 0).map(|f| f.va).collect();
+    for s in slots().iter().chain(&OVERFLOW) {
+        let va = s.0.load(Relaxed);
+        if va != 0 && !crowded.contains(&va) {
+            publish(va, s.1.load(Relaxed), exec);
+        }
     }
 
     let far = slots().iter().enumerate().filter(|(i, s)| {

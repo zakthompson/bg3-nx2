@@ -49,11 +49,22 @@ for `libBink2`.
   handler. Each handler is an extra way into its function. A call that comes back with "go to handler H" checks
   whether H belongs to its own function; if not, it returns to its caller with the same message.
 
-### The original x86 code isn't loaded
+### Where the x86 code was: the map of entries
 
-Nothing in the game reads its own code, so the loader leaves that part of each image out (86 MB for `bg3`). On the Mac it is
-inaccessible memory instead, so a mistake there shows up as a crash. Crash reports, which look at the bytes before a return
-address, read them from the file (`bg3_elf_read_code`).
+Nothing in the game reads its own code, so the loader leaves that part of each image empty, and the engine puts something
+useful there: the 4 bytes at a function's original address are the offset of its translation. An indirect call is then
+`ldr w16, [target]; add x16, x20, x16; blr x16`, with no search. Offset 0 leads to a trampoline that searches the function
+table, which also covers functions with another calling convention. The addresses that stand for library functions
+(`BG3_TRAMP_BASE`) are in such an area too.
+
+- A wrong function pointer crashes at that pointer, as on x86, or ends in "unknown target".
+- 35 functions start less than 4 bytes after another one and aren't in the map. `bg3-link` checks that no pointer in the
+  game's data leads to them.
+- It costs 86 MB, the size of the x86 code. In a small test a call takes 7 to 25% less time when its target is hard to
+  predict, and the same otherwise. If memory gets short, going back to the table is an option (`ENTRY_MAP`).
+- The translator's own engine, for tests and `tools/cpubench`, uses the table (`--no-entry-map`).
+
+Crash reports look at the bytes before a return address and read them from the file (`bg3_elf_read_code`).
 
 ### Shaders between runs
 

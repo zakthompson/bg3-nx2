@@ -14,14 +14,10 @@
 #include <unistd.h>
 #include <libkern/OSCacheControl.h>
 
-void *os_map_fixed(uint64_t at, size_t size, uint64_t hole_at, size_t hole) {
+void *os_map_fixed(uint64_t at, size_t size) {
     void *want = (void *)(uintptr_t)at;
     void *p = mmap(want, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); // without MAP_FIXED: a hint
-    if (p == want) {
-        uint64_t from = (hole_at + 0x3fff) & ~0x3fffull, to = (hole_at + hole) & ~0x3fffull; // whole pages, here of 16 KiB
-        if (to > from) mprotect((void *)(uintptr_t)from, to - from, PROT_NONE); // so that a mistake shows
-        return p;
-    }
+    if (p == want) return p;
     if (p != MAP_FAILED) munmap(p, size);
     return NULL;
 }

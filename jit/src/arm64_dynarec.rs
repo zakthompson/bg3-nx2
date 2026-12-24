@@ -86,6 +86,11 @@ pub fn format_top_fallbacks() -> String {
     out
 }
 
+/// How indirect calls find the translated function. Without this, in the table. With it, the 4 bytes at the function's
+/// original address are its offset from `TABLE_REG`, the start of the code; 0 leads to the slow path, which is there.
+/// The engine for linked images (`rt/`) keeps that map in place of the x86 code, and needs code made this way.
+pub static ENTRY_MAP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// Initialize the per-process Dynarec entry stub and shared trampolines once.
 pub fn init_trampolines(arena: &WxArena, table_ptr: u64) -> &'static DynarecTrampolines {
     TRAMPS.get_or_init(|| {
@@ -115,6 +120,7 @@ pub fn init_trampolines(arena: &WxArena, table_ptr: u64) -> &'static DynarecTram
             direct_call_tramp,
             direct_tail_tramp,
             hash_mul: CODE_TABLE_HASH_MUL,
+            table: table_ptr,
         });
         let rt_ptr = (&*rt as *const DynarecRuntime) as u64;
         let enter_ptr = arena.emit(&emit_dynarec_enter(table_ptr, rt_ptr).unwrap()).unwrap();
@@ -902,9 +908,9 @@ fn analyze_dynarec(
 // ============================================================================
 
 struct ColdCallStub {
-    miss_lbl: usize,
+    /// For the table: where to go if the function isn't in its first place, and to where that returns.
+    miss_lbl: Option<(usize, usize)>,
     finish_lbl: usize,
-    after_call_lbl: usize,
     post_call_lbl: usize,
     resume_pc: u64,
 }
@@ -2669,6 +2675,19 @@ impl<'a> DynarecCompiler<'a> {
         self.a.ldr_lit64(T1, resume_pc);
         self.a.str64_pre(T1, RSP_REG, -8);
 
+        if ENTRY_MAP.load(core::sync::atomic::Ordering::Relaxed) {
+            let (finish_lbl, post_call_lbl) = (self.a.new_label(), self.a.new_label());
+            self.a.ldr_uimm(RA_REG, T0, 0, 4);
+            self.a.add_reg(true, RA_REG, TABLE_REG, RA_REG);
+            self.a.blr(RA_REG);
+            self.a.ldr_lit64(T0, resume_pc);
+            self.a.cmp_reg(true, RA_REG, T0);
+            self.a.b_cond(Cond::Ne, finish_lbl);
+            self.a.bind(post_call_lbl);
+            self.cold_calls.push(ColdCallStub { miss_lbl: None, finish_lbl, post_call_lbl, resume_pc });
+            return;
+        }
+
         // Load HASH_MUL from L1-D-hot DynarecRuntime (zero per-site literal pool!)
         self.a.ldr_uimm(T2, RT_REG, OFF_HASH_MUL, 8);
         self.a.mul(true, T2, T0, T2);
@@ -2696,9 +2715,8 @@ impl<'a> DynarecCompiler<'a> {
         self.a.bind(post_call_lbl);
 
         self.cold_calls.push(ColdCallStub {
-            miss_lbl,
+            miss_lbl: Some((miss_lbl, after_call_lbl)),
             finish_lbl,
-            after_call_lbl,
             post_call_lbl,
             resume_pc,
         });
@@ -2785,6 +2803,12 @@ impl<'a> DynarecCompiler<'a> {
     fn emit_tail_jmp_reg(&mut self) {
         if self.has_calls {
             self.a.ldp64_post(FP, LR, SP, 16);
+        }
+        if ENTRY_MAP.load(core::sync::atomic::Ordering::Relaxed) {
+            self.a.ldr_uimm(RA_REG, T0, 0, 4);
+            self.a.add_reg(true, RA_REG, TABLE_REG, RA_REG);
+            self.a.br(RA_REG);
+            return;
         }
         self.a.ldr_uimm(T2, RT_REG, OFF_HASH_MUL, 8);
         self.a.mul(true, T2, T0, T2);
@@ -4744,11 +4768,13 @@ impl<'a> DynarecCompiler<'a> {
 
         // Emit ultra-compact 4-insn cold indirect-call stubs (16B + 8B finish vs 120B!)
         for stub in cold_calls {
-            self.a.bind(stub.miss_lbl);
-            self.a.ldr_lit64(T1, stub.resume_pc);
-            self.a.ldr_uimm(T3, RT_REG, OFF_DIRECT_CALL_TRAMP, 8);
-            self.a.blr(T3);
-            self.a.b(stub.after_call_lbl);
+            if let Some((miss_lbl, after_call_lbl)) = stub.miss_lbl {
+                self.a.bind(miss_lbl);
+                self.a.ldr_lit64(T1, stub.resume_pc);
+                self.a.ldr_uimm(T3, RT_REG, OFF_DIRECT_CALL_TRAMP, 8);
+                self.a.blr(T3);
+                self.a.b(after_call_lbl);
+            }
 
             self.a.bind(stub.finish_lbl);
             self.a.adr(T1, stub.post_call_lbl);

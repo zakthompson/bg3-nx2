@@ -81,31 +81,24 @@ static size_t align_up_sz(size_t v, size_t a) {
 
 #ifndef __linux__
 /* The image goes into ordinary memory at the one address its translated code was made for, without the x86 code: that is
- * translated already, and nothing else reads it. */
+ * translated already, and nothing else reads it. In its place the engine keeps where each function's translation is. */
+void bg3_rt_entry_area(uint64_t from, uint64_t to);
 #define open(path, flags) lx_open(path, 0, 0)
 #define pread(fd, buf, n, off) lx_pread(fd, buf, n, off)
 #define close(fd) lx_close(fd)
 static void *load_segments(int fd, const char *path, const Elf64_Phdr *ph, int n, uint64_t min_va, size_t span, uint64_t at) {
-    uint64_t hole = 0, hole_end = 0;
-    for (int i = 0; i < n; i++) {
-        if (ph[i].p_type != PT_LOAD || !(ph[i].p_flags & PF_X)) continue;
-        hole = ph[i].p_vaddr & ~0xFFFULL;
-        hole_end = align_up_sz(ph[i].p_vaddr + ph[i].p_memsz, 4096);
-    }
-    for (int i = 0; i < n; i++) { /* pages shared with something else have to stay */
-        if (ph[i].p_type != PT_LOAD || (ph[i].p_flags & PF_X)) continue;
-        uint64_t lo = ph[i].p_vaddr & ~0xFFFULL, hi = align_up_sz(ph[i].p_vaddr + ph[i].p_memsz, 4096);
-        if (lo < hole && hi > hole) hole = hi;
-        if (lo >= hole && lo < hole_end) hole_end = lo;
-    }
-    if (hole_end < hole) hole_end = hole;
-    uint8_t *mem = os_map_fixed(at, span, at + (hole - min_va), (size_t)(hole_end - hole));
+    uint8_t *mem = os_map_fixed(at, span);
     if (!mem) {
         LOGE("%s: the memory at 0x%llx is taken", path, (unsigned long long)at);
         return NULL;
     }
     for (int i = 0; i < n; i++) {
-        if (ph[i].p_type != PT_LOAD || (ph[i].p_flags & PF_X)) continue;
+        if (ph[i].p_type != PT_LOAD) continue;
+        if (ph[i].p_flags & PF_X) {
+            uint64_t from = at + (ph[i].p_vaddr - min_va);
+            bg3_rt_entry_area(from, from + ph[i].p_filesz);
+            continue;
+        }
         for (uint64_t done = 0; done < ph[i].p_filesz;) {
             uint64_t left = ph[i].p_filesz - done;
             ssize_t r = pread(fd, mem + (ph[i].p_vaddr - min_va) + done, left < (8u << 20) ? left : 8u << 20,
@@ -531,6 +524,13 @@ static void relocate_image(const Bg3ElfImage *img) {
 int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
     snprintf(g_bg3_bin_dir, sizeof(g_bg3_bin_dir), "%s", bin_dir);
 
+#ifndef __linux__
+    if (!os_map_fixed(BG3_TRAMP_BASE, BG3_TRAMP_SIZE)) {
+        LOGE("the memory for the library functions' addresses is taken");
+        return -1;
+    }
+    bg3_rt_entry_area(BG3_TRAMP_BASE, BG3_TRAMP_BASE + BG3_TRAMP_SIZE);
+#endif
     /* Register all host SysV shims before applying relocations. */
     bg3_register_libc_shims();
     bg3_register_pthread_shims();

@@ -44,6 +44,7 @@ pub(crate) const OFF_CALL_FAST_SYSV: u32 = 88;
 pub(crate) const OFF_DIRECT_CALL_TRAMP: u32 = 96;
 pub(crate) const OFF_DIRECT_TAIL_TRAMP: u32 = 104;
 pub(crate) const OFF_HASH_MUL: u32 = 112;
+pub(crate) const OFF_TABLE: u32 = 120;
 
 #[repr(C)]
 pub struct DynarecRuntime {
@@ -62,6 +63,8 @@ pub struct DynarecRuntime {
     pub direct_call_tramp: usize,
     pub direct_tail_tramp: usize,
     pub hash_mul: u64,
+    /// The function table, for the slow paths.
+    pub table: u64,
 }
 
 const _: () = {
@@ -80,6 +83,7 @@ const _: () = {
     assert!(core::mem::offset_of!(DynarecRuntime, direct_call_tramp) == OFF_DIRECT_CALL_TRAMP as usize);
     assert!(core::mem::offset_of!(DynarecRuntime, direct_tail_tramp) == OFF_DIRECT_TAIL_TRAMP as usize);
     assert!(core::mem::offset_of!(DynarecRuntime, hash_mul) == OFF_HASH_MUL as usize);
+    assert!(core::mem::offset_of!(DynarecRuntime, table) == OFF_TABLE as usize);
 };
 
 pub type DynarecEnterFn = unsafe extern "C" fn(*mut SeCpu, *const u8) -> i32;
@@ -133,6 +137,7 @@ fn emit_unmark(a: &mut Arm64Asm) {
     a.bind(done);
 }
 
+/// `table_ptr` is what `TABLE_REG` holds while translated code runs: the function table, or with `ENTRY_MAP` the start of the code.
 pub fn emit_dynarec_enter(table_ptr: u64, rt_ptr: u64) -> Result<Vec<u8>, String> {
     let mut a = Arm64Asm::new(128);
     // Save AAPCS64 callee-saved x19..x30 (96B) + d8..d15 (64B) = 160B.
@@ -394,7 +399,8 @@ pub fn emit_tramp_direct_call() -> Result<Vec<u8>, String> {
     a.ldr_uimm(T2, RT_REG, OFF_HASH_MUL, 8);
     a.mul(true, T2, T0, T2);
     a.lsr_imm(true, T2, T2, CODE_TABLE_HASH_SHIFT);
-    a.add_reg_lsl(true, T2, TABLE_REG, T2, 4);
+    a.ldr_uimm(T3, RT_REG, OFF_TABLE, 8);
+    a.add_reg_lsl(true, T2, T3, T2, 4);
 
     let hit = a.new_label();
     let tagged = a.new_label();
@@ -445,7 +451,8 @@ pub fn emit_tramp_direct_tail() -> Result<Vec<u8>, String> {
     a.ldr_uimm(T2, RT_REG, OFF_HASH_MUL, 8);
     a.mul(true, T2, T0, T2);
     a.lsr_imm(true, T2, T2, CODE_TABLE_HASH_SHIFT);
-    a.add_reg_lsl(true, T2, TABLE_REG, T2, 4);
+    a.ldr_uimm(T3, RT_REG, OFF_TABLE, 8);
+    a.add_reg_lsl(true, T2, T3, T2, 4);
 
     let hit = a.new_label();
     let tagged = a.new_label();

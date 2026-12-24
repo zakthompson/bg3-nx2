@@ -511,6 +511,7 @@ fn main() {
     let output = PathBuf::from(&args[1]);
     let mut use_aarch64 = true;
     let mut use_dynarec = true;
+    let mut entry_map = true;
     let mut jobs = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
@@ -537,10 +538,14 @@ fn main() {
             "--no-dynarec" => {
                 use_dynarec = false;
             }
+            // For running it with the translator's own engine, as tools/cpubench does.
+            "--no-entry-map" => entry_map = false,
             _ => usage(),
         }
         i += 1;
     }
+
+    arm64_dynarec::ENTRY_MAP.store(entry_map, std::sync::atomic::Ordering::Relaxed);
 
     let (bg3_path, bin_dir) = if input.is_file() {
         let dir = input.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();

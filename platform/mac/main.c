@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     }
     // Even then something of macOS's own is there now and again, so try a few times.
     const char *tries = getenv("BG3_MAC_CHILD");
-    void *there = tries ? os_map_fixed(0x140000000, 0x18100000, 0, 0) : NULL;
+    void *there = tries ? os_map_fixed(0x140000000, 0x18100000) : NULL;
     if (there) munmap(there, 0x18100000);
     else if (!tries || atoi(tries) < 20) return without_aslr(argv, tries ? atoi(tries) + 1 : 1);
     setvbuf(stderr, NULL, _IOLBF, 0);
