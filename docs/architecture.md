@@ -49,7 +49,9 @@ where nobody reads the upper part later, or where it is zero anyway. That remove
 
 It relies on the System V calling convention: nothing is passed in XMM8-15, nor returned in XMM4-15. `build_aot.sh`
 checks this and lists the functions that seem to deviate. For the current game these are 27 that read such a register
-on entry and 88 after a call. The callers of the 27 were checked: none passes anything there. Functions that read one
+on entry and 88 after a call. All direct calls of the 27 were
+checked. Most callers don't set the register at all; where one does, it is for its own use, and the called function
+overwrites it, or only lets an undefined upper part pass through. Functions that read one
 after a call are translated without the assumption. After a game update, look at the list again if it has grown.
 
 The test `unread_lanes_make_no_difference` runs random programs with and without this. After changing the rules, run it
