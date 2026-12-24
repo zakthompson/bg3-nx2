@@ -31,6 +31,7 @@
 #include "../../platform/os/linux_names.h"
 #include "../../platform/os/os.h"
 #include "../../platform/os/vulkan.h"
+#include "vk_trace.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
@@ -2452,14 +2453,14 @@ static void prof_finish_and_dump(void) {
              aggs[i].count, aggs[i].draws, (unsigned long long)aggs[i].tris, aggs[i].desc);
     }
     if (vk_prof_enabled() >= 2) {
-        int seq_n = 0;
-        for (uint32_t i = 0; i < nrec && seq_n < 50; i++) {
+        int seq_n = 0, all = vk_prof_enabled() >= 3; // at 3: also the passes that take next to no time
+        for (uint32_t i = 0; i < nrec && seq_n < (all ? 400 : 50); i++) {
             uint32_t s = g_prof_recs[i].slot;
             if (s + 1 >= nslot) continue;
             uint64_t t0 = ts[s], t1 = ts[s + 1];
             if (t0 == 0 || t1 < t0) continue;
             double ms = (double)(t1 - t0) * (double)g_prof_ts_period / 1e6;
-            if (ms >= 0.12 && ms <= 200.0) {
+            if ((all || ms >= 0.12) && ms <= 200.0) {
                 LOGI("VKPROF SEQ %02d %5.2fms d=%4u | %s", seq_n++, ms, g_prof_recs[i].draws, g_prof_recs[i].desc);
             }
         }
@@ -4066,6 +4067,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         vk_swaprb_init(dev, *out_sc, ci.imageFormat, ci.imageExtent.width, ci.imageExtent.height);
     }
 #ifndef __ANDROID__
+    if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
 #endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
@@ -4276,6 +4278,7 @@ static int vk_read_adreno_gpu_busy(void) {
 }
 
 static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
+    vk_trace_present();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
     if (__atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED) == 0) {
@@ -4479,6 +4482,17 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
  * BG3 passes NULL for pAllocator in release builds; if non-NULL ever appears we can
  * wrap it, and for CreateInstance/CreateDevice/CreateSwapchain we already pass NULL. */
 
+#ifdef __APPLE__
+// MoltenVK 1.4.2 loses the memory dependency of an event wait: the pass that adds the fog read its volume before it was
+// written, which showed as soon as an object had an outline. So here a wait is a barrier with the same content.
+// BG3_VK_EVENTS=1 leaves the waits alone.
+static PFN_vkCmdPipelineBarrier2KHR g_wait_barrier;
+static void wait_events_as_barrier(VkCommandBuffer cb, uint32_t n, const VkEvent *events, const VkDependencyInfo *deps) {
+    (void)events;
+    for (uint32_t i = 0; i < n; i++) g_wait_barrier(cb, &deps[i]);
+}
+#endif
+
 static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     if (!name) return 0;
 
@@ -4507,8 +4521,15 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
 
     char tname[128];
     snprintf(tname, sizeof(tname), "vk:%s", name);
-    uint64_t va = 0;
-    if (strcmp(name, "vkEnumerateInstanceExtensionProperties") == 0) {
+#ifdef __APPLE__
+    if (!strcmp(name, "vkCmdWaitEvents2KHR") && !(getenv("BG3_VK_EVENTS") && atoi(getenv("BG3_VK_EVENTS")))) {
+        g_wait_barrier = (PFN_vkCmdPipelineBarrier2KHR)g_vk_gipa(g_vk_instance, "vkCmdPipelineBarrier2KHR");
+        if (g_wait_barrier) host_fn = (void *)wait_events_as_barrier;
+    }
+#endif
+    uint64_t va = vk_trace_wrap(name, tname, host_fn);
+    if (va) {
+    } else if (strcmp(name, "vkEnumerateInstanceExtensionProperties") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_EnumerateInstanceExtensionProperties, host_fn);
     } else if (strcmp(name, "vkEnumerateDeviceExtensionProperties") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_EnumerateDeviceExtensionProperties, host_fn);

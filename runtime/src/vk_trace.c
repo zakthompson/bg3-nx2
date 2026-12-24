@@ -1,0 +1,384 @@
+// A record of which image each GPU pass reads and writes, to find out where a wrong picture comes from.
+//
+// BG3_VK_TRACE=<file>: images, views and render passes are written to it as they are made. When a file <file>.go appears,
+// the commands of the next three frames are written as well. tools/vk_trace.py makes a list of passes from it.
+// If the folder <file>.shaders exists, every pipeline's shaders go there.
+// If <file>.go isn't empty, every large image and every volume that a pass of the second frame writes is saved after that pass, as
+// <file>.N.raw. That copies images without regard to their layout, which MoltenVK doesn't mind.
+#include "vk_trace.h"
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <vulkan/vulkan.h>
+
+typedef uint64_t (*Fn10)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+#define P(type, a) ((const type *)(uintptr_t)(a))
+#define X "%llx"
+#define H(h) ((unsigned long long)(uintptr_t)(h))
+static uint64_t handle(uint64_t a) { return a ? *P(uint64_t, a) : 0; }
+
+static FILE *g_out;
+static char g_go[1024];
+static int g_frames; // left to record
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// What each descriptor set holds: images only.
+typedef struct { uint32_t binding, element, type; VkDescriptorImageInfo image; } Slot;
+typedef struct { uint64_t set; Slot *slot; uint32_t n, cap; } Set;
+enum { SETS = 1 << 20 };
+static Set *g_sets;
+static Set *find_set(uint64_t set) {
+    uint64_t i = set * 0x9e3779b97f4a7c15ull >> 44;
+    while (g_sets[i].set && g_sets[i].set != set) i = (i + 1) & (SETS - 1);
+    g_sets[i].set = set;
+    return &g_sets[i];
+}
+static void put(uint64_t set, uint32_t binding, uint32_t element, uint32_t type, const VkDescriptorImageInfo *image) {
+    Set *s = find_set(set);
+    uint32_t i = 0;
+    while (i < s->n && (s->slot[i].binding != binding || s->slot[i].element != element)) i++;
+    if (i == s->n && s->n++ == s->cap) s->slot = realloc(s->slot, (s->cap = s->cap * 2 + 8) * sizeof *s->slot);
+    s->slot[i] = (Slot){binding, element, type, *image};
+}
+static int holds_image(uint32_t type) { return type == 1 || type == 2 || type == 3 || type == 10; }
+
+// ---- Saving images
+typedef struct { uint64_t key, value[8]; } Entry; // images: width, height, format; views: image; framebuffers: views
+enum { ENTRIES = 1 << 18 };
+static Entry *g_entry;
+static uint64_t *entry(uint64_t key) {
+    uint64_t i = key * 0x9e3779b97f4a7c15ull >> 46;
+    while (g_entry[i].key && g_entry[i].key != key) i = (i + 1) & (ENTRIES - 1);
+    g_entry[i].key = key;
+    return g_entry[i].value;
+}
+static struct {
+    VkDevice dev;
+    VkBuffer buf;
+    uint8_t *bytes;
+    size_t used;
+    int on, n;
+    struct { size_t at, size; uint64_t image; } saved[1024];
+    PFN_vkCmdPipelineBarrier barrier;
+    PFN_vkCmdCopyImageToBuffer copy;
+    PFN_vkDeviceWaitIdle idle;
+} g_save;
+enum { SAVE_ROOM = 900 << 20 };
+typedef struct { uint64_t cb, framebuffer, sets[8], drawn[8]; } Recording;
+static Recording g_recording[256];
+static Recording *recording(uint64_t cb) {
+    for (int i = 0;; i++)
+        if (i == 255 || !g_recording[i].cb || g_recording[i].cb == cb) {
+            g_recording[i].cb = cb;
+            return &g_recording[i];
+        }
+}
+static void save_image(uint64_t cb, uint64_t image) {
+    const uint64_t *i = entry(image);
+    uint32_t w = (uint32_t)i[0], h = (uint32_t)i[1], format = (uint32_t)i[2], d = (uint32_t)i[3];
+    size_t texel = format == 9 || format == 70 ? 1 : format == 16 || format == 76 || format == 70 ? 2 : format == 97 ? 8 : 4, size = (size_t)w * h * d * texel;
+    if ((d <= 1 && (w < 640 || h < 360) && !(format == 9 && w >= 72)) || w > 1920 || (format >= 124 && format <= 130) || g_save.used + size > SAVE_ROOM || g_save.n == 1024) return;
+    VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+    g_save.barrier((VkCommandBuffer)cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, NULL, 0, NULL);
+    VkBufferImageCopy c = {.bufferOffset = g_save.used, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, d}};
+    g_save.copy((VkCommandBuffer)cb, (VkImage)image, VK_IMAGE_LAYOUT_GENERAL, g_save.buf, 1, &c);
+    fprintf(g_out, "cb " X " saved %d " X "\n", H(cb), g_save.n, H(image));
+    g_save.saved[g_save.n].at = g_save.used, g_save.saved[g_save.n].size = size, g_save.saved[g_save.n++].image = image;
+    g_save.used += (size + 255) & ~(size_t)255;
+}
+static void write_saved(void) {
+    g_save.idle(g_save.dev);
+    for (int i = 0; i < g_save.n; i++) {
+        char path[1100];
+        snprintf(path, sizeof path, "%.*s.%d.raw", (int)strlen(g_go) - 3, g_go, i);
+        FILE *f = fopen(path, "wb");
+        if (!f) break;
+        fwrite(g_save.bytes + g_save.saved[i].at, 1, g_save.saved[i].size, f);
+        fclose(f);
+    }
+    fprintf(stderr, "[vk] trace: saved %d images\n", g_save.n);
+    g_save.on = 0;
+}
+void vk_trace_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, VkPhysicalDevice pd, VkDevice dev) {
+    if (!g_out || g_save.dev) return;
+#define DEV(name) PFN_##name name = (PFN_##name)gdpa(dev, #name)
+    DEV(vkCreateBuffer); DEV(vkGetBufferMemoryRequirements); DEV(vkAllocateMemory); DEV(vkBindBufferMemory); DEV(vkMapMemory);
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = SAVE_ROOM, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    if (vkCreateBuffer(dev, &bi, NULL, &g_save.buf)) return;
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(dev, g_save.buf, &req);
+    VkPhysicalDeviceMemoryProperties mp;
+    ((PFN_vkGetPhysicalDeviceMemoryProperties)gipa(instance, "vkGetPhysicalDeviceMemoryProperties"))(pd, &mp);
+    const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t type = 0;
+    while (type < mp.memoryTypeCount && !((req.memoryTypeBits >> type & 1) && (mp.memoryTypes[type].propertyFlags & want) == want)) type++;
+    VkMemoryAllocateInfo mi = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = type};
+    VkDeviceMemory mem;
+    if (type == mp.memoryTypeCount || vkAllocateMemory(dev, &mi, NULL, &mem) || vkBindBufferMemory(dev, g_save.buf, mem, 0) ||
+        vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, (void **)&g_save.bytes)) return;
+    g_save.barrier = (PFN_vkCmdPipelineBarrier)gdpa(dev, "vkCmdPipelineBarrier");
+    g_save.copy = (PFN_vkCmdCopyImageToBuffer)gdpa(dev, "vkCmdCopyImageToBuffer");
+    g_save.idle = (PFN_vkDeviceWaitIdle)gdpa(dev, "vkDeviceWaitIdle");
+    g_save.dev = dev;
+}
+
+static void image_barrier(uint64_t cb, uint64_t image, int from, int to, unsigned long long src, unsigned long long dst, uint64_t src_stage, uint64_t dst_stage) {
+    fprintf(g_out, "cb " X " barrier " X " layout %d>%d access %llx>%llx stage " X ">" X "\n", H(cb), H(image), from, to, src, dst, H(src_stage), H(dst_stage));
+}
+
+#define TRACED(F) \
+    F(vkCreateShaderModule) F(vkDestroyShaderModule) F(vkCreateComputePipelines) F(vkCreateGraphicsPipelines) \
+    F(vkCreateImage) F(vkDestroyImage) F(vkBindImageMemory) F(vkBindImageMemory2) F(vkBindImageMemory2KHR) F(vkCreateImageView) \
+    F(vkCreateFramebuffer) F(vkCreateRenderPass) F(vkAllocateDescriptorSets) F(vkUpdateDescriptorSets) \
+    F(vkUpdateDescriptorSetWithTemplate) F(vkQueueSubmit) F(vkQueueSubmit2KHR) F(vkBeginCommandBuffer) \
+    F(vkCmdExecuteCommands) F(vkCmdBeginRenderPass) F(vkCmdEndRenderPass) F(vkCmdBindPipeline) F(vkCmdBindDescriptorSets) \
+    F(vkCmdPipelineBarrier) F(vkCmdPipelineBarrier2KHR) F(vkCmdSetEvent2KHR) F(vkCmdWaitEvents2KHR) F(vkCmdDispatch) \
+    F(vkCmdDispatchIndirect) F(vkCmdDraw) F(vkCmdDrawIndexed) F(vkCmdDrawIndirect) F(vkCmdDrawIndexedIndirect) F(vkCmdCopyImage) \
+    F(vkCmdBlitImage) F(vkCmdClearColorImage) F(vkCmdClearDepthStencilImage) F(vkCmdResolveImage) F(vkCmdCopyBufferToImage) \
+    F(vkCmdCopyImageToBuffer)
+#define ID(name) T_##name,
+enum { TRACED(ID) COUNT };
+#define NAME(name) #name,
+static const char *const g_name[] = {TRACED(NAME)};
+typedef struct { int id; Fn10 fn; } Traced;
+
+// Shaders: <file>.shaders/<pipeline>.<stage>.spv, if that folder exists.
+static void write_shader(uint64_t pipeline, const VkPipelineShaderStageCreateInfo *stage) {
+    const uint64_t *m = entry(H(stage->module));
+    if (!m[0]) return;
+    char path[1100];
+    snprintf(path, sizeof path, "%.*s.shaders/" X ".%x.spv", (int)strlen(g_go) - 3, g_go, H(pipeline), stage->stage);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite((const void *)m[0], 1, m[1], f);
+    fclose(f);
+}
+static void made(int id, const uint64_t *a) {
+    switch (id) {
+    case T_vkCreateShaderModule: {
+        const VkShaderModuleCreateInfo *i = P(VkShaderModuleCreateInfo, a[1]);
+        uint64_t *m = entry(handle(a[3]));
+        void *code = malloc(i->codeSize);
+        if (code) memcpy(code, i->pCode, i->codeSize);
+        m[0] = (uint64_t)code, m[1] = i->codeSize;
+        break;
+    }
+    case T_vkCreateComputePipelines:
+        for (uint32_t i = 0; i < (uint32_t)a[2]; i++) write_shader(P(uint64_t, a[5])[i], &P(VkComputePipelineCreateInfo, a[3])[i].stage);
+        break;
+    case T_vkCreateGraphicsPipelines:
+        for (uint32_t i = 0; i < (uint32_t)a[2]; i++)
+            for (uint32_t j = 0; j < P(VkGraphicsPipelineCreateInfo, a[3])[i].stageCount; j++)
+                write_shader(P(uint64_t, a[5])[i], &P(VkGraphicsPipelineCreateInfo, a[3])[i].pStages[j]);
+        break;
+    case T_vkCreateImage: {
+        const VkImageCreateInfo *i = P(VkImageCreateInfo, a[1]);
+        uint64_t *e = entry(handle(a[3]));
+        e[0] = i->extent.width, e[1] = i->extent.height, e[2] = (uint64_t)i->format, e[3] = i->extent.depth;
+        if (!(i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) break;
+        fprintf(g_out, "image " X " %ux%ux%u format %d mips %u layers %u usage %x flags %x\n", H(handle(a[3])), i->extent.width, i->extent.height,
+                i->extent.depth, i->format, i->mipLevels, i->arrayLayers, i->usage, i->flags);
+        break;
+    }
+    case T_vkBindImageMemory: fprintf(g_out, "bind " X " " X " " X "\n", H(a[1]), H(a[2]), H(a[3])); break;
+    case T_vkBindImageMemory2: case T_vkBindImageMemory2KHR:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++) {
+            const VkBindImageMemoryInfo *b = P(VkBindImageMemoryInfo, a[2]) + i;
+            fprintf(g_out, "bind " X " " X " " X "\n", H(b->image), H(b->memory), H(b->memoryOffset));
+        }
+        break;
+    case T_vkCreateImageView: {
+        const VkImageViewCreateInfo *v = P(VkImageViewCreateInfo, a[1]);
+        *entry(handle(a[3])) = H(v->image);
+        fprintf(g_out, "view " X " " X " format %d aspect %x mip %u+%u layer %u+%u\n", H(handle(a[3])), H(v->image), v->format, v->subresourceRange.aspectMask,
+                v->subresourceRange.baseMipLevel, v->subresourceRange.levelCount, v->subresourceRange.baseArrayLayer, v->subresourceRange.layerCount);
+        break;
+    }
+    case T_vkCreateFramebuffer: {
+        const VkFramebufferCreateInfo *f = P(VkFramebufferCreateInfo, a[1]);
+        for (uint32_t i = 0; i < 8; i++) entry(handle(a[3]))[i] = i < f->attachmentCount ? H(f->pAttachments[i]) : 0;
+        fprintf(g_out, "framebuffer " X " %ux%u", H(handle(a[3])), f->width, f->height);
+        for (uint32_t i = 0; i < f->attachmentCount && !(f->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT); i++) fprintf(g_out, " " X, H(f->pAttachments[i]));
+        fputc('\n', g_out);
+        break;
+    }
+    case T_vkCreateRenderPass: {
+        const VkRenderPassCreateInfo *r = P(VkRenderPassCreateInfo, a[1]);
+        fprintf(g_out, "renderpass " X, H(handle(a[3])));
+        for (uint32_t i = 0; i < r->attachmentCount; i++) {
+            const VkAttachmentDescription *t = &r->pAttachments[i];
+            fprintf(g_out, " %d:%d:%d:%d:%d", t->format, t->loadOp, t->storeOp, t->initialLayout, t->finalLayout);
+        }
+        fputc('\n', g_out);
+        break;
+    }
+    case T_vkAllocateDescriptorSets:
+        for (uint32_t i = 0; i < P(VkDescriptorSetAllocateInfo, a[1])->descriptorSetCount; i++) find_set(P(uint64_t, a[2])[i])->n = 0;
+        break;
+    }
+}
+static void called(int id, const uint64_t *a) {
+    switch (id) {
+    case T_vkDestroyShaderModule: {
+        uint64_t *m = entry(H(a[1]));
+        free((void *)m[0]);
+        m[0] = 0;
+        return;
+    }
+    case T_vkDestroyImage: fprintf(g_out, "destroy " X "\n", H(a[1])); return;
+    case T_vkUpdateDescriptorSetWithTemplate: fprintf(g_out, "template " X "\n", H(a[1])); return;
+    case T_vkUpdateDescriptorSets:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++) {
+            const VkWriteDescriptorSet *w = P(VkWriteDescriptorSet, a[2]) + i;
+            for (uint32_t j = 0; holds_image(w->descriptorType) && j < w->descriptorCount; j++)
+                put(H(w->dstSet), w->dstBinding, w->dstArrayElement + j, w->descriptorType, &w->pImageInfo[j]);
+        }
+        for (uint32_t i = 0; i < (uint32_t)a[3]; i++) {
+            const VkCopyDescriptorSet *w = P(VkCopyDescriptorSet, a[4]) + i;
+            const Set from = *find_set(H(w->srcSet));
+            for (uint32_t j = 0; j < from.n; j++) {
+                uint32_t e = from.slot[j].element - w->srcArrayElement;
+                if (from.slot[j].binding == w->srcBinding && e < w->descriptorCount)
+                    put(H(w->dstSet), w->dstBinding, w->dstArrayElement + e, from.slot[j].type, &from.slot[j].image);
+            }
+        }
+        return;
+    }
+    if (!g_frames) return;
+    switch (id) {
+    case T_vkQueueSubmit:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++)
+            for (uint32_t j = 0; j < P(VkSubmitInfo, a[2])[i].commandBufferCount; j++)
+                fprintf(g_out, "submit " X " " X "\n", H(a[0]), H(P(VkSubmitInfo, a[2])[i].pCommandBuffers[j]));
+        break;
+    case T_vkQueueSubmit2KHR:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++)
+            for (uint32_t j = 0; j < P(VkSubmitInfo2, a[2])[i].commandBufferInfoCount; j++)
+                fprintf(g_out, "submit " X " " X "\n", H(a[0]), H(P(VkSubmitInfo2, a[2])[i].pCommandBufferInfos[j].commandBuffer));
+        break;
+    case T_vkBeginCommandBuffer: fprintf(g_out, "cb " X " begin\n", H(a[0])); break;
+    case T_vkCmdExecuteCommands:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++) fprintf(g_out, "cb " X " execute " X "\n", H(a[0]), H(P(uint64_t, a[2])[i]));
+        break;
+    case T_vkCmdBeginRenderPass:
+        fprintf(g_out, "cb " X " pass " X " " X "\n", H(a[0]), H(P(VkRenderPassBeginInfo, a[1])->renderPass), H(P(VkRenderPassBeginInfo, a[1])->framebuffer));
+        break;
+    case T_vkCmdEndRenderPass: fprintf(g_out, "cb " X " endpass\n", H(a[0])); break;
+    case T_vkCmdBindPipeline: fprintf(g_out, "cb " X " pipeline %d " X "\n", H(a[0]), (int)a[1], H(a[2])); break;
+    case T_vkCmdBindDescriptorSets:
+        for (uint32_t i = 0; i < (uint32_t)a[4]; i++) {
+            const Set *s = find_set(P(uint64_t, a[5])[i]);
+            fprintf(g_out, "cb " X " set %d %u", H(a[0]), (int)a[1], (uint32_t)a[3] + i);
+            for (uint32_t j = 0; j < s->n && j < 64; j++)
+                fprintf(g_out, " %u.%u:%u:" X ":%d", s->slot[j].binding, s->slot[j].element, s->slot[j].type, H(s->slot[j].image.imageView), s->slot[j].image.imageLayout);
+            fputc('\n', g_out);
+        }
+        break;
+    case T_vkCmdPipelineBarrier:
+        for (uint32_t i = 0; i < (uint32_t)a[8]; i++) {
+            const VkImageMemoryBarrier *b = P(VkImageMemoryBarrier, a[9]) + i;
+            image_barrier(a[0], H(b->image), b->oldLayout, b->newLayout, b->srcAccessMask, b->dstAccessMask, (uint32_t)a[1], (uint32_t)a[2]);
+        }
+        break;
+    case T_vkCmdPipelineBarrier2KHR: case T_vkCmdSetEvent2KHR: case T_vkCmdWaitEvents2KHR: {
+        if (id != T_vkCmdPipelineBarrier2KHR) fprintf(g_out, "cb " X " %s\n", H(a[0]), g_name[id]);
+        const VkDependencyInfo *d = P(VkDependencyInfo, a[id == T_vkCmdPipelineBarrier2KHR ? 1 : id == T_vkCmdSetEvent2KHR ? 2 : 3]);
+        for (uint32_t i = 0; i < d->imageMemoryBarrierCount; i++) {
+            const VkImageMemoryBarrier2 *b = &d->pImageMemoryBarriers[i];
+            image_barrier(a[0], H(b->image), b->oldLayout, b->newLayout, b->srcAccessMask, b->dstAccessMask, b->srcStageMask, b->dstStageMask);
+        }
+        break;
+    }
+    case T_vkCmdCopyImage: case T_vkCmdBlitImage: case T_vkCmdResolveImage:
+        fprintf(g_out, "cb " X " %s " X " > " X "\n", H(a[0]), g_name[id], H(a[1]), H(a[3]));
+        break;
+    case T_vkCmdCopyBufferToImage: fprintf(g_out, "cb " X " %s > " X "\n", H(a[0]), g_name[id], H(a[2])); break;
+    case T_vkCmdClearColorImage: case T_vkCmdClearDepthStencilImage: case T_vkCmdCopyImageToBuffer:
+        fprintf(g_out, "cb " X " %s " X "\n", H(a[0]), g_name[id], H(a[1]));
+        break;
+    default: // draws and dispatches
+        fprintf(g_out, "cb " X " %s %u %u %u\n", H(a[0]), g_name[id], (uint32_t)a[1], (uint32_t)a[2], (uint32_t)a[3]);
+    }
+}
+void vk_trace_present(void) {
+    if (!g_out) return;
+    pthread_mutex_lock(&g_lock);
+    if (g_frames) {
+        fputs(--g_frames ? "present\n" : "end\n", g_out);
+        if (!g_frames && g_save.on) write_saved();
+    } else if (!access(g_go, F_OK)) {
+        FILE *f = fopen(g_go, "r");
+        g_save.on = f && fgetc(f) != EOF && g_save.dev;
+        g_save.n = 0, g_save.used = 0;
+        memset(g_recording, 0, sizeof g_recording);
+        if (f) fclose(f);
+        remove(g_go);
+        g_frames = 3;
+        fputs("start\n", g_out);
+    }
+    fflush(g_out);
+    pthread_mutex_unlock(&g_lock);
+}
+static void save_written(int id, const uint64_t *a) {
+    Recording *r = recording(a[0]);
+    if (id == T_vkCmdBeginRenderPass) r->framebuffer = H(P(VkRenderPassBeginInfo, a[1])->framebuffer);
+    if (id == T_vkCmdBindDescriptorSets && a[1] == 1)
+        for (uint32_t i = 0; i < (uint32_t)a[4]; i++) r->sets[((uint32_t)a[3] + i) & 7] = P(uint64_t, a[5])[i];
+    if (id == T_vkCmdEndRenderPass && r->framebuffer)
+        for (int i = 0; i < 8; i++)
+            if (entry(r->framebuffer)[i]) save_image(a[0], *entry(entry(r->framebuffer)[i]));
+    if (id == T_vkCmdBindDescriptorSets && a[1] == 0)
+        for (uint32_t i = 0; i < (uint32_t)a[4]; i++) r->drawn[((uint32_t)a[3] + i) & 7] = P(uint64_t, a[5])[i];
+    if (id == T_vkCmdEndRenderPass) // volumes the pass read, to see whether they still hold what was written
+        for (int i = 0; i < 8; i++) {
+            const Set *s = r->drawn[i] ? find_set(r->drawn[i]) : NULL;
+            for (uint32_t j = 0; s && j < s->n; j++) {
+                const uint64_t view = H(s->slot[j].image.imageView), image = holds_image(s->slot[j].type) && view ? *entry(view) : 0;
+                if (image && entry(image)[3] > 1) save_image(a[0], image);
+            }
+        }
+    if (id == T_vkCmdDispatch || id == T_vkCmdDispatchIndirect)
+        for (int i = 0; i < 8; i++) {
+            const Set *s = r->sets[i] ? find_set(r->sets[i]) : NULL;
+            for (uint32_t j = 0; s && j < s->n; j++)
+                if (s->slot[j].type == 3 && s->slot[j].image.imageView) save_image(a[0], *entry(H(s->slot[j].image.imageView)));
+        }
+}
+static int32_t traced(SeCpu *c, void *ctx) {
+    const Traced *t = ctx;
+    uint64_t a[10] = {SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c), SYSV_ARG5(c),
+                      sysv_stack_arg(c, 0), sysv_stack_arg(c, 1), sysv_stack_arg(c, 2), sysv_stack_arg(c, 3)};
+    pthread_mutex_lock(&g_lock);
+    called(t->id, a);
+    pthread_mutex_unlock(&g_lock);
+    uint64_t r = t->fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
+    if (g_save.on && g_frames == 2 && t->id >= T_vkCmdExecuteCommands) {
+        pthread_mutex_lock(&g_lock);
+        save_written(t->id, a);
+        pthread_mutex_unlock(&g_lock);
+    }
+    if (t->id <= T_vkAllocateDescriptorSets && t->id != T_vkDestroyImage && t->id != T_vkDestroyShaderModule && (int32_t)r == 0) {
+        pthread_mutex_lock(&g_lock);
+        made(t->id, a);
+        pthread_mutex_unlock(&g_lock);
+    }
+    return sysv_ret(c, r);
+}
+
+uint64_t vk_trace_wrap(const char *name, const char *trampoline, void *fn) {
+    static int on = -1;
+    if (on < 0) {
+        const char *path = getenv("BG3_VK_TRACE");
+        on = path && (g_out = fopen(path, "w")) && (g_sets = calloc(SETS, sizeof *g_sets)) && (g_entry = calloc(ENTRIES, sizeof *g_entry));
+        if (on) snprintf(g_go, sizeof g_go, "%s.go", path);
+    }
+    for (int i = 0; on && fn && i < COUNT; i++)
+        if (!strcmp(name, g_name[i])) {
+            Traced *t = malloc(sizeof *t);
+            *t = (Traced){i, (Fn10)fn};
+            return bg3_register_trampoline_ctx(trampoline, traced, t);
+        }
+    return 0;
+}

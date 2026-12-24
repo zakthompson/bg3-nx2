@@ -105,6 +105,13 @@ know. Depth, shadows and the G-buffer take 17 of its 26 ms on an M4, while pixel
 (`ResolutionUpscaleType` 1 or 2 in `graphicSettings.lsx`), but won't help much where triangles are the limit. The heroes in
 that menu always have full detail; whether the game itself is lighter remains to be measured.
 
+For a wrong picture there is `BG3_VK_TRACE=<file>` (`runtime/src/vk_trace.c`). Creating `<file>.go` records the commands of
+the next three frames, and `tools/vk_trace.py <file>` lists the passes of one: which images each reads and writes, the
+barriers, which images share memory (`=#n`), and reads of images without contents (`!`). If `<file>.go` isn't empty, every
+large image and volume is also saved after each pass that writes it (`<file>.N.raw`), and if the folder `<file>.shaders`
+exists, every pipeline's shaders go there. The first fault found with it: MoltenVK 1.4.2 loses the memory dependency of
+`vkCmdWaitEvents2KHR`, so on the Mac those waits become barriers.
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore
