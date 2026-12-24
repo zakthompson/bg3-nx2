@@ -1,2 +1,3 @@
-# Read when ZR is held during the start. More worker threads: 12 of them instead of 8.
-BG3_CPUS=12
+# Read when ZR is held during the start. Straight into the last save, drawn at the full size of the screen, to compare.
+BG3_ARGS=-continueGame
+BG3_SETTINGS=ResolutionUpscaleType=0

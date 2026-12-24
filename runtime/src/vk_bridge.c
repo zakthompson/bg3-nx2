@@ -2402,16 +2402,16 @@ static void prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) {
     if (!n) return;
     qsort(span, n, sizeof span[0], prof_by_start);
     double unit = (double)g_prof_ts_period / 1e6, idle = 0;
-    uint64_t end = span[0][1];
+    uint64_t end = span[0][1], last = span[0][2]; /* the pass that ended last */
     int listed = 0;
     for (uint32_t i = 1; i < n; i++) {
         if (span[i][0] > end) {
             double gap = (double)(span[i][0] - end) * unit;
             idle += gap;
-            if (gap >= 1.0 && listed++ < 24)
-                LOGI("VKPROF GAP %.2fms at %.2fms before: %s", gap, (double)(end - span[0][0]) * unit, g_prof_recs[span[i][2]].desc);
+            if (gap >= 0.25 && listed++ < 24)
+                LOGI("VKPROF GAP %.2fms at %.2fms after: %s, before: %s", gap, (double)(end - span[0][0]) * unit, g_prof_recs[last].desc, g_prof_recs[span[i][2]].desc);
         }
-        if (span[i][1] > end) end = span[i][1];
+        if (span[i][1] > end) end = span[i][1], last = span[i][2];
     }
     LOGI("VKPROF SPAN %.2fms, of which between passes %.2fms", (double)(end - span[0][0]) * unit, idle);
 }

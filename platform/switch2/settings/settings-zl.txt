@@ -1,3 +1,2 @@
-# Read when ZL is held during the start. Without the graphics chip's cache for the game's models and largest texture, as before.
-BG3_GPU_CACHE=0
-BG3_VK_CHIP_ONLY=0
+# Read when ZL is held during the start. Straight into the last save, with the usual settings.
+BG3_ARGS=-continueGame

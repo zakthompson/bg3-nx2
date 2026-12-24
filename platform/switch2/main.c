@@ -134,9 +134,12 @@ int main(void) {
     bg3_first_settings(ROOT "/user");
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
-    char *args[] = {exe, no_reporter, NULL};
+    char *args[8] = {exe, no_reporter};
+    int count = 2;
+    char *more = getenv("BG3_ARGS"); // for the game, with spaces between them
+    for (char *a = more ? strtok(more, " ") : NULL; a && count < 7; a = strtok(NULL, " ")) args[count++] = a;
     int failed = bg3_elf_load_all(ROOT "/game/bin", "");
-    int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", 2, args);
+    int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", count, args);
     fprintf(stderr, "[main] ended with %d\n", r);
     fflush(stderr);
     fsync(STDERR_FILENO);
