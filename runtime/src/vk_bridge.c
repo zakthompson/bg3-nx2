@@ -408,6 +408,7 @@ typedef struct ProfCBInfo {
     uint32_t level;
     int32_t open_rec;
     uint32_t cur_draws;
+    uint64_t cur_tris;
     uint32_t cur_cpipe;
     uint64_t cur_cpipe_h;
     uint64_t cur_cvrs3_prep;
@@ -438,6 +439,7 @@ typedef struct ProfShaderInfo {
 typedef struct ProfRec {
     uint32_t slot;
     uint32_t draws;
+    uint64_t tris;
     uint32_t kind; /* 1=RP, 2=DRP, 3=DISP, 4=DISPI */
     uint32_t a, b, c;
     char desc[64];
@@ -2278,7 +2280,7 @@ static ProfCBInfo *prof_find_cb(uint64_t cb, int create) {
             e->handle = cb;
             e->level = 0;
             e->open_rec = -1;
-            e->cur_draws = 0;
+            e->cur_draws = 0; e->cur_tris = 0;
             e->cur_cpipe = 0;
             e->skip_draws = 0;
             return e;
@@ -2358,6 +2360,7 @@ static int prof_alloc_rec(uint32_t kind, const char *desc, uint32_t *out_slot) {
     if (s + 2 > PROF_MAX_SLOTS) return -1;
     g_prof_recs[r].slot = s;
     g_prof_recs[r].draws = 0;
+    g_prof_recs[r].tris = 0;
     g_prof_recs[r].kind = kind;
     snprintf(g_prof_recs[r].desc, sizeof(g_prof_recs[r].desc), "%s", desc);
     *out_slot = s;
@@ -2387,6 +2390,7 @@ static void prof_finish_and_dump(void) {
         double ms;
         uint32_t count;
         uint32_t draws;
+        uint64_t tris;
     } Agg;
     Agg aggs[256];
     int nagg = 0;
@@ -2411,11 +2415,13 @@ static void prof_finish_and_dump(void) {
             aggs[found].ms = 0.0;
             aggs[found].count = 0;
             aggs[found].draws = 0;
+            aggs[found].tris = 0;
         }
         if (found >= 0) {
             aggs[found].ms += ms;
             aggs[found].count++;
             aggs[found].draws += g_prof_recs[i].draws;
+            aggs[found].tris += g_prof_recs[i].tris;
         }
     }
     for (int i = 1; i < nagg; i++) {
@@ -2441,9 +2447,9 @@ static void prof_finish_and_dump(void) {
          g_stat_gb_eq_nodisc, g_stat_gb_eq_disc, g_stat_gb_eq_cull0, g_stat_gb_w1);
     int top = nagg < 25 ? nagg : 25;
     for (int i = 0; i < top; i++) {
-        LOGI("VKPROF #%02d %6.2fms (%5.1f%%) n=%3u draws=%4u | %s",
+        LOGI("VKPROF #%02d %6.2fms (%5.1f%%) n=%3u draws=%4u tris=%8llu | %s",
              i + 1, aggs[i].ms, total_ms > 0.01 ? (aggs[i].ms * 100.0 / total_ms) : 0.0,
-             aggs[i].count, aggs[i].draws, aggs[i].desc);
+             aggs[i].count, aggs[i].draws, (unsigned long long)aggs[i].tris, aggs[i].desc);
     }
     if (vk_prof_enabled() >= 2) {
         int seq_n = 0;
@@ -2470,7 +2476,7 @@ static int32_t vk_prof_AllocateCommandBuffers(SeCpu *c, void *ctx) {
         pthread_mutex_lock(&g_prof_meta_lock);
         for (uint32_t i = 0; i < ai->commandBufferCount; i++) {
             ProfCBInfo *e = prof_find_cb((uint64_t)(uintptr_t)cbs[i], 1);
-            if (e) { e->level = (uint32_t)ai->level; e->open_rec = -1; e->cur_draws = 0; }
+            if (e) { e->level = (uint32_t)ai->level; e->open_rec = -1; e->cur_draws = 0; e->cur_tris = 0; }
         }
         pthread_mutex_unlock(&g_prof_meta_lock);
     }
@@ -2939,7 +2945,7 @@ static void vk_fast_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeg
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
                 cbi->open_rec = rec;
-                cbi->cur_draws = 0;
+                cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
         }
     }
@@ -2969,7 +2975,7 @@ static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
-            g_prof_recs[rec].draws = cbi->cur_draws;
+            g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
             g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
         }
     }
@@ -3013,7 +3019,7 @@ static void vk_fast_CmdBeginRenderPass2_impl(PFN_vkCmdBeginRenderPass2 fn, VkCom
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
                 cbi->open_rec = rec;
-                cbi->cur_draws = 0;
+                cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
         }
     }
@@ -3055,7 +3061,7 @@ static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommand
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
-            g_prof_recs[rec].draws = cbi->cur_draws;
+            g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
             g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
         }
     }
@@ -3095,7 +3101,7 @@ static int32_t vk_prof_CmdBeginRendering(SeCpu *c, void *ctx) {
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
                 cbi->open_rec = rec;
-                cbi->cur_draws = 0;
+                cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
         }
     }
@@ -3111,7 +3117,7 @@ static int32_t vk_prof_CmdEndRendering(SeCpu *c, void *ctx) {
     if (cbi && cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool) {
         int rec = cbi->open_rec;
         cbi->open_rec = -1;
-        g_prof_recs[rec].draws = cbi->cur_draws;
+        g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
         g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
     }
     return sysv_ret_void(c);
@@ -3274,7 +3280,8 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     }
     if (__builtin_expect(__atomic_load_n(&g_prof_state, __ATOMIC_RELAXED) == 1, 0)) {
         __atomic_fetch_add(&g_pf_drawidx, 1, __ATOMIC_RELAXED);
-        if (cbi) cbi->cur_draws++;
+        if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
+        if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
 }
@@ -3664,6 +3671,18 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
         }
     }
     free(sup);
+    // The profiler resets its queries itself.
+    VkPhysicalDeviceHostQueryResetFeatures reset_feat = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES, NULL, VK_TRUE};
+    if (vk_prof_enabled() && ec < 128) {
+        int have = 0;
+        for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci.pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                ((VkPhysicalDeviceVulkan12Features *)s)->hostQueryReset = VK_TRUE, have = 1;
+            else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES) have = 1;
+        }
+        if (!have) reset_feat.pNext = (void *)ci.pNext, ci.pNext = &reset_feat;
+        exts[ec++] = "VK_EXT_host_query_reset";
+    }
     ci.enabledExtensionCount = ec;
     ci.ppEnabledExtensionNames = exts;
     ci.enabledLayerCount = 0;
@@ -3761,6 +3780,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
             PFN_vkCreateQueryPool cqp = (PFN_vkCreateQueryPool)g_vk_gdpa(*out_dev, "vkCreateQueryPool");
             g_prof_cmd_ts = (PFN_vkCmdWriteTimestamp)g_vk_gdpa(*out_dev, "vkCmdWriteTimestamp");
             g_prof_reset_qp = (PFN_vkResetQueryPool)g_vk_gdpa(*out_dev, "vkResetQueryPool");
+            if (!g_prof_reset_qp) g_prof_reset_qp = (PFN_vkResetQueryPool)g_vk_gdpa(*out_dev, "vkResetQueryPoolEXT");
             g_prof_get_qpr = (PFN_vkGetQueryPoolResults)g_vk_gdpa(*out_dev, "vkGetQueryPoolResults");
             if (cqp && g_prof_cmd_ts && g_prof_reset_qp && g_prof_get_qpr) {
                 VkQueryPoolCreateInfo qci;
@@ -3770,6 +3790,8 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
                 qci.queryCount = PROF_MAX_SLOTS;
                 VkResult qr = cqp(*out_dev, &qci, NULL, &g_prof_pool);
                 LOGI("VKPROF queryPool=%p res=%d", (void *)g_prof_pool, (int)qr);
+            } else {
+                LOGW("VKPROF off: create=%d write=%d reset=%d get=%d", !!cqp, !!g_prof_cmd_ts, !!g_prof_reset_qp, !!g_prof_get_qpr);
             }
         }
     }

@@ -1,0 +1,2 @@
+# Read when ZL is held during the start. Writes to the log how long the graphics chip takes for each part of the picture.
+BG3_VK_PROFILE=1

@@ -1,12 +1,14 @@
-// The console program. Everything it prints goes to sdmc:/bg3-nx2/logs/bg3.txt, and a picture of the screen every 10 s
-// to the same folder.
+// The console program. Each start makes a new folder sdmc:/bg3-nx2/logs/<number>, with everything it prints in bg3.txt and
+// a picture of the screen every 10 s.
 //
 //   sdmc:/bg3-nx2/game/bin, game/Data   the Linux version of the game
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
 //   sdmc:/bg3-nx2/user                  saves and settings
 #include "bg3_cpu.h"
 #include "switch2.h"
+#include "../os/first_settings.h"
 #include "../os/os.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,10 +49,12 @@ void abort(void) {
     __builtin_trap(); // to the above
 }
 
-// Lines like BG3_CPUS=8 in settings.txt become environment variables, for experiments without a new build.
-static void read_settings(void) {
-    FILE *f = fopen(ROOT "/settings.txt", "r");
+// Lines like BG3_CPUS=8 in settings.txt become environment variables, for experiments without a new build. Holding ZL or
+// ZR during the start reads settings-zl.txt or settings-zr.txt after it.
+static void read_settings(const char *path) {
+    FILE *f = fopen(path, "r");
     if (!f) return;
+    fprintf(stderr, "[main] settings from %s\n", path);
     char line[256];
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -62,25 +66,46 @@ static void read_settings(void) {
     }
     fclose(f);
 }
+static u64 held_buttons(void) {
+    PadState pad;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeAny(&pad);
+    u64 held = 0;
+    for (int i = 0; i < 20; i++) { // controllers need a moment to report
+        padUpdate(&pad);
+        held |= padGetButtons(&pad);
+        svcSleepThread(10000000);
+    }
+    return held;
+}
 int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
     mkdir(ROOT "/user", 0777);
-    if (!freopen(ROOT "/logs/bg3.txt", "w", stderr)) return 1;
+    static char logs[64], text[80];
+    int n = 1;
+    do snprintf(logs, sizeof logs, ROOT "/logs/%d", n);
+    while (mkdir(logs, 0777) && errno == EEXIST && ++n);
+    snprintf(text, sizeof text, "%s/bg3.txt", logs);
+    if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
-    read_settings();
+    read_settings(ROOT "/settings.txt");
+    u64 held = held_buttons();
+    if (held & HidNpadButton_ZL) read_settings(ROOT "/settings-zl.txt");
+    if (held & HidNpadButton_ZR) read_settings(ROOT "/settings-zr.txt");
     // The game's allocator. It asks for memory 1 GB at a time, which here is taken at once and in full; so 64 MB (in KB).
     // It also hands back what it doesn't use, which the system can't take in pieces; so not that (-1).
     setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);
     setenv("MIMALLOC_PURGE_DELAY", "-1", 0);
-    setenv("BG3_SHOT_DIR", ROOT "/logs", 0);
+    setenv("BG3_SHOT_DIR", logs, 0);
     setenv("BG3_SHOT_EVERY", "10", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
             (unsigned long long)os_total_memory() >> 20, (unsigned long long)os_free_memory() >> 20, os_cpu_count());
+    bg3_first_settings(ROOT "/user");
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
     char *args[] = {exe, no_reporter, NULL};

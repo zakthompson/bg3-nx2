@@ -4,6 +4,7 @@
 //   bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments for the game]
 #include "bg3_cpu.h"
 #include "../os/archive_cache.h"
+#include "../os/first_settings.h"
 #include "../os/os.h"
 #include <errno.h>
 #include <mach-o/dyld.h>
@@ -101,6 +102,7 @@ int main(int argc, char **argv) {
     char *args[16] = {exe};
     int n = 1;
     for (int i = 4; i < argc && n < 15; i++) args[n++] = argv[i];
+    bg3_first_settings(user);
     return bg3_elf_run_main(game, user, n, args);
 }
 

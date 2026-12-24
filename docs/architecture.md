@@ -85,6 +85,15 @@ on. The console has 6 cores for games, but the game is told 8, as on a Steam Dec
 stay off, as on Linux without special rights. The console's are strict: a thread that spins for a lock would keep a less
 important one from ever letting go of it.
 
+### What the graphics chip spends its time on
+
+`BG3_VK_PROFILE=1` prints the time and triangles of each pass every 100 frames (2: also the order; 3: also every draw). The
+scene behind the first menu has 11.6 million triangles a frame with the settings that the game picks for a chip it doesn't
+know. Depth, shadows and the G-buffer take 17 of its 26 ms on an M4, while pixels cost little. With everything on low it is
+9.3 million triangles and 23.5 ms. Low is what `platform/os/first_settings.c` writes before the first start. FSR works too
+(`ResolutionUpscaleType` 1 or 2 in `graphicSettings.lsx`), but won't help much where triangles are the limit. The heroes in
+that menu always have full detail; whether the game itself is lighter remains to be measured.
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore

@@ -12,13 +12,18 @@ start it again; that is a matter of luck for now.
   after it is done, so later starts should be much quicker. If there is time, start the game a second time to see.
 - The first screen after loading is Larian's licence agreement. It is yours to accept (A).
 - Let it run for 5 minutes, or until it crashes. If the menu appears, try the buttons and listen for sound.
-- Close it with HOME, then X. Turn FTP back on; the log and a picture of the screen every 10 s are in
-  `sdmc:/bg3-nx2/logs` (`tools/console.py logs <folder>` fetches them).
+- Close it with HOME, then X. Every start keeps its own log, and a picture of the screen every 10 s, in
+  `sdmc:/bg3-nx2/logs/<number>` (`tools/console.py logs <folder>` fetches them when FTP is back on).
 - Worth noting: how far it got, the percentage after 5 minutes, whether sound played, how hot it got.
 
-If there is time for a second and third start, compare numbers of worker threads: put a file `settings.txt` with the line
-`BG3_CPUS=6` or `BG3_CPUS=10` in `sdmc:/bg3-nx2`. Without the file it is 8. The log says which settings were read. Copy
-`logs/bg3.txt` somewhere else between starts, as each start writes it anew.
+If it gets as far as the licence agreement or the menu, two more starts would help a lot, a minute or two each:
+
+- **Hold ZL** from choosing the program until the screen changes: the log then says how long the graphics chip takes for each
+  part of the picture.
+- **Hold ZR** in the same way: 12 worker threads instead of 8, to compare.
+
+These read `settings-zl.txt` and `settings-zr.txt` in `sdmc:/bg3-nx2`; the log says so. The first start chooses low graphics
+quality at 1280x720, which can be changed in the game's options as usual.
 
 # Done
 

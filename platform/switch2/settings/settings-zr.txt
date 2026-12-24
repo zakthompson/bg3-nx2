@@ -1,0 +1,2 @@
+# Read when ZR is held during the start. More worker threads: 12 of them instead of 8.
+BG3_CPUS=12

@@ -3,7 +3,7 @@
 
 usage: console.py code        the program, the translated code and the game's three code files
        console.py data        the game's Data folder (145 GB); goes on where it stopped
-       console.py logs DIR    the console's logs and pictures into DIR
+       console.py logs DIR    the console's logs and pictures into DIR, one folder for each start
 BG3NX_CONSOLE=<address>:<port>, BG3NX_STORE and BG3NX_FAST come from tools/env.sh.
 
 A file is up to date when its size is the same and it is no older than ours. It is sent under the name FILE.part, and
@@ -76,6 +76,8 @@ def files(what):
         yield f"{fast}/build/switch2/bg3-nx2.nro", "/switch/bg3-nx2/bg3-nx2.nro"
         for name in ("bg3", "libOsiris.so", "libBink2x64.so"):
             yield f"{store}/bin/{name}", f"{ROOT}/game/bin/{name}"
+        for name in ("settings-zl.txt", "settings-zr.txt"):
+            yield os.path.join(os.path.dirname(__file__), "../platform/switch2/settings", name), f"{ROOT}/{name}"
         yield f"{fast}/aot/bg3.nxi", f"{ROOT}/bg3.nxi"
         return
     found = [os.path.join(d, n) for d, _, names in os.walk(store + "/Data") for n in names]
@@ -89,11 +91,17 @@ def main():
         sys.exit(__doc__)
     if sys.argv[1] == "logs":
         ftp = connect()
-        os.makedirs(sys.argv[2], exist_ok=True)
-        for name in listing(ftp, ROOT + "/logs"):
-            with open(os.path.join(sys.argv[2], os.path.basename(name)), "wb") as f:
-                ftp.retrbinary(f"RETR {ROOT}/logs/{name}", f.write)
-            print(name)
+        starts = [n for n, f in ftp.mlsd(ROOT + "/logs") if f.get("type") == "dir" and n.isdigit()]
+        for start in sorted(starts, key=int):
+            here = os.path.join(sys.argv[2], start)
+            os.makedirs(here, exist_ok=True)
+            for name, (size, _) in listing(ftp, f"{ROOT}/logs/{start}").items():
+                local = os.path.join(here, os.path.basename(name))
+                if os.path.exists(local) and os.path.getsize(local) == size:
+                    continue
+                with open(local, "wb") as f:
+                    ftp.retrbinary(f"RETR {ROOT}/logs/{start}/{name}", f.write)
+                print(f"{start}/{name}")
         return
     ftp = connect()
     for local, remote in files(sys.argv[1]):
