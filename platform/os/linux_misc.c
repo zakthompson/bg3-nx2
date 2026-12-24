@@ -262,3 +262,15 @@ size_t lx_wcsnrtombs(char *out, const int32_t **src, size_t chars, size_t len) {
     if (out) *src = s;
     return n;
 }
+
+int lx_clock_nanosleep(int clock, int flags, const struct timespec *t, struct timespec *rem) {
+    int64_t ns = t->tv_sec * 1000000000ll + t->tv_nsec;
+    if (flags & 1) { // TIMER_ABSTIME
+        struct timespec now;
+        lx_clock_gettime(clock, &now);
+        ns -= now.tv_sec * 1000000000ll + now.tv_nsec;
+    }
+    if (ns > 0) os_sleep_ns((uint64_t)ns);
+    if (rem) *rem = (struct timespec){0};
+    return 0;
+}

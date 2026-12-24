@@ -29,6 +29,7 @@ use crate::arena::{
 use crate::arm64_asm::{Arm64Asm, Cond, FP, LR, SP, XZR};
 use crate::cpu::*;
 use crate::decoder::{DecodedFunction, MappedPe};
+const OFF_SWITCH_CASE: u32 = core::mem::offset_of!(crate::cpu::SeCpu, switch_case) as u32;
 use crate::lower::{compute_live_flags_detailed, gpr_info, xmm_index, CompiledCode};
 use crate::memory::{
     se_jit_dynarec_miss, se_jit_finish_direct_call, se_jit_lock_cmpxchg16b, se_jit_rep_string,
@@ -797,9 +798,19 @@ fn analyze_dynarec(
 
     let mut blk_in: HashMap<u64, FlagMode> = HashMap::with_capacity(starts.len());
     blk_in.insert(decoded.entry, FlagMode::Unknown);
+    // The jump through a table uses the host's flags, so its targets can't expect any.
+    for &t in decoded.jump_tables.values().flat_map(|t| &t.targets) {
+        if block_live_in.get(&t).copied().unwrap_or(0) != 0 {
+            FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        if start_set.contains(&t) {
+            blk_in.insert(t, FlagMode::Unknown);
+        }
+    }
 
     // Fixpoint propagation of FlagMode across internal CFG edges.
-    for _ in 0..16 {
+    loop {
         let mut changed = false;
         for &start in &starts {
             let Some(&entry_mode) = blk_in.get(&start) else {
@@ -1096,6 +1107,7 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
         bound_hi: end_va,
         instructions,
         block_starts,
+        jump_tables: Default::default(),
     };
     let (live_flags, block_live_in) = compute_live_flags_detailed(&mini, 0, true);
     let blk_modes = analyze_dynarec(&mini, &live_flags, &block_live_in)?;
@@ -2616,6 +2628,28 @@ impl<'a> DynarecCompiler<'a> {
             self.direct_branches.push((patch_off, target_va, true));
         }
         self.cold_direct_tails.push(ColdDirectTailStub { stub_lbl, target_va });
+    }
+
+    /// `switch`: jump to the case that was read from the table (see `compile`). Goes on if there is no such case.
+    fn emit_table_jmp(&mut self, targets: &[u64]) {
+        let (table, none) = (self.a.new_label(), self.a.new_label());
+        self.a.ldr_uimm(T1, CPU_REG, OFF_SWITCH_CASE, 4);
+        self.a.mov_imm32(T2, targets.len() as u32);
+        self.a.cmp_reg(false, T1, T2);
+        self.a.b_cond(Cond::Cs, none);
+        self.a.adr(T2, table);
+        self.a.add_reg_lsl(true, T2, T2, T1, 2);
+        self.a.br(T2);
+        self.a.bind(table);
+        for &t in targets {
+            let lbl = self.blk_labels.get(&t).copied().unwrap_or_else(|| {
+                let lbl = self.a.new_label();
+                self.cold_tails.push(ColdTailStub { lbl, target_va: t });
+                lbl
+            });
+            self.a.b(lbl);
+        }
+        self.a.bind(none);
     }
 
     /// Emit compact indirect external tail jump to target VA already in `T0` (x22);
@@ -4340,6 +4374,9 @@ impl<'a> DynarecCompiler<'a> {
                     }
                 } else {
                     self.read_op_to(ins, 0, 8, T0);
+                    if let Some(table) = self.decoded.jump_tables.get(&ins.ip()) {
+                        self.emit_table_jmp(&table.targets);
+                    }
                     self.emit_tail_jmp_reg();
                 }
                 return true;
@@ -4475,6 +4512,7 @@ impl<'a> DynarecCompiler<'a> {
             starts.insert(0, self.decoded.entry);
         }
 
+        let table_reads: std::collections::HashSet<u64> = self.decoded.jump_tables.values().map(|t| t.read).collect();
         for (bi, &start) in starts.iter().enumerate() {
             self.next_start = starts.get(bi + 1).copied();
             let lbl = self.blk_labels[&start];
@@ -4494,6 +4532,11 @@ impl<'a> DynarecCompiler<'a> {
                     break;
                 }
                 let live_after = self.live_flags.get(&pc).copied().unwrap_or(0);
+                if table_reads.contains(&pc) {
+                    // Keep the case's number for the jump: the load often overwrites it.
+                    let (index, _, _) = gpr_info(ins.memory_index()).unwrap();
+                    self.a.str_uimm(index as u32, CPU_REG, OFF_SWITCH_CASE, 4);
+                }
                 let is_term = self.lower_insn(ins, mode);
                 mode = step_flag_mode(ins, mode, live_after).unwrap_or(FlagMode::Unknown);
                 if is_term {

@@ -9,6 +9,7 @@ pub mod cache;
 pub mod cpu;
 pub mod decoder;
 pub mod div_mul;
+pub mod jump_tables;
 pub mod lower;
 pub mod lower_ext;
 pub mod memory;
@@ -225,7 +226,12 @@ impl JitEngine {
         #[cfg(target_arch = "aarch64")]
         if !has_eh && lower::aarch64_has_lse() && !dynarec_disabled() {
             let needs_tso = lower::function_needs_arm_tso(&decoded);
-            match arm64_dynarec::try_compile_dynarec(Some(pe), &decoded, needs_tso) {
+            let mut switches = None;
+            if decoded.instructions.values().any(|i| i.flow_control() == iced_x86::FlowControl::IndirectBranch) {
+                switches = decoder::decode_function(pe, target, 0).ok();
+                switches.iter_mut().for_each(|d| drop(jump_tables::resolve(pe, d, &[], &|_| None)));
+            }
+            match arm64_dynarec::try_compile_dynarec(Some(pe), switches.as_ref().unwrap_or(&decoded), needs_tso) {
                 Ok(Some(c)) => {
                     is_dynarec = true;
                     compiled_opt = Some(c);

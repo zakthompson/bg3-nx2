@@ -11,13 +11,14 @@
 //! or dynamic target seamlessly falls back to on-device Lazy JIT.
 
 use bg3jit::arm64_dynarec;
+use bg3jit::jump_tables;
 use bg3jit::cache::{write_header, write_record, FLAG_DYNAREC, FLAG_EH};
-use bg3jit::decoder::{decode_function, MappedPe};
+use bg3jit::decoder::{decode_function, DecodedFunction, MappedPe};
 use bg3jit::lower::{
     aarch64_android_isa, compile_function, compile_function_for_isa, function_needs_arm_tso,
     CompiledCode,
 };
-use iced_x86::{FlowControl, OpKind};
+use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind};
 use std::collections::BTreeSet;
 use std::env;
 use std::fs::{self, File};
@@ -124,6 +125,8 @@ fn map_elf64(name: &str, raw: &[u8], pref_base: u64) -> Result<VirtualElf64, Str
         let mut dt_symtab = 0u64;
         let mut dt_strtab = 0u64;
         let mut dt_hash = 0u64;
+        let mut dt_rela = 0u64;
+        let mut dt_relasz = 0u64;
         let mut pos = dyn_vaddr.wrapping_sub(min_va) as usize;
         let end = pos.saturating_add(dyn_memsz as usize).min(span);
         while pos + 16 <= end {
@@ -138,6 +141,8 @@ fn map_elf64(name: &str, raw: &[u8], pref_base: u64) -> Result<VirtualElf64, Str
                 6 => dt_symtab = val,
                 5 => dt_strtab = val,
                 4 => dt_hash = val,
+                7 => dt_rela = val,
+                8 => dt_relasz = val,
                 _ => {}
             }
         }
@@ -156,6 +161,13 @@ fn map_elf64(name: &str, raw: &[u8], pref_base: u64) -> Result<VirtualElf64, Str
                 if f != 0 && f != u64::MAX {
                     seeds.insert(if f >= base { f } else { base.wrapping_add(f) });
                 }
+            }
+        }
+        // Every address the loader writes into data (R_X86_64_RELATIVE); the ones that aren't code are dropped later.
+        for i in 0..(dt_relasz / 24) as usize {
+            let o = dt_rela.wrapping_sub(min_va) as usize + i * 24;
+            if o + 24 <= span && rd32(&image, o + 8) == 8 {
+                seeds.insert(base.wrapping_add(rd64(&image, o + 16)));
             }
         }
         // Scan dynamic symbols for defined STT_FUNC entries.
@@ -192,6 +204,46 @@ fn map_elf64(name: &str, raw: &[u8], pref_base: u64) -> Result<VirtualElf64, Str
         base,
         seeds,
     })
+}
+
+/// Code outside `f` that it can reach or point to: calls, jumps that leave it, what follows its last instruction, and
+/// addresses it takes.
+fn code_references(pe: &MappedPe, f: &DecodedFunction, out: &mut BTreeSet<u64>) {
+    let mut add = |va: u64| {
+        if pe.contains_code(va) {
+            out.insert(va);
+        }
+    };
+    f.jump_tables.values().flat_map(|t| &t.targets).filter(|t| !f.instructions.contains_key(t)).for_each(|&t| add(t));
+    for ins in f.instructions.values() {
+        let near = ins.op_count() == 1 && matches!(ins.op0_kind(), OpKind::NearBranch64 | OpKind::NearBranch32);
+        let flow = ins.flow_control();
+        if near && (flow == FlowControl::Call || !f.instructions.contains_key(&ins.near_branch_target())) {
+            add(ins.near_branch_target());
+        }
+        if ins.mnemonic() == Mnemonic::Lea && ins.is_ip_rel_memory_operand() {
+            add(ins.ip_rel_memory_address());
+        }
+        let goes_on = matches!(flow, FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall | FlowControl::ConditionalBranch);
+        if goes_on && !f.instructions.contains_key(&ins.next_ip()) && !is_padding(pe, ins.next_ip()) {
+            add(ins.next_ip());
+        }
+    }
+}
+
+/// The filler between functions, up to the next multiple of 16. It is what follows a call that never returns.
+fn is_padding(pe: &MappedPe, mut va: u64) -> bool {
+    let first = va;
+    while va % 16 != 0 {
+        let Some(bytes) = pe.slice_from(va, 15) else { return true };
+        let ins = Decoder::with_ip(64, bytes, va, DecoderOptions::NONE).decode();
+        match ins.mnemonic() {
+            Mnemonic::Int3 => return true,
+            Mnemonic::Nop => va = ins.next_ip(),
+            _ => return false,
+        }
+    }
+    va != first
 }
 
 struct AotStats {
@@ -238,10 +290,15 @@ fn compile_modules_aot(
     let compile_skipped = AtomicUsize::new(0);
     let panics_caught = AtomicUsize::new(0);
     let code_bytes = AtomicUsize::new(0);
+    let tables = AtomicUsize::new(0);
+    let guessed = AtomicUsize::new(0);
+    let known_tables: Mutex<std::collections::HashMap<u64, jump_tables::JumpTable>> = Mutex::default();
+    let unknown_tables: Mutex<std::collections::BTreeMap<u64, &str>> = Mutex::default();
 
     for m in modules {
         let pe = unsafe { MappedPe::from_memory(m.base, m.image.as_ptr(), m.image.len()) };
 
+        let referenced = jump_tables::referenced(&pe);
         let mut entries: BTreeSet<u64> = m
             .seeds
             .iter()
@@ -254,152 +311,141 @@ fn compile_modules_aot(
             }
         }
 
-        // Discover direct CALL leaf targets not listed in .eh_frame.
-        let initial: Vec<u64> = entries.iter().copied().collect();
-        let extra_leaves: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
-        let discover_idx = AtomicUsize::new(0);
-        std::thread::scope(|s| {
-            for _ in 0..nthreads {
-                s.spawn(|| {
-                    let mut local = BTreeSet::new();
-                    loop {
-                        let i = discover_idx.fetch_add(1, Ordering::Relaxed);
-                        if i >= initial.len() {
-                            break;
-                        }
-                        let va = initial[i];
-                        if let Ok(decoded) = decode_function(&pe, va, 0) {
-                            for ins in decoded.instructions.values() {
-                                if ins.flow_control() == FlowControl::Call
-                                    && ins.op_count() == 1
-                                    && matches!(
-                                        ins.op0_kind(),
-                                        OpKind::NearBranch64 | OpKind::NearBranch32
-                                    )
-                                {
-                                    let t = ins.near_branch_target();
-                                    if pe.contains_code(t) && pe.pdata_range_for(t).is_none() {
-                                        local.insert(t);
+        // Translate in rounds: each one adds the code that the functions of the last one refer to.
+        let mut known = entries.clone();
+        let mut targets: Vec<u64> = entries.into_iter().collect();
+        let mut round = 1;
+        while !targets.is_empty() {
+            total_candidates += targets.len();
+            eprintln!(
+                "[bg3-aot] module={} round={round} base=0x{:x} span=0x{:x} code=0x{:x}..0x{:x} fdes={} targets={} target={} dynarec={} jobs={}",
+                m.name,
+                pe.base,
+                pe.size,
+                pe.code_lo,
+                pe.code_hi,
+                pe.pdata.len(),
+                targets.len(),
+                if use_aarch64 { "aarch64-linux-android" } else { "host" },
+                use_aarch64 && use_dynarec,
+                nthreads
+            );
+
+            let next_idx = AtomicUsize::new(0);
+            let found: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+            std::thread::scope(|s| {
+                for _ in 0..nthreads {
+                    s.spawn(|| {
+                        let mut refs = BTreeSet::new();
+                        let mut batch: Vec<(u64, u32, CompiledCode)> = Vec::with_capacity(64);
+                        loop {
+                            let i = next_idx.fetch_add(1, Ordering::Relaxed);
+                            if i >= targets.len() {
+                                break;
+                            }
+                            let va = targets[i];
+                            let has_eh = pe.is_eh_entry(va);
+                            let res = catch_unwind(AssertUnwindSafe(|| {
+                                let mut decoded = match decode_function(&pe, va, 0) {
+                                    Ok(d) => d,
+                                    Err(_) => return Ok(None),
+                                };
+                                let unknown = jump_tables::resolve(&pe, &mut decoded, &referenced, &|pc| known_tables.lock().unwrap().get(&pc).cloned());
+                                if !decoded.jump_tables.is_empty() {
+                                    known_tables.lock().unwrap().extend(decoded.jump_tables.iter().map(|(&pc, t)| (pc, t.clone())));
+                                }
+                                tables.fetch_add(decoded.jump_tables.len(), Ordering::Relaxed);
+                                guessed.fetch_add(decoded.jump_tables.values().filter(|t| t.guessed).count(), Ordering::Relaxed);
+                                unknown_tables.lock().unwrap().extend(unknown);
+                                code_references(&pe, &decoded, &mut refs);
+                                if use_aarch64 && use_dynarec && !has_eh {
+                                    let needs_tso = function_needs_arm_tso(&decoded);
+                                    if let Ok(Some(cc)) =
+                                        arm64_dynarec::try_compile_dynarec(Some(&pe), &decoded, needs_tso)
+                                    {
+                                        return Ok(Some((cc, true)));
                                     }
                                 }
+                                if !decoded.jump_tables.is_empty() {
+                                    // Cranelift doesn't know about tables: there, each case is a function of its own.
+                                    refs.extend(decoded.jump_tables.values().flat_map(|t| &t.targets));
+                                    decoded = decode_function(&pe, va, 0).map_err(|_| ())?;
+                                }
+                                let cc = match isa {
+                                    Some(target_isa) => {
+                                        compile_function_for_isa(&decoded, 0, true, target_isa)
+                                    }
+                                    None => compile_function(&decoded, 0, true),
+                                };
+                                match cc {
+                                    Ok(c) => Ok(Some((c, false))),
+                                    Err(_) => Err(()),
+                                }
+                            }));
+                            match res {
+                                Ok(Ok(Some((cc, is_dyn)))) => {
+                                    let len = cc.bytes.len();
+                                    let mut flags = 0u32;
+                                    if has_eh {
+                                        flags |= FLAG_EH;
+                                    }
+                                    if is_dyn {
+                                        flags |= FLAG_DYNAREC;
+                                        compiled_dynarec.fetch_add(1, Ordering::Relaxed);
+                                    } else {
+                                        compiled_cranelift.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    batch.push((va, flags, cc));
+                                    code_bytes.fetch_add(len, Ordering::Relaxed);
+                                    let done = compiled_dynarec.load(Ordering::Relaxed)
+                                        + compiled_cranelift.load(Ordering::Relaxed);
+                                    if done % 100_000 == 0 {
+                                        eprintln!("[bg3-aot] progress: {done} functions compiled...");
+                                    }
+                                }
+                                Ok(Ok(None)) => {
+                                    decode_skipped.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Ok(Err(())) => {
+                                    compile_skipped.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Err(_) => {
+                                    eprintln!("[bg3-aot] FAILED on the function at 0x{va:x}");
+                                    panics_caught.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            if batch.len() >= 64 {
+                                let mut w = writer.lock().unwrap();
+                                for (bva, bflags, bcc) in batch.drain(..) {
+                                    let _ = write_record(&mut *w, bva, bflags, &bcc);
+                                }
                             }
                         }
-                    }
-                    if !local.is_empty() {
-                        extra_leaves.lock().unwrap().extend(local);
-                    }
-                });
-            }
-        });
-        for leaf in extra_leaves.into_inner().unwrap() {
-            entries.insert(leaf);
-        }
-
-        let targets: Vec<u64> = entries.into_iter().collect();
-        total_candidates += targets.len();
-        eprintln!(
-            "[bg3-aot] module={} base=0x{:x} span=0x{:x} code=0x{:x}..0x{:x} fdes={} targets={} target={} dynarec={} jobs={}",
-            m.name,
-            pe.base,
-            pe.size,
-            pe.code_lo,
-            pe.code_hi,
-            pe.pdata.len(),
-            targets.len(),
-            if use_aarch64 { "aarch64-linux-android" } else { "host" },
-            use_aarch64 && use_dynarec,
-            nthreads
-        );
-
-        let next_idx = AtomicUsize::new(0);
-        std::thread::scope(|s| {
-            for _ in 0..nthreads {
-                s.spawn(|| {
-                    let mut batch: Vec<(u64, u32, CompiledCode)> = Vec::with_capacity(64);
-                    loop {
-                        let i = next_idx.fetch_add(1, Ordering::Relaxed);
-                        if i >= targets.len() {
-                            break;
-                        }
-                        let va = targets[i];
-                        let has_eh = pe.is_eh_entry(va);
-                        let res = catch_unwind(AssertUnwindSafe(|| {
-                            let decoded = match decode_function(&pe, va, 0) {
-                                Ok(d) => d,
-                                Err(_) => return Ok(None),
-                            };
-                            if use_aarch64 && use_dynarec && !has_eh {
-                                let needs_tso = function_needs_arm_tso(&decoded);
-                                if let Ok(Some(cc)) =
-                                    arm64_dynarec::try_compile_dynarec(Some(&pe), &decoded, needs_tso)
-                                {
-                                    return Ok(Some((cc, true)));
-                                }
-                            }
-                            let cc = match isa {
-                                Some(target_isa) => {
-                                    compile_function_for_isa(&decoded, 0, true, target_isa)
-                                }
-                                None => compile_function(&decoded, 0, true),
-                            };
-                            match cc {
-                                Ok(c) => Ok(Some((c, false))),
-                                Err(_) => Err(()),
-                            }
-                        }));
-                        match res {
-                            Ok(Ok(Some((cc, is_dyn)))) => {
-                                let len = cc.bytes.len();
-                                let mut flags = 0u32;
-                                if has_eh {
-                                    flags |= FLAG_EH;
-                                }
-                                if is_dyn {
-                                    flags |= FLAG_DYNAREC;
-                                    compiled_dynarec.fetch_add(1, Ordering::Relaxed);
-                                } else {
-                                    compiled_cranelift.fetch_add(1, Ordering::Relaxed);
-                                }
-                                batch.push((va, flags, cc));
-                                code_bytes.fetch_add(len, Ordering::Relaxed);
-                                let done = compiled_dynarec.load(Ordering::Relaxed)
-                                    + compiled_cranelift.load(Ordering::Relaxed);
-                                if done % 20_000 == 0 {
-                                    eprintln!("[bg3-aot] progress: {done} functions compiled...");
-                                }
-                            }
-                            Ok(Ok(None)) => {
-                                decode_skipped.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Ok(Err(())) => {
-                                compile_skipped.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Err(_) => {
-                                panics_caught.fetch_add(1, Ordering::Relaxed);
-                            }
-                        }
-                        if batch.len() >= 64 {
+                        if !batch.is_empty() {
                             let mut w = writer.lock().unwrap();
                             for (bva, bflags, bcc) in batch.drain(..) {
                                 let _ = write_record(&mut *w, bva, bflags, &bcc);
                             }
                         }
-                    }
-                    if !batch.is_empty() {
-                        let mut w = writer.lock().unwrap();
-                        for (bva, bflags, bcc) in batch.drain(..) {
-                            let _ = write_record(&mut *w, bva, bflags, &bcc);
-                        }
-                    }
-                });
-            }
-        });
+                        found.lock().unwrap().extend(refs);
+                    });
+                }
+            });
+            targets = found.into_inner().unwrap().into_iter().filter(|&va| known.insert(va)).collect();
+            round += 1;
+        }
     }
 
     {
         use std::io::Write;
         let mut w = writer.lock().unwrap();
         w.flush().map_err(|e| format!("flush output: {e}"))?;
+    }
+
+    let unknown = unknown_tables.into_inner().unwrap();
+    eprintln!("[bg3-aot] {} jump tables, {} of them with a guessed length; not worked out: {}", tables.into_inner(), guessed.into_inner(), unknown.len());
+    for (va, why) in unknown {
+        eprintln!("[bg3-aot]   jump at 0x{va:x}: {why}");
     }
 
     Ok(AotStats {
@@ -623,5 +669,26 @@ mod tests {
         assert!(table.get_tagged(BG3_BASE + 0x1000).is_some());
         assert!(table.get_tagged(BG3_BASE + 0x1020).is_some());
         let _ = fs::remove_file(&tmp_host);
+    }
+
+    /// Code that is only jumped to, fallen into or pointed at is translated too; the filler between functions isn't.
+    #[test]
+    fn finds_code_without_calls() {
+        let mut raw = synthetic_elf64();
+        let mut put = |at: usize, b: &[u8]| raw[at..at + b.len()].copy_from_slice(b);
+        put(0x1020, &[0xE9, 0x5B, 0, 0, 0]); // jmp 0x1080
+        put(0x1080, &[0x48, 0x8D, 0x05, 0x79, 0, 0, 0, 0xC3]); // lea rax, [0x1100]; ret
+        put(0x1100, &[0xE8, 0xFB, 0, 0, 0]); // call 0x1200, which doesn't return: int3 follows, up to 0x1200
+        put(0x1200, &[0x0F, 0x0B]); // ud2
+        let m = map_elf64("bg3", &raw, BG3_BASE).unwrap();
+        let tmp = env::temp_dir().join("bg3_aot_test_found.bin");
+        compile_modules_aot(&[m], &tmp, true, true, 2).unwrap();
+        let bundle = fs::read(&tmp).unwrap();
+        let _ = fs::remove_file(&tmp);
+        let has = |va: u64| bundle.windows(12).any(|w| w[..4] == bg3jit::cache::RECORD_MAGIC.to_le_bytes() && w[4..] == (BG3_BASE + va).to_le_bytes());
+        for va in [0x1000, 0x1020, 0x1100, 0x1200] { // 0x1080 is part of the one that jumps there
+            assert!(has(va), "0x{va:x} is missing");
+        }
+        assert!(!has(0x1105), "filler was translated");
     }
 }

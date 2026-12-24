@@ -155,3 +155,50 @@ fn every_address_form() {
     }
     assert!(bad.is_empty(), "{} wrong, first: {:#?}", bad.len(), &bad[..bad.len().min(8)]);
 }
+
+/// A `switch` in a loop, with its base address set outside. All of it must become one translated function.
+#[test]
+fn a_switch() {
+    let _g = LOCK.lock().unwrap();
+    let mut mem = vec![0xCCu8; 0x1200];
+    let mut put = |at: usize, b: &[u8]| mem[at..at + b.len()].copy_from_slice(b);
+    const TABLE: usize = 0x800;
+    put(0x1000, &[0x4C, 0x8D, 0x0D]);                 // lea r9, [rip + TABLE]
+    put(0x1003, &(TABLE as i32 - 0x1007).to_le_bytes());
+    put(0x1007, &[0x89, 0xF8]);                       // again: mov eax, edi
+    put(0x1009, &[0x83, 0xF8, 0x03]);                 // cmp eax, 3
+    put(0x100C, &[0x77, 0x42]);                       // ja 0x1050
+    put(0x100E, &[0x49, 0x63, 0x04, 0x81]);           // movsxd rax, [r9 + rax*4]
+    put(0x1012, &[0x31, 0xC9]);                       // xor ecx, ecx
+    put(0x1014, &[0x4C, 0x01, 0xC8]);                 // add rax, r9
+    put(0x1017, &[0xFF, 0xE0]);                       // jmp rax
+    let cases = [0x1020, 0x1028, 0x1030, 0x1038];
+    for i in 0..3 { put(cases[i], &[0xB8, 10 + i as u8, 0, 0, 0, 0xC3]); } // mov eax, 10 + i; ret
+    put(0x1038, &[0xFF, 0xCF, 0xEB, 0xCB]);           // dec edi; jmp again
+    put(0x1050, &[0xB8, 99, 0, 0, 0, 0xC3]);          // mov eax, 99; ret
+    for i in 0..5 { put(TABLE + i * 4, &(cases[i % 4] as i32 - TABLE as i32).to_le_bytes()); } // one more than there are
+
+    let base = mem.as_ptr() as u64;
+    let pe = unsafe { decoder::MappedPe::from_memory(base, mem.as_ptr(), mem.len()) };
+    let mut d = decoder::decode_function(&pe, base + 0x1000, 0).unwrap();
+    assert!(bg3jit::jump_tables::resolve(&pe, &mut d, &[], &|_| None).is_empty());
+    assert_eq!(d.jump_tables[&(base + 0x1017)].targets, cases.map(|c| base + c as u64));
+    assert!(arm64_dynarec::try_compile_dynarec(Some(&pe), &d, false).unwrap().is_some());
+
+    unsafe { w64_jit_init(base, mem.as_ptr(), mem.len(), core::ptr::null()); }
+    let count = || { let (mut n, mut c) = (0, 0); bg3jit::w64_jit_stats(&mut n, &mut c); n };
+    let mut stack = vec![0u64; 512];
+    let mut compiled = 0;
+    for (case, result) in [(0u64, 10u64), (1, 11), (2, 12), (3, 12), (4, 99), (0xffff_ffff, 99)] {
+        let mut c = cpu();
+        let sp = (stack.as_mut_ptr() as u64 + 2048) & !15;
+        unsafe { *(sp as *mut u64) = RET; }
+        c.r[4] = sp;
+        c.r[7] = case;
+        c.call_limit = 64;
+        assert_eq!(unsafe { w64_jit_call(&mut *c, base + 0x1000) }, SE_OK);
+        assert_eq!((c.rip, c.r[0]), (RET, result), "case {case}");
+        if case == 0 { compiled = count(); }
+    }
+    assert_eq!(count(), compiled, "a case was translated on its own");
+}

@@ -394,6 +394,8 @@ pub struct DecodedFunction {
     pub instructions: BTreeMap<u64, Instruction>,
     /// Basic-block entry PCs (entry + all internal branch targets + post-branch fallthroughs).
     pub block_starts: BTreeSet<u64>,
+    /// The `switch` statements, by the address of their `jmp`. Empty until `jump_tables::resolve`.
+    pub jump_tables: BTreeMap<u64, crate::jump_tables::JumpTable>,
 }
 
 /// Decode a bounded CFG starting at `entry` using `iced-x86`.
@@ -409,13 +411,27 @@ pub fn decode_function(pe: &MappedPe, entry: u64, stop_pc: u64) -> Result<Decode
         (entry, entry.saturating_add(65536).min(pe.code_hi))
     };
 
-    const MAX_INSNS: usize = 32768;
-    let mut instructions: BTreeMap<u64, Instruction> = BTreeMap::new();
-    let mut block_starts: BTreeSet<u64> = BTreeSet::new();
-    let mut queue: VecDeque<u64> = VecDeque::new();
+    let mut f = DecodedFunction {
+        entry,
+        bound_lo,
+        bound_hi,
+        instructions: BTreeMap::new(),
+        block_starts: BTreeSet::new(),
+        jump_tables: BTreeMap::new(),
+    };
+    explore(pe, &mut f, &[entry], stop_pc)?;
+    if !f.instructions.contains_key(&entry) {
+        return Err(format!("failed to decode entry instruction at 0x{entry:x}"));
+    }
+    Ok(f)
+}
 
-    block_starts.insert(entry);
-    queue.push_back(entry);
+/// Adds the code reachable from `from` to `f`.
+pub fn explore(pe: &MappedPe, f: &mut DecodedFunction, from: &[u64], stop_pc: u64) -> Result<(), String> {
+    const MAX_INSNS: usize = 32768;
+    let DecodedFunction { entry, bound_lo, bound_hi, ref mut instructions, ref mut block_starts, .. } = *f;
+    let mut queue: VecDeque<u64> = from.iter().copied().collect();
+    block_starts.extend(from);
 
     while let Some(mut pc) = queue.pop_front() {
         while !instructions.contains_key(&pc) {
@@ -506,16 +522,5 @@ pub fn decode_function(pe: &MappedPe, entry: u64, stop_pc: u64) -> Result<Decode
             }
         }
     }
-
-    if !instructions.contains_key(&entry) {
-        return Err(format!("failed to decode entry instruction at 0x{entry:x}"));
-    }
-
-    Ok(DecodedFunction {
-        entry,
-        bound_lo,
-        bound_hi,
-        instructions,
-        block_starts,
-    })
+    Ok(())
 }

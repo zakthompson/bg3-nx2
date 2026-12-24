@@ -500,10 +500,10 @@ pub(crate) fn compute_live_flags_detailed(
         blks.push(BlkInfo { pcs, succ, exits_conservatively, gen, kill });
     }
 
-    // Fixpoint dataflow iteration (converges in 2-4 passes for typical functions).
+    // Until nothing changes: usually 2 to 4 passes, but large `switch` loops need many more.
     let mut live_in = vec![0u32; blks.len()];
     let mut live_out = vec![0u32; blks.len()];
-    for _ in 0..32 {
+    loop {
         let mut changed = false;
         for i in (0..blks.len()).rev() {
             let mut out = if blks[i].exits_conservatively { ALL_ARITH_FLAGS } else { 0 };

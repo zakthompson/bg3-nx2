@@ -67,7 +67,8 @@ pub struct SeCpu {
     pub steps: u64,
     pub step_limit: u64,
     pub error: i32,
-    pub _pad0: i32,
+    /// The case that the last read of a jump table was for.
+    pub switch_case: u32,
     pub dispatch: Option<SeDispatchFn64>,
     pub call_depth: u32,
     pub call_limit: u32,

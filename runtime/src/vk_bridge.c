@@ -25,6 +25,15 @@
 
 #include <vulkan/vulkan.h>
 
+#ifdef __ANDROID__
+#define SURFACE_EXT "VK_KHR_android_surface"
+#else
+#include "../../platform/os/linux_names.h"
+#include "../../platform/os/vulkan.h"
+#define SURFACE_EXT plat_vk_surface_ext
+#define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
+#endif
+
 /* ============================================================================
  * Native Vulkan 1.3 Direct SysV -> ARM64/x86-64 Bridge
  *
@@ -268,13 +277,12 @@ static int32_t vk_thunk_CmdSetFragmentShadingRateKHR(SeCpu *c, void *ctx) {
     return sysv_ret_void(c);
 }
 
-/* Instance extension enumeration: advertise VK_KHR_xlib_surface on Android! */
+/* Instance extension enumeration: advertise VK_KHR_xlib_surface, which the host lacks */
 static int32_t vk_custom_EnumerateInstanceExtensionProperties(SeCpu *c, void *ctx) {
     PFN_vkEnumerateInstanceExtensionProperties fn = (PFN_vkEnumerateInstanceExtensionProperties)ctx;
     const char *layer = (const char *)(uintptr_t)SYSV_ARG0(c);
     uint32_t *count = (uint32_t *)(uintptr_t)SYSV_ARG1(c);
     VkExtensionProperties *props = (VkExtensionProperties *)(uintptr_t)SYSV_ARG2(c);
-#ifdef __ANDROID__
     if (!layer && count) {
         if (!props) {
             uint32_t n = 0;
@@ -296,12 +304,11 @@ static int32_t vk_custom_EnumerateInstanceExtensionProperties(SeCpu *c, void *ct
             return sysv_ret(c, (uint64_t)(int64_t)r);
         }
     }
-#endif
     VkResult r = fn(layer, count, props);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
-/* Instance creation: swap VK_KHR_xlib_surface -> VK_KHR_android_surface on Android,
+/* Instance creation: swap VK_KHR_xlib_surface -> the host's own
  * strip unsupported optional debug/wayland extensions cleanly. */
 static int32_t vk_custom_CreateInstance(SeCpu *c, void *ctx) {
     PFN_vkCreateInstance fn = (PFN_vkCreateInstance)ctx;
@@ -315,22 +322,18 @@ static int32_t vk_custom_CreateInstance(SeCpu *c, void *ctx) {
     VkInstanceCreateInfo ci = *in;
     const char *exts[64];
     uint32_t ec = 0;
-#ifdef __ANDROID__
     int has_android_surf = 0;
-#endif
     for (uint32_t i = 0; i < in->enabledExtensionCount && ec < 62; i++) {
         const char *e = in->ppEnabledExtensionNames[i];
         if (!e) continue;
         LOGI("vkCreateInstance req ext: %s", e);
-#ifdef __ANDROID__
         if (strcmp(e, "VK_KHR_xlib_surface") == 0 || strcmp(e, "VK_KHR_wayland_surface") == 0) {
             if (!has_android_surf) {
-                exts[ec++] = "VK_KHR_android_surface";
+                exts[ec++] = SURFACE_EXT;
                 has_android_surf = 1;
             }
             continue;
         }
-#endif
         exts[ec++] = e;
     }
     ci.enabledExtensionCount = ec;
@@ -3791,10 +3794,9 @@ static int32_t vk_custom_CreateXlibSurfaceKHR(SeCpu *c, void *ctx) {
          (void *)win, r, (unsigned long long)*out_surf);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 #else
-    (void)inst;
-    if (out_surf) *out_surf = (VkSurfaceKHR)0x1ULL;
-    LOGI("vkCreateXlibSurfaceKHR (headless host stub) -> VK_SUCCESS");
-    return sysv_ret(c, (uint64_t)(int64_t)VK_SUCCESS);
+    VkResult r = out_surf ? plat_vk_create_surface(g_vk_gipa, inst, out_surf) : VK_ERROR_INITIALIZATION_FAILED;
+    LOGI("vkCreateXlibSurfaceKHR -> %d", r);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
 #endif
 }
 
@@ -3803,11 +3805,29 @@ static int32_t vk_custom_GetPhysicalDeviceXlibPresentationSupportKHR(SeCpu *c, v
     return sysv_ret(c, VK_TRUE);
 }
 
+/* The game insists on this one, which drivers without device groups may lack: the whole surface is one rectangle. */
+static int32_t vk_custom_GetPhysicalDevicePresentRectanglesKHR(SeCpu *c, void *ctx) {
+    (void)ctx;
+    uint32_t *count = (uint32_t *)(uintptr_t)SYSV_ARG2(c);
+    VkRect2D *rects = (VkRect2D *)(uintptr_t)SYSV_ARG3(c);
+    if (rects && *count) {
+        VkSurfaceCapabilitiesKHR caps;
+        PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get =
+            (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        VkResult r = get((VkPhysicalDevice)(uintptr_t)SYSV_ARG0(c), (VkSurfaceKHR)(uintptr_t)SYSV_ARG1(c), &caps);
+        if (r < 0) return sysv_ret(c, (uint64_t)(int64_t)r);
+        rects[0] = (VkRect2D){.extent = caps.currentExtent};
+    }
+    *count = 1;
+    return sysv_ret(c, VK_SUCCESS);
+}
+
 /* Android SurfaceFlinger presents RGBA_8888 natively. Some Qualcomm/custom drivers
  * advertise BGRA (B8G8R8A8_UNORM/SRGB) alongside RGBA, which BG3's Windows-first
  * format picker prefers, causing a Red/Blue channel swap ("blue filter" — Issue #2).
  * Filter out B8G8R8A8_* whenever R8G8B8A8_* is available (BG3_ALLOW_BGRA_SWAPCHAIN=1
  * disables filtering for diagnostics). */
+#ifdef __ANDROID__
 static int bg3_allow_bgra_swapchain(void) {
     const char *e = getenv("BG3_ALLOW_BGRA_SWAPCHAIN");
     return e && e[0] == '1';
@@ -3820,6 +3840,7 @@ static int vk_is_rgba_fmt(VkFormat f) {
 static int vk_is_bgra_fmt(VkFormat f) {
     return f == VK_FORMAT_B8G8R8A8_UNORM || f == VK_FORMAT_B8G8R8A8_SRGB;
 }
+#endif
 
 static int32_t vk_custom_GetPhysicalDeviceSurfaceFormatsKHR(SeCpu *c, void *ctx) {
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR fn = (PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)ctx;
@@ -4003,6 +4024,11 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
             }
         }
     }
+#else
+    if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    if (ci.minImageCount < 2) ci.minImageCount = 2;
+    ci.imageUsage |= bg3_shot_usage();
 #endif
     VkResult r = fn(dev, &ci, NULL, out_sc);
     LOGI("vkCreateSwapchainKHR (%ux%u fmt=%d cs=%d imgs=%u pm=%d usage=0x%x) -> %d",
@@ -4012,6 +4038,9 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS && vk_swap_rb_enabled() && out_sc && *out_sc) {
         vk_swaprb_init(dev, *out_sc, ci.imageFormat, ci.imageExtent.width, ci.imageExtent.height);
     }
+#ifndef __ANDROID__
+    if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
+#endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -4109,7 +4138,6 @@ static void vk_get_vram_caps(VkDeviceSize *out_heap, VkDeviceSize *out_budget) {
 /* Adaptive unified VRAM cap on Android so BG3's VMA / VirtualTexture / streaming pools
  * stay comfortably inside Android lmkd's foreground process ceiling (incl. 8 GB devices). */
 static void clamp_vk_mem_props(VkPhysicalDeviceMemoryProperties *props) {
-#ifdef __ANDROID__
     if (!props) return;
     VkDeviceSize max_heap = 0;
     vk_get_vram_caps(&max_heap, NULL);
@@ -4118,9 +4146,6 @@ static void clamp_vk_mem_props(VkPhysicalDeviceMemoryProperties *props) {
             props->memoryHeaps[i].size = max_heap;
         }
     }
-#else
-    (void)props;
-#endif
 }
 
 static int32_t vk_custom_GetPhysicalDeviceMemoryProperties(SeCpu *c, void *ctx) {
@@ -4137,7 +4162,6 @@ static int32_t vk_custom_GetPhysicalDeviceMemoryProperties2(SeCpu *c, void *ctx)
     fn((VkPhysicalDevice)(uintptr_t)SYSV_ARG0(c), props2);
     if (props2) {
         clamp_vk_mem_props(&props2->memoryProperties);
-#ifdef __ANDROID__
         /* Clamp VkPhysicalDeviceMemoryBudgetPropertiesEXT with real-time MemAvailable pressure feedback. */
         VkDeviceSize max_budget = 0;
         vk_get_vram_caps(NULL, &max_budget);
@@ -4161,7 +4185,6 @@ static int32_t vk_custom_GetPhysicalDeviceMemoryProperties2(SeCpu *c, void *ctx)
                 }
             }
         }
-#endif
     }
     return sysv_ret_void(c);
 }
@@ -4264,6 +4287,13 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             }
         }
     }
+#ifndef __ANDROID__
+    if (bg3_shot_present(queue, puse)) {
+        pi_mod = *puse;
+        pi_mod.waitSemaphoreCount = 0;
+        puse = &pi_mod;
+    }
+#endif
     VkResult r = fn(queue, puse);
     uint64_t t_post = vk_now_ns();
     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;
@@ -4428,6 +4458,9 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     if (strcmp(name, "vkGetPhysicalDeviceXlibPresentationSupportKHR") == 0) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDeviceXlibPresentationSupportKHR",
                                            vk_custom_GetPhysicalDeviceXlibPresentationSupportKHR, host_fn);
+    }
+    if (!host_fn && strcmp(name, "vkGetPhysicalDevicePresentRectanglesKHR") == 0) {
+        return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
 
@@ -4635,6 +4668,7 @@ static int32_t shim_vkGetInstanceProcAddr(SeCpu *c) {
     }
     void *fn = (void *)g_vk_gipa(inst, name);
     uint64_t va = wrap_vk_symbol(name, fn);
+    if (!va) LOGW("the driver has no %s", name);
     return sysv_ret(c, va);
 }
 
@@ -4647,6 +4681,7 @@ static int32_t shim_vkGetDeviceProcAddr(SeCpu *c) {
     }
     void *fn = (void *)g_vk_gdpa(dev, name);
     uint64_t va = wrap_vk_symbol(name, fn);
+    if (!va) LOGW("the driver has no %s", name);
     return sysv_ret(c, va);
 }
 
@@ -4670,15 +4705,8 @@ void *bg3_vk_dlopen(void) {
             LOGE("bg3_vk_open_driver failed");
         }
 #else
-        g_vk_lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (!g_vk_lib) g_vk_lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
-        if (g_vk_lib) {
-            g_vk_gipa = (PFN_vkGetInstanceProcAddr)dlsym(g_vk_lib, "vkGetInstanceProcAddr");
-            g_vk_gdpa = (PFN_vkGetDeviceProcAddr)dlsym(g_vk_lib, "vkGetDeviceProcAddr");
-            LOGI("Loaded host Vulkan library=%p gipa=%p gdpa=%p", g_vk_lib, (void *)g_vk_gipa, (void *)g_vk_gdpa);
-        } else {
-            LOGE("dlopen(libvulkan) failed: %s", dlerror());
-        }
+        g_vk_lib = plat_vk_open(&g_vk_gipa, &g_vk_gdpa) ? (void *)&g_vk_lib : NULL;
+        if (!g_vk_lib) LOGE("there is no Vulkan driver");
 #endif
     }
     return g_vk_lib ? (void *)0x564B0001ULL : NULL;
@@ -4690,7 +4718,9 @@ uint64_t bg3_vk_dlsym(const char *name) {
     if (strcmp(name, "vkGetInstanceProcAddr") == 0) return g_va_gipa;
     if (strcmp(name, "vkGetDeviceProcAddr") == 0) return g_va_gdpa;
     void *fn = g_vk_gipa ? (void *)g_vk_gipa(g_vk_instance, name) : NULL;
+#ifdef __ANDROID__
     if (!fn && g_vk_lib) fn = dlsym(g_vk_lib, name);
+#endif
     return wrap_vk_symbol(name, fn);
 }
 

@@ -105,6 +105,7 @@ struct lx_sysinfo {
     uint32_t mem_unit, pad2;
 };
 void lx_sysinfo(struct lx_sysinfo *si);
+int lx_clock_nanosleep(int clock, int flags, const struct timespec *t, struct timespec *rem);
 int lx_clock_gettime(int clock, struct timespec *ts);
 int64_t lx_futex(uint32_t *word, int op, uint32_t val, const struct timespec *timeout);
 struct lx_tm { int32_t sec, min, hour, mday, mon, year, wday, yday, isdst; int64_t gmtoff; const char *zone; };

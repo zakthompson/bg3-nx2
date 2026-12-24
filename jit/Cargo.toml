@@ -24,6 +24,14 @@ cranelift-frontend = "0.138"
 target-lexicon = "0.13"
 libc = "0.2"
 
+# For the programs that run on the PC (bg3-aot, bg3-link): nearly as fast, and much quicker to rebuild.
+[profile.tools]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+panic = "unwind" # bg3-aot reports a function that it fails on, and goes on
+
 [profile.release]
 opt-level = 3
 lto = "thin"
