@@ -17,6 +17,57 @@ static void later(void *p) {
     uint64_t one = 1;
     CHECK(lx_write(ev, &one, 8) == 8);
 }
+static struct lx_sockaddr at_port(int port) { return (struct lx_sockaddr){2, (uint16_t)(port << 8 | port >> 8), 0x0100007f, {0}}; }
+static int sender;
+static void send_later(void *p) {
+    os_sleep_ns(20000000);
+    struct lx_sockaddr to = at_port(23253);
+    struct lx_iovec v[2] = {{"late", 4}, {p, 1}};
+    CHECK(lx_sendto(sender, v, 2, &to, sizeof to) == 5);
+}
+static void shut_later(void *p) {
+    (void)p;
+    os_sleep_ns(20000000);
+    CHECK(lx_shutdown(sender, 2) == -1 && lx_errno(errno) == 107);
+}
+static void sockets(void) {
+    char buf[64];
+    struct lx_sockaddr a = at_port(23253), from, far = {2, a.port, 0x08080808, {0}};
+    uint32_t len = sizeof from;
+    size_t size;
+    struct lx_iovec v = {"packet", 6};
+    CHECK(lx_socket(2, 1, 0) == -1 && lx_errno(errno) == 97);
+    int s = lx_socket(2, 2, 0), other = lx_socket(2, 2, LX_O_NONBLOCK);
+    sender = lx_socket(2, 2, 0);
+    CHECK(s >= 800 && !lx_bind(s, &a, sizeof a));
+    CHECK(lx_bind(other, &a, sizeof a) == -1 && lx_errno(errno) == 98 && lx_bind(other, &far, sizeof far) == -1 && lx_errno(errno) == 99);
+    // Packets keep their borders, their order and their sender.
+    struct lx_pollfd p = {s, 1, 0};
+    CHECK(lx_poll(&p, 1, 0) == 0);
+    CHECK(lx_sendto(sender, &v, 1, &a, sizeof a) == 6 && lx_sendto(sender, &v, 1, &a, sizeof a) == 6 && lx_sendto(sender, &v, 0, &a, sizeof a) == 0);
+    CHECK(lx_poll(&p, 1, 0) == 1);
+    CHECK(lx_recvfrom(s, buf, 64, 2, NULL, NULL, NULL) == 6 && lx_recvfrom(s, buf, 3, 0, &from, &len, &size) == 3 && size == 6 && !memcmp(buf, "pac", 3));
+    CHECK(len == 16 && from.family == 2 && from.ip == 0x0100007f && from.port);
+    CHECK(lx_recvfrom(s, buf, 64, 0, NULL, NULL, NULL) == 6 && lx_recvfrom(s, buf, 64, 0, NULL, NULL, NULL) == 0);
+    CHECK(lx_recvfrom(s, buf, 64, 0x40, NULL, NULL, NULL) == -1 && errno == EAGAIN);
+    CHECK(lx_sockname(sender, &a, &len, 0) == 0 && a.port == from.port && a.ip == 0);
+    // Answering, being connected, and what can't be reached.
+    v.base = "answer";
+    CHECK(lx_sendto(s, &v, 1, &from, sizeof from) == 6 && lx_read(sender, buf, 64) == 6 && !memcmp(buf, "answer", 6));
+    a = at_port(23253);
+    CHECK(lx_write(other, "x", 1) == -1 && lx_errno(errno) == 89 && !lx_connect(other, &a, sizeof a) && lx_write(other, "x", 1) == 1 && lx_read(s, buf, 64) == 1);
+    CHECK(lx_sendto(sender, &v, 1, &far, sizeof far) == -1 && lx_errno(errno) == 101 && lx_connect(sender, &far, sizeof far) == -1);
+    a = at_port(1);
+    CHECK(lx_sendto(sender, &v, 1, &a, sizeof a) == 6);
+    // Waiting: for a packet, for a while, and until it is shut down.
+    CHECK(!os_thread_start(send_later, "!", 1 << 18) && lx_recvfrom(s, buf, 64, 0, NULL, NULL, NULL) == 5 && !memcmp(buf, "late!", 5));
+    uint64_t t = os_monotonic_ns();
+    CHECK(!lx_socket_patience(s, 30000000) && lx_recvfrom(s, buf, 64, 0, NULL, NULL, NULL) == -1 && errno == EAGAIN && os_monotonic_ns() - t >= 30000000);
+    CHECK(!os_thread_start(shut_later, NULL, 1 << 18) && lx_recvfrom(sender, buf, 64, 0, NULL, NULL, NULL) == 0);
+    CHECK(!lx_sendto(s, &v, 0, &from, sizeof from) && !lx_close(s) && !lx_close(other) && !lx_close(sender));
+    s = lx_socket(2, 2, 0), a = at_port(23253);
+    CHECK(!lx_bind(s, &a, sizeof a) && !lx_close(s) && lx_sockname(s, &a, &len, 0) == -1 && errno == EBADF);
+}
 static void text(uint32_t c, const char *utf8) {
     char s[8] = "";
     size_t n = lx_wcrtomb(s, c);
@@ -71,6 +122,8 @@ int main(void) {
     CHECK(lx_timerfd_settime(t, 0, &every, NULL) == 0 && lx_read(t, &v, 8) == 8 && v == 1);
     os_sleep_ns(35000000);
     CHECK(lx_read(t, &v, 8) == 8 && v >= 3 && os_monotonic_ns() - t0 >= 40000000);
+
+    sockets();
 
     text('A', "A"), text(0xe9, "\xc3\xa9"), text(0x20ac, "\xe2\x82\xac"), text(0x1f600, "\xf0\x9f\x98\x80");
     CHECK(lx_mbrtowc(NULL, "\xff", 1, NULL) == (size_t)-1);

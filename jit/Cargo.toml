@@ -24,6 +24,10 @@ cranelift-frontend = "0.138"
 target-lexicon = "0.13"
 libc = "0.2"
 
+# Tests: our code keeps its assertions and stays quick to compile; Cranelift and the decoder are too slow without this.
+[profile.dev.package."*"]
+opt-level = 2
+
 # For the programs that run on the PC (bg3-aot, bg3-link): nearly as fast, and much quicker to rebuild.
 [profile.tools]
 inherits = "release"

@@ -1,4 +1,5 @@
-// Descriptors that aren't files: open folders, and pipes, socket pairs, eventfd, timerfd and epoll inside this process.
+// Descriptors that aren't files: open folders, and pipes, socket pairs, UDP sockets, eventfd, timerfd and epoll inside this
+// process.
 // They are for waking threads up, not for moving much data, so one lock covers them all.
 #include "linux_api.h"
 #include "os.h"
@@ -9,10 +10,11 @@
 
 enum { FIRST = 800, COUNT = 224 }; // fits in select()'s 1024
 enum { IN = 1, OUT = 4, ERR = 8, HUP = 16, NVAL = 32, ONESHOT = 1 << 30, EDGE = 1u << 31 };
-enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, EVENT, TIMER, EPOLL, FOLDER };
+enum { FREE, PIPE_READ, PIPE_WRITE, PAIR, SOCKET, EVENT, TIMER, EPOLL, FOLDER };
 #define EFD_SEMAPHORE 1
 
 typedef struct { uint8_t *data; size_t head, used, cap; int readers, writers; } Buf;
+typedef struct Packet { struct Packet *next; size_t size; uint16_t from; uint8_t data[]; } Packet;
 typedef struct { int fd; uint32_t events, seen; uint64_t data; int used; } Watch;
 typedef struct {
     int kind, flags;
@@ -21,6 +23,11 @@ typedef struct {
     uint64_t value;         // eventfd
     uint64_t at, interval;  // timerfd: next expiry on the monotonic clock, 0 when off
     int clock;
+    uint16_t port, peer;    // socket: its own port and the one it is connected to, 0 when it has none
+    uint8_t shut;           // socket: 1 for receiving, 2 for sending
+    Packet *first, *last;
+    size_t queued;          // bytes in its packets
+    uint64_t patience;      // how long receiving waits, 0: forever
     Watch *watch;
     int watches;
     lx_DIR *dir;
@@ -89,6 +96,7 @@ static uint32_t ready(int fd, uint64_t now) {
         if (f->in) r |= (f->in->used ? IN : 0) | (f->in->writers ? 0 : HUP | (f->kind == PAIR ? IN : 0));
         if (f->out) r |= f->out->readers ? (f->out->used < f->out->cap ? OUT : 0) : ERR;
         break;
+    case SOCKET: r = OUT | (f->first || f->shut & 1 ? IN : 0); break;
     case EVENT: r = (f->value ? IN : 0) | (f->value < UINT64_MAX - 1 ? OUT : 0); break;
     case TIMER: r = expired(f, now) ? IN : 0; break;
     case EPOLL:
@@ -112,7 +120,23 @@ static uint64_t deadline(int64_t timeout_ns) {
     return timeout_ns < 0 ? 0 : os_monotonic_ns() + (uint64_t)timeout_ns;
 }
 
+static ssize_t receive(Fd *f, uint8_t *buf, size_t n, int peek, size_t *size, uint16_t *from) {
+    Packet *p = f->first;
+    if (!p && !(f->shut & 1)) return fail(EAGAIN);
+    if (size) *size = p ? p->size : 0;
+    if (from) *from = p ? p->from : 0;
+    if (!p) return 0;
+    if (n > p->size) n = p->size; // the rest of the packet is lost, as in Linux
+    if (n) memcpy(buf, p->data, n);
+    if (!peek) {
+        f->first = p->next;
+        f->queued -= p->size;
+        free(p);
+    }
+    return (ssize_t)n;
+}
 static ssize_t vread(Fd *f, uint8_t *buf, size_t n) {
+    if (f->kind == SOCKET) return receive(f, buf, n, 0, NULL, NULL);
     if (f->kind == EVENT || f->kind == TIMER) {
         if (n < 8) return fail(EINVAL);
         uint64_t now = os_monotonic_ns(), v;
@@ -140,7 +164,9 @@ static ssize_t vread(Fd *f, uint8_t *buf, size_t n) {
     buf_changed(b);
     return (ssize_t)n;
 }
+static ssize_t deliver(Fd *f, const struct lx_iovec *v, size_t count, uint16_t port);
 static ssize_t vwrite(Fd *f, const uint8_t *buf, size_t n) {
+    if (f->kind == SOCKET) return deliver(f, &(struct lx_iovec){(void *)(uintptr_t)buf, n}, 1, f->peer);
     if (f->kind == EVENT) {
         uint64_t v;
         if (n < 8) return fail(EINVAL);
@@ -200,6 +226,10 @@ int lx_close(int fd) {
         if (f->dir) lx_closedir(f->dir);
         f->dir = NULL;
         free(f->watch);
+        for (Packet *p = f->first, *next; p; p = next) {
+            next = p->next;
+            free(p);
+        }
         f->kind = FREE;
         f->in = f->out = NULL;
         buf_drop(in, 0);
@@ -348,6 +378,144 @@ int lx_timerfd_create(int clock, int flags) {
     int fd = make(TIMER, flags);
     if (fd >= 0) get(fd)->clock = clock;
     return fd;
+}
+
+// UDP sockets that only reach each other. The game's server and its client are both in this process, and talk through these
+// even when one person plays alone. Addresses that aren't this machine can't be reached, so nothing leaves it.
+enum { SOCKET_ROOM = 4 << 20 }; // bytes waiting in one socket; more are dropped, as in Linux
+static uint16_t swap16(uint16_t v) { return (uint16_t)(v << 8 | v >> 8); }
+static Fd *on_port(uint16_t port) {
+    for (int i = 0; i < COUNT; i++)
+        if (port && g_fd[i].kind == SOCKET && g_fd[i].port == port) return &g_fd[i];
+    return NULL;
+}
+static void take_port(Fd *f) {
+    static uint16_t next = 49152;
+    while (!f->port) {
+        if (!on_port(next)) f->port = next;
+        next = next == 65535 ? 49152 : (uint16_t)(next + 1);
+    }
+}
+static int local(uint32_t ip) { return !ip || (ip & 0xff) == 127; }
+static ssize_t deliver(Fd *f, const struct lx_iovec *v, size_t count, uint16_t port) {
+    size_t n = 0;
+    for (size_t i = 0; i < count; i++) n += v[i].len;
+    if (f->shut & 2) return fail(EPIPE);
+    if (!port) return fail(EDESTADDRREQ);
+    if (n > 65507) return fail(EMSGSIZE);
+    take_port(f);
+    Fd *to = on_port(port);
+    if (!to || to->shut & 1 || to->queued + n > SOCKET_ROOM || (to->peer && to->peer != f->port)) return (ssize_t)n; // lost on the way
+    Packet *p = malloc(sizeof *p + n);
+    if (!p) return fail(ENOMEM);
+    p->next = NULL, p->size = n, p->from = f->port;
+    for (size_t i = 0, at = 0; i < count; at += v[i++].len)
+        if (v[i].len) memcpy(p->data + at, v[i].base, v[i].len);
+    if (to->first) to->last->next = p;
+    else to->first = p;
+    to->last = p;
+    to->queued += n;
+    changed(to);
+    return (ssize_t)n;
+}
+// Finds the socket and takes the lock, which the caller gives back even when there is none.
+static Fd *lock_socket(int fd) {
+    gm_lock(&g_lock);
+    Fd *f = get(fd);
+    if (f && f->kind == SOCKET) return f;
+    errno = f || (fd >= 0 && fd < FIRST) ? ENOTSOCK : EBADF;
+    return NULL;
+}
+int lx_socket(int family, int type, int flags) {
+    return family == 2 && type == 2 ? make(SOCKET, flags) : fail(EAFNOSUPPORT);
+}
+int lx_bind(int fd, const struct lx_sockaddr *a, size_t len) {
+    Fd *f = lock_socket(fd);
+    int r = f ? 0 : -1;
+    if (!f);
+    else if (len < sizeof *a || f->port) r = fail(EINVAL);
+    else if (a->family != 2) r = fail(EAFNOSUPPORT);
+    else if (!local(a->ip)) r = fail(EADDRNOTAVAIL);
+    else if (on_port(swap16(a->port))) r = fail(EADDRINUSE);
+    else {
+        f->port = swap16(a->port);
+        take_port(f);
+    }
+    gm_unlock(&g_lock);
+    return r;
+}
+int lx_connect(int fd, const struct lx_sockaddr *a, size_t len) {
+    Fd *f = lock_socket(fd);
+    int r = f ? 0 : -1;
+    if (!f);
+    else if (len >= 2 && a->family == 0) f->peer = 0;
+    else if (len < sizeof *a) r = fail(EINVAL);
+    else if (a->family != 2) r = fail(EAFNOSUPPORT);
+    else if (!local(a->ip)) r = fail(ENETUNREACH);
+    else {
+        take_port(f);
+        f->peer = swap16(a->port);
+    }
+    gm_unlock(&g_lock);
+    return r;
+}
+int lx_shutdown(int fd, int how) {
+    Fd *f = lock_socket(fd);
+    int r = f ? f->peer ? 0 : fail(ENOTCONN) : -1;
+    if (f) { // Linux also wakes the receivers of a socket that isn't connected
+        f->shut |= how == 2 ? 3 : (uint8_t)(how + 1);
+        changed(f);
+    }
+    gm_unlock(&g_lock);
+    return r;
+}
+static void address(struct lx_sockaddr *a, uint32_t *len, uint16_t port, int any) {
+    struct lx_sockaddr full = {2, swap16(port), any ? 0 : 0x0100007f, {0}};
+    if (!len) return;
+    if (a) memcpy(a, &full, *len < sizeof full ? *len : sizeof full);
+    *len = sizeof full;
+}
+int lx_sockname(int fd, struct lx_sockaddr *a, uint32_t *len, int peer) {
+    Fd *f = lock_socket(fd);
+    int r = !f ? -1 : peer && !f->peer ? fail(ENOTCONN) : 0;
+    if (!r) address(a, len, peer ? f->peer : f->port, !peer && !f->peer);
+    gm_unlock(&g_lock);
+    return r;
+}
+int lx_socket_patience(int fd, uint64_t ns) {
+    Fd *f = lock_socket(fd);
+    if (f) f->patience = ns;
+    gm_unlock(&g_lock);
+    return f ? 0 : -1;
+}
+ssize_t lx_sendto(int fd, const struct lx_iovec *v, size_t count, const struct lx_sockaddr *a, size_t len) {
+    Fd *f = lock_socket(fd);
+    ssize_t r;
+    if (!f) r = -1;
+    else if (!a) r = deliver(f, v, count, f->peer);
+    else if (len < sizeof *a) r = fail(EINVAL);
+    else if (a->family != 2) r = fail(EAFNOSUPPORT);
+    else if (!local(a->ip)) r = fail(ENETUNREACH);
+    else r = a->port ? deliver(f, v, count, swap16(a->port)) : fail(EINVAL);
+    gm_unlock(&g_lock);
+    return r;
+}
+ssize_t lx_recvfrom(int fd, void *buf, size_t n, int flags, struct lx_sockaddr *a, uint32_t *len, size_t *size) {
+    enum { PEEK = 2, DONTWAIT = 0x40 };
+    Fd *f = lock_socket(fd);
+    ssize_t r = -1;
+    uint16_t from = 0;
+    uint64_t until = f && f->patience ? os_monotonic_ns() + f->patience : 0;
+    while (f && (r = receive(f, buf, n, flags & PEEK, size, &from)) < 0 && errno == EAGAIN && !(flags & DONTWAIT) &&
+           !(f->flags & LX_O_NONBLOCK) && (!until || os_monotonic_ns() < until)) {
+        wait_change(until);
+        if ((f = get(fd)) && f->kind == SOCKET) continue;
+        r = fail(EBADF); // closed meanwhile
+        break;
+    }
+    if (r >= 0) address(a, len, from, 0);
+    gm_unlock(&g_lock);
+    return r;
 }
 static uint64_t to_ns(const struct timespec *t) { return (uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec; }
 static struct timespec from_ns(uint64_t ns) { return (struct timespec){(time_t)(ns / 1000000000), (long)(ns % 1000000000)}; }

@@ -54,7 +54,10 @@ static int32_t s_lseek(SeCpu *c) { return ret(c, lx_lseek((int)SYSV_ARG0(c), (in
 static int32_t s_ftruncate(SeCpu *c) { return ret(c, lx_ftruncate((int)SYSV_ARG0(c), (int64_t)SYSV_ARG1(c))); }
 static int32_t s_fdatasync(SeCpu *c) { return ret(c, lx_fdatasync((int)SYSV_ARG0(c))); }
 static int32_t s_fcntl(SeCpu *c) { return ret(c, lx_fcntl((int)SYSV_ARG0(c), (int)SYSV_ARG1(c), SYSV_ARG2(c))); }
-static int32_t s_ioctl(SeCpu *c) { return SYSV_ARG1(c) == 0x5421 /* FIONBIO */ ? sysv_ret(c, 0) : fail(c, ENOTTY); }
+static int32_t s_ioctl(SeCpu *c) {
+    if (SYSV_ARG1(c) != 0x5421 /* FIONBIO */) return fail(c, ENOTTY);
+    return ret(c, lx_fcntl((int)SYSV_ARG0(c), 4 /* F_SETFL */, *ARG(const int *, 2) ? LX_O_NONBLOCK : 0));
+}
 static int32_t s_sendfile(SeCpu *c) { return ret(c, lx_sendfile((int)SYSV_ARG0(c), (int)SYSV_ARG1(c), ARG(int64_t *, 2), SYSV_ARG3(c))); }
 static int32_t s_access(SeCpu *c) { return ret(c, access(ARG(const char *, 0), (int)SYSV_ARG1(c) & ~1)); }
 static int32_t stat_path(SeCpu *c, const char *path, struct lx_stat *st) {
@@ -291,12 +294,83 @@ static int32_t s_pselect(SeCpu *c) { // timespec
     return ret(c, lx_select((int)SYSV_ARG0(c), ARG(uint64_t *, 1), ARG(uint64_t *, 2), ARG(uint64_t *, 3), t ? t[0] * 1000000000 + t[1] : -1));
 }
 
-// ---- Network: there is none
+// ---- Network: only UDP inside this process, for the game's own server
 static int32_t s_socket(SeCpu *c) {
-    LOG("socket(%d, %d, %d): refused, the game runs offline", (int)SYSV_ARG0(c), (int)SYSV_ARG1(c), (int)SYSV_ARG2(c));
-    return fail(c, EAFNOSUPPORT);
+    int type = (int)SYSV_ARG1(c), fd = lx_socket((int)SYSV_ARG0(c), type & 15, type & LX_O_NONBLOCK);
+    if (fd < 0) LOG("socket(%d, %d, %d): refused, the game runs offline", (int)SYSV_ARG0(c), type, (int)SYSV_ARG2(c));
+    return ret(c, fd);
 }
-static int32_t s_nosocket(SeCpu *c) { return fail(c, ENOTSOCK); }
+static int32_t s_bind(SeCpu *c) {
+    const struct lx_sockaddr *a = ARG(const struct lx_sockaddr *, 1);
+    int r = lx_bind((int)SYSV_ARG0(c), a, (uint32_t)SYSV_ARG2(c));
+    LOG("bind(%d, port %d) = %d", (int)SYSV_ARG0(c), (a->port & 255) << 8 | a->port >> 8, r);
+    return ret(c, r);
+}
+static int32_t s_connect(SeCpu *c) { return ret(c, lx_connect((int)SYSV_ARG0(c), ARG(const struct lx_sockaddr *, 1), (uint32_t)SYSV_ARG2(c))); }
+static int32_t s_shutdown(SeCpu *c) { return ret(c, lx_shutdown((int)SYSV_ARG0(c), (int)SYSV_ARG1(c))); }
+static int32_t s_getsockname(SeCpu *c) { return ret(c, lx_sockname((int)SYSV_ARG0(c), ARG(struct lx_sockaddr *, 1), ARG(uint32_t *, 2), 0)); }
+static int32_t s_getpeername(SeCpu *c) { return ret(c, lx_sockname((int)SYSV_ARG0(c), ARG(struct lx_sockaddr *, 1), ARG(uint32_t *, 2), 1)); }
+// A socket pair takes these as well, and is read and written like a pipe.
+static int not_udp(void) { return errno == ENOTSOCK; }
+static int32_t s_sendto(SeCpu *c) {
+    struct lx_iovec v = {ARG(void *, 1), SYSV_ARG2(c)};
+    ssize_t r = lx_sendto((int)SYSV_ARG0(c), &v, 1, ARG(const struct lx_sockaddr *, 4), (uint32_t)SYSV_ARG5(c));
+    return ret(c, r < 0 && not_udp() ? lx_write((int)SYSV_ARG0(c), v.base, v.len) : r);
+}
+static int32_t s_send(SeCpu *c) {
+    struct lx_iovec v = {ARG(void *, 1), SYSV_ARG2(c)};
+    ssize_t r = lx_sendto((int)SYSV_ARG0(c), &v, 1, NULL, 0);
+    return ret(c, r < 0 && not_udp() ? lx_write((int)SYSV_ARG0(c), v.base, v.len) : r);
+}
+static int64_t receive(int fd, void *buf, size_t n, int flags, struct lx_sockaddr *a, uint32_t *len) {
+    size_t size = 0;
+    ssize_t r = lx_recvfrom(fd, buf, n, flags, a, len, &size);
+    if (r < 0 && not_udp()) return lx_read(fd, buf, n);
+    return r >= 0 && flags & 0x20 /* MSG_TRUNC */ ? (int64_t)size : r;
+}
+static int32_t s_recvfrom(SeCpu *c) { return ret(c, receive((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c), (int)SYSV_ARG3(c), ARG(struct lx_sockaddr *, 4), ARG(uint32_t *, 5))); }
+static int32_t s_recv(SeCpu *c) { return ret(c, receive((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c), (int)SYSV_ARG3(c), NULL, NULL)); }
+struct msg { struct lx_sockaddr *name; uint32_t name_len; struct lx_iovec *v; size_t count; void *control; size_t control_len; int flags; };
+static int32_t s_sendmsg(SeCpu *c) {
+    const struct msg *m = ARG(const struct msg *, 1);
+    ssize_t r = lx_sendto((int)SYSV_ARG0(c), m->v, m->count, m->name, m->name_len);
+    return ret(c, r < 0 && not_udp() ? lx_writev((int)SYSV_ARG0(c), m->v, (int)m->count) : r);
+}
+static int32_t s_recvmsg(SeCpu *c) {
+    struct msg *m = ARG(struct msg *, 1);
+    size_t room = 0, size = 0;
+    for (size_t i = 0; i < m->count; i++) room += m->v[i].len;
+    uint8_t *buf = m->count == 1 ? m->v[0].base : malloc(room ? room : 1);
+    if (!buf && room) return fail(c, ENOMEM);
+    ssize_t r = lx_recvfrom((int)SYSV_ARG0(c), buf, room, (int)SYSV_ARG2(c), m->name, m->name ? &m->name_len : NULL, &size);
+    if (r < 0 && not_udp()) r = lx_read((int)SYSV_ARG0(c), buf, room), size = r < 0 ? 0 : (size_t)r;
+    int e = errno;
+    if (m->count != 1) {
+        for (size_t i = 0, at = 0; r > 0 && i < m->count && at < (size_t)r; at += m->v[i++].len)
+            memcpy(m->v[i].base, buf + at, (size_t)r - at < m->v[i].len ? (size_t)r - at : m->v[i].len);
+        free(buf);
+    }
+    m->control_len = 0;
+    m->flags = r >= 0 && size > (size_t)r ? 0x20 /* MSG_TRUNC */ : 0;
+    errno = e;
+    return ret(c, r);
+}
+enum { SOL_SOCKET_ = 1, SO_TYPE_ = 3, SO_ERROR_ = 4, SO_SNDBUF_ = 7, SO_RCVBUF_ = 8, SO_RCVTIMEO_ = 20 };
+static int32_t s_setsockopt(SeCpu *c) { // the others change nothing here
+    const int64_t *t = ARG(const int64_t *, 3);
+    if (SYSV_ARG1(c) == SOL_SOCKET_ && SYSV_ARG2(c) == SO_RCVTIMEO_ && (uint32_t)SYSV_ARG4(c) >= 16)
+        return ret(c, lx_socket_patience((int)SYSV_ARG0(c), (uint64_t)(t[0] * 1000000000 + t[1] * 1000)));
+    return ret(c, lx_sockname((int)SYSV_ARG0(c), NULL, NULL, 0));
+}
+static int32_t s_getsockopt(SeCpu *c) {
+    if (lx_sockname((int)SYSV_ARG0(c), NULL, NULL, 0) < 0) return ret(c, -1);
+    int name = (int)SYSV_ARG2(c), v = name == SO_TYPE_ ? 2 : name == SO_SNDBUF_ || name == SO_RCVBUF_ ? 4 << 20 : 0;
+    uint32_t *len = ARG(uint32_t *, 4);
+    if (SYSV_ARG1(c) != SOL_SOCKET_ || name == SO_RCVTIMEO_) return fail(c, ENOPROTOOPT);
+    if (*len > sizeof v) *len = sizeof v;
+    memcpy(ARG(void *, 3), &v, *len);
+    return sysv_ret(c, 0);
+}
 static uint32_t parse_ip4(const char *s) {
     unsigned a[4];
     char end;
@@ -353,10 +427,10 @@ void bg3_register_libc_nx2_shims(void) {
         {"eventfd_write", s_eventfd_write}, {"timerfd_create", s_timerfd_create}, {"timerfd_settime", s_timerfd_settime},
         {"epoll_create", s_epoll_create}, {"epoll_create1", s_epoll_create}, {"epoll_ctl", s_epoll_ctl},
         {"epoll_wait", s_epoll_wait}, {"poll", s_poll}, {"select", s_select}, {"pselect", s_pselect},
-        {"socket", s_socket}, {"bind", s_nosocket}, {"connect", s_nosocket}, {"shutdown", s_nosocket}, {"send", s_nosocket},
-        {"recv", s_nosocket}, {"sendto", s_nosocket}, {"recvfrom", s_nosocket}, {"setsockopt", s_nosocket},
-        {"getsockopt", s_nosocket}, {"getsockname", s_nosocket}, {"getpeername", s_nosocket}, {"recvmsg", s_nosocket},
-        {"sendmsg", s_nosocket}, {"inet_pton", s_inet_pton}, {"inet_ntop", s_inet_ntop}, {"inet_addr", s_inet_addr},
+        {"socket", s_socket}, {"bind", s_bind}, {"connect", s_connect}, {"shutdown", s_shutdown}, {"send", s_send},
+        {"recv", s_recv}, {"sendto", s_sendto}, {"recvfrom", s_recvfrom}, {"setsockopt", s_setsockopt},
+        {"getsockopt", s_getsockopt}, {"getsockname", s_getsockname}, {"getpeername", s_getpeername}, {"recvmsg", s_recvmsg},
+        {"sendmsg", s_sendmsg}, {"inet_pton", s_inet_pton}, {"inet_ntop", s_inet_ntop}, {"inet_addr", s_inet_addr},
         {"inet_ntoa", s_inet_ntoa}, {"getifaddrs", s_getifaddrs}, {"freeifaddrs", s_zero}, {"getnameinfo", s_getnameinfo}};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) bg3_register_trampoline(all[i].name, all[i].fn);
     bg3_register_fast_trampoline("clock_gettime", s_clock_gettime, (const void *)f_clock_gettime);

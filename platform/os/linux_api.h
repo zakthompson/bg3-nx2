@@ -88,6 +88,16 @@ struct lx_epoll_event { uint32_t events; uint64_t data; } __attribute__((packed)
 struct lx_itimerspec { struct timespec interval, value; };
 int lx_pipe(int fds[2]);
 int lx_socketpair(int fds[2], int flags);
+struct lx_sockaddr { uint16_t family, port; uint32_t ip; uint8_t zero[8]; }; // sockaddr_in; port and ip are big-endian
+int lx_socket(int family, int type, int flags); // only UDP over IPv4, and only within this process
+int lx_bind(int fd, const struct lx_sockaddr *a, size_t len);
+int lx_connect(int fd, const struct lx_sockaddr *a, size_t len);
+int lx_shutdown(int fd, int how);
+int lx_sockname(int fd, struct lx_sockaddr *a, uint32_t *len, int peer);
+int lx_socket_patience(int fd, uint64_t ns); // SO_RCVTIMEO
+ssize_t lx_sendto(int fd, const struct lx_iovec *v, size_t count, const struct lx_sockaddr *a, size_t len);
+// `size`, unless NULL, receives the size of the whole packet.
+ssize_t lx_recvfrom(int fd, void *buf, size_t n, int flags, struct lx_sockaddr *a, uint32_t *len, size_t *size);
 int lx_eventfd(unsigned initial, int flags);
 int lx_timerfd_create(int clock, int flags);
 int lx_timerfd_settime(int fd, int flags, const struct lx_itimerspec *new_value, struct lx_itimerspec *old_value);

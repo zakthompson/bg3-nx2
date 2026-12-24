@@ -156,6 +156,58 @@ fn read_landing_pads(slice: &[u8], base: u64, lsda: u64, lo: u64) -> Option<Vec<
     Some(pads)
 }
 
+/// The addresses behind the calls of `setjmp`: `longjmp` goes there, so they are ways into their functions, like exception
+/// handlers. `code` is where to look for the calls.
+fn setjmp_returns(slice: &[u8], base: u64, dynamic: usize, code: core::ops::Range<u64>) -> Vec<u64> {
+    let u64_at = |at: usize| slice.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+    let u32_at = |at: usize| slice.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let (mut strings, mut symbols, mut lists) = (0, 0, [(0, 0); 2]); // the relocations of the PLT, and the others
+    let mut at = dynamic;
+    while let (Some(tag), Some(value)) = (u64_at(at), u64_at(at + 8)) {
+        let value = value as usize;
+        match tag {
+            0 => break,
+            2 => lists[0].1 = value,
+            5 => strings = value,
+            6 => symbols = value,
+            7 => lists[1].0 = value,
+            8 => lists[1].1 = value,
+            23 => lists[0].0 = value,
+            _ => {}
+        }
+        at += 16;
+    }
+    let is_setjmp = |symbol: usize| {
+        let name = strings + u32_at(symbols + symbol * 24).unwrap_or(0) as usize;
+        let name = slice.get(name..).and_then(|s| s.split(|&b| b == 0).next()).unwrap_or(b"");
+        matches!(name, b"_setjmp" | b"setjmp" | b"__sigsetjmp" | b"sigsetjmp")
+    };
+    let mut pointers = HashSet::new(); // where the loader puts setjmp's address
+    for r in lists.iter().flat_map(|&(start, size)| (start..start + size).step_by(24)) {
+        let (Some(place), Some(info)) = (u64_at(r), u64_at(r + 8)) else { break };
+        if matches!(info as u32, 6 | 7) && is_setjmp((info >> 32) as usize) {
+            pointers.insert(base.wrapping_add(place));
+        }
+    }
+    if pointers.is_empty() {
+        return Vec::new();
+    }
+    let (lo, hi) = ((code.start - base) as usize, ((code.end - base) as usize).min(slice.len()));
+    let target = |end: usize| base.wrapping_add(end as u64).wrapping_add(u32_at(end - 4).unwrap() as i32 as u64);
+    // `jmp [pointer]` in the PLT, then the calls of it, or `call [pointer]`.
+    let jumps: HashSet<u64> = (lo..hi.saturating_sub(5))
+        .filter(|&i| slice[i] == 0xff && slice[i + 1] == 0x25 && pointers.contains(&target(i + 6)))
+        .map(|i| base + i as u64)
+        .collect();
+    (lo..hi.saturating_sub(5))
+        .filter_map(|i| match slice[i] {
+            0xe8 if jumps.contains(&target(i + 5)) => Some(base + i as u64 + 5),
+            0xff if slice[i + 1] == 0x15 && pointers.contains(&target(i + 6)) => Some(base + i as u64 + 6),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The encodings of a function's address and of the pointer to its exception table (0xff: it has none).
 fn parse_cie_encodings(slice: &[u8], cie_off: usize, base: u64, datarel_va: u64) -> (u8, u8) {
     let mut lsda = 0xff;
@@ -224,7 +276,8 @@ pub struct MappedPe {
     pub pdata: Vec<(u64, u64)>,
     /// Function start VAs whose `.pdata` unwind info carries UNW_FLAG_EHANDLER or UNW_FLAG_UHANDLER.
     pub eh_funcs: HashSet<u64>,
-    /// C++ exception handlers: for each function that has any, where the unwinder can enter it. Sorted.
+    /// For each function that has any, where else it can be entered: at C++ exception handlers, by the unwinder, and
+    /// behind calls of `setjmp`, by `longjmp`. Sorted.
     pub landing_pads: HashMap<u64, Vec<u64>>,
     pub code_lo: u64,
     pub code_hi: u64,
@@ -250,6 +303,7 @@ impl MappedPe {
             let mut min_x = u64::MAX;
             let mut max_x = 0u64;
             let mut eh_hdr_off: Option<usize> = None;
+            let mut dynamic = None;
 
             for i in 0..e_phnum {
                 let po = e_phoff.saturating_add(i.saturating_mul(e_phentsize));
@@ -265,6 +319,8 @@ impl MappedPe {
                     max_x = max_x.max(base.wrapping_add(p_vaddr).wrapping_add(p_memsz));
                 } else if p_type == 0x6474_e550 && (p_vaddr as usize) < size {
                     eh_hdr_off = Some(p_vaddr as usize);
+                } else if p_type == 2 {
+                    dynamic = Some(p_vaddr as usize);
                 }
             }
             if min_x < max_x {
@@ -327,6 +383,16 @@ impl MappedPe {
                         }
                         pdata.sort_unstable_by_key(|&(lo, _)| lo);
                     }
+                }
+            }
+            let returns = dynamic.map_or(Vec::new(), |d| setjmp_returns(slice, base, d, code_lo..code_hi));
+            for r in returns {
+                let i = pdata.partition_point(|&(lo, _)| lo <= r);
+                if i > 0 && r < pdata[i - 1].1 {
+                    let ways: &mut Vec<u64> = landing_pads.entry(pdata[i - 1].0).or_default();
+                    ways.push(r);
+                    ways.sort_unstable();
+                    ways.dedup();
                 }
             }
         } else if size >= 0x40 && &slice[0..2] == b"MZ" {
@@ -446,11 +512,11 @@ pub struct DecodedFunction {
     pub block_starts: BTreeSet<u64>,
     /// The `switch` statements, by the address of their `jmp`. Empty until `jump_tables::resolve`.
     pub jump_tables: BTreeMap<u64, crate::jump_tables::JumpTable>,
-    /// Where the C++ unwinder can enter it. Empty until `add_landing_pads`.
+    /// Where the C++ unwinder and `longjmp` can enter it. Empty until `add_landing_pads`.
     pub landing_pads: Vec<u64>,
 }
 
-/// Adds the exception handlers of the function that starts at `f.entry`.
+/// Adds the exception handlers, and the places behind calls of `setjmp`, of the function that starts at `f.entry`.
 pub fn add_landing_pads(pe: &MappedPe, f: &mut DecodedFunction) -> Result<(), String> {
     let Some(pads) = pe.landing_pads.get(&f.entry) else { return Ok(()) };
     let inside: Vec<u64> = pads.iter().copied().filter(|&p| p >= f.bound_lo && p < f.bound_hi).collect();
@@ -585,4 +651,37 @@ pub fn explore(pe: &MappedPe, f: &mut DecodedFunction, from: &[u64], stop_pc: u6
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_what_is_behind_calls_of_setjmp() {
+        const BASE: u64 = 0x1_4000_0000;
+        let mut m = vec![0u8; 0x600];
+        let mut put = |at: usize, b: &[u8]| m[at..at + b.len()].copy_from_slice(b);
+        put(0x101, b"longjmp\0_setjmp\0"); // names
+        put(0x198, &1u32.to_le_bytes()); // symbol 1: longjmp
+        put(0x1b0, &9u32.to_le_bytes()); // symbol 2: _setjmp
+        for (i, (place, symbol)) in [(0x580u64, 1u64), (0x588, 2)].into_iter().enumerate() {
+            put(0x200 + i * 24, &place.to_le_bytes());
+            put(0x208 + i * 24, &(symbol << 32 | 7).to_le_bytes());
+        }
+        for (i, (tag, value)) in [(5u64, 0x100u64), (6, 0x180), (23, 0x200), (2, 48), (0, 0)].into_iter().enumerate() {
+            put(0x300 + i * 16, &tag.to_le_bytes());
+            put(0x308 + i * 16, &value.to_le_bytes());
+        }
+        let mut code = |at: usize, op: &[u8], to: usize| {
+            put(at, op);
+            put(at + op.len(), &(to as i32 - (at + op.len() + 4) as i32).to_le_bytes());
+        };
+        code(0x400, &[0xff, 0x25], 0x580); // the PLT: longjmp, _setjmp
+        code(0x410, &[0xff, 0x25], 0x588);
+        code(0x420, &[0xe8], 0x400);
+        code(0x430, &[0xe8], 0x410);
+        code(0x440, &[0xff, 0x15], 0x588);
+        assert_eq!(setjmp_returns(&m, BASE, 0x300, BASE + 0x400..BASE + 0x500), [BASE + 0x435, BASE + 0x446]);
+    }
 }

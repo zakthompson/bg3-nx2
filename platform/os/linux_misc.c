@@ -20,8 +20,13 @@ int lx_errno(int e) {
     case EOVERFLOW: return 75;
     case EILSEQ: return 84;
     case ENOTSOCK: return 88;
+    case EDESTADDRREQ: return 89;
+    case EMSGSIZE: return 90;
+    case ENOPROTOOPT: return 92;
     case EOPNOTSUPP: return 95;
     case EAFNOSUPPORT: return 97;
+    case EADDRINUSE: return 98;
+    case EADDRNOTAVAIL: return 99;
     case ENETDOWN: return 100;
     case ENETUNREACH: return 101;
     case ENOTCONN: return 107;
@@ -47,6 +52,8 @@ const char *lx_strerror(int e) {
     case 39: return "Directory not empty";
     case 95: return "Operation not supported";
     case 97: return "Address family not supported by protocol";
+    case 98: return "Address already in use";
+    case 99: return "Cannot assign requested address";
     case 101: return "Network is unreachable";
     case 110: return "Connection timed out";
     case 111: return "Connection refused";
