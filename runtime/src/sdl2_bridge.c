@@ -52,6 +52,18 @@ typedef struct Bg3SDLSysWMInfo {
     } info;
 } Bg3SDLSysWMInfo;
 
+/* SDL_PixelFormat. The game reads the depth and the masks when it blends mouse cursors. */
+typedef struct Bg3SDLPixelFormat {
+    uint32_t format;
+    void *palette;
+    uint8_t bits, bytes, padding[2];
+    uint32_t mask[4];                /* red, green, blue, alpha */
+    uint8_t loss[4], shift[4];
+    int32_t refcount;
+    struct Bg3SDLPixelFormat *next;
+} Bg3SDLPixelFormat;
+_Static_assert(offsetof(Bg3SDLPixelFormat, bits) == 0x10 && offsetof(Bg3SDLPixelFormat, mask) == 0x14, "SDL's layout");
+
 typedef struct Bg3SDLSurface {
     uint32_t flags;
     void *format;
@@ -374,22 +386,45 @@ static int32_t shim_SDL_GetDefaultCursor(SeCpu *c) { return sysv_ret(c, 0x53444C
 static int32_t shim_SDL_SetCursor(SeCpu *c) { return sysv_ret_void(c); }
 static int32_t shim_SDL_FreeCursor(SeCpu *c) { return sysv_ret_void(c); }
 
+/* A surface and its pixel format in one block. Without pixels it gets its own, zeroed. */
+static Bg3SDLSurface *new_surface(void *pixels, int w, int h, int depth, int pitch, const uint32_t mask[4]) {
+    struct { Bg3SDLSurface s; Bg3SDLPixelFormat f; } *both = calloc(1, sizeof *both);
+    if (!both) return NULL;
+    Bg3SDLSurface *s = &both->s;
+    Bg3SDLPixelFormat *f = &both->f;
+    f->bits = (uint8_t)depth;
+    f->bytes = (uint8_t)((depth + 7) / 8);
+    f->refcount = 1;
+    for (int i = 0; i < 4; i++) {
+        f->mask[i] = mask[i];
+        f->shift[i] = mask[i] ? (uint8_t)__builtin_ctz(mask[i]) : 0;
+        f->loss[i] = (uint8_t)(8 - __builtin_popcount(mask[i]));
+    }
+    s->format = f;
+    s->w = w; s->h = h; s->pitch = pitch;
+    s->clip_rect.w = w; s->clip_rect.h = h;
+    s->refcount = 1;
+    s->pixels = pixels;
+    if (pixels) {
+        s->flags = 1; /* SDL_PREALLOC */
+    } else {
+        s->pixels = calloc(1, pitch > 0 && h > 0 ? (size_t)pitch * (size_t)h : 16);
+        if (!s->pixels) { free(both); return NULL; }
+    }
+    return s;
+}
 static int32_t shim_SDL_CreateRGBSurface(SeCpu *c) {
     int w = (int)SYSV_ARG1(c), h = (int)SYSV_ARG2(c), depth = (int)SYSV_ARG3(c);
-    Bg3SDLSurface *s = (Bg3SDLSurface *)calloc(1, sizeof(Bg3SDLSurface));
-    if (!s) return sysv_ret(c, 0);
-    s->w = w; s->h = h; s->pitch = w * ((depth + 7) / 8);
-    s->pixels = calloc(1, (size_t)(s->pitch > 0 && h > 0 ? s->pitch * h : 16));
-    s->refcount = 1;
-    return sysv_ret(c, (uint64_t)(uintptr_t)s);
+    const uint32_t mask[4] = { (uint32_t)SYSV_ARG4(c), (uint32_t)SYSV_ARG5(c),
+                               (uint32_t)sysv_stack_arg(c, 0), (uint32_t)sysv_stack_arg(c, 1) };
+    int pitch = (w * ((depth + 7) / 8) + 3) & ~3;
+    return sysv_ret(c, (uint64_t)(uintptr_t)new_surface(NULL, w, h, depth, pitch, mask));
 }
 static int32_t shim_SDL_CreateRGBSurfaceFrom(SeCpu *c) {
-    void *px = (void *)(uintptr_t)SYSV_ARG0(c);
-    int w = (int)SYSV_ARG1(c), h = (int)SYSV_ARG2(c), pitch = (int)SYSV_ARG4(c);
-    Bg3SDLSurface *s = (Bg3SDLSurface *)calloc(1, sizeof(Bg3SDLSurface));
-    if (!s) return sysv_ret(c, 0);
-    s->w = w; s->h = h; s->pitch = pitch; s->pixels = px; s->flags = 1; s->refcount = 1;
-    return sysv_ret(c, (uint64_t)(uintptr_t)s);
+    int w = (int)SYSV_ARG1(c), h = (int)SYSV_ARG2(c), depth = (int)SYSV_ARG3(c), pitch = (int)SYSV_ARG4(c);
+    const uint32_t mask[4] = { (uint32_t)SYSV_ARG5(c), (uint32_t)sysv_stack_arg(c, 0),
+                               (uint32_t)sysv_stack_arg(c, 1), (uint32_t)sysv_stack_arg(c, 2) };
+    return sysv_ret(c, (uint64_t)(uintptr_t)new_surface((void *)(uintptr_t)SYSV_ARG0(c), w, h, depth, pitch, mask));
 }
 static int32_t shim_SDL_FreeSurface(SeCpu *c) {
     Bg3SDLSurface *s = (Bg3SDLSurface *)(uintptr_t)SYSV_ARG0(c);

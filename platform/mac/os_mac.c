@@ -52,8 +52,10 @@ int os_futex_wait(uint32_t *word, uint32_t expected, int64_t timeout_ns) {
     return r < 0 && errno == ETIMEDOUT ? OS_TIMED_OUT : 0;
 }
 void os_futex_wake(uint32_t *word, int count) {
+    int e = errno; // waking nobody counts as an error here, and callers may have set theirs already
     if (count == 1) os_sync_wake_by_address_any(word, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
     else os_sync_wake_by_address_all(word, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
+    errno = e;
 }
 
 int os_tid(void) {
