@@ -66,6 +66,9 @@ static void monitor(void *unused) {
         char files[256];
         archive_report(files, sizeof files);
         fprintf(stderr, "[monitor] %s\n", files);
+        char threads[400];
+        switch2_busy_threads(threads, sizeof threads, shown > frames ? (double)(shown - frames) : 1);
+        fprintf(stderr, "[monitor] %s\n", threads);
         if (shown == frames && lists++ < 4) bg3_list_threads();
         fflush(stderr);
         fsync(STDERR_FILENO);

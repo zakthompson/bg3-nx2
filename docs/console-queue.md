@@ -54,6 +54,8 @@ What to do now, two starts of about 3 minutes each, in handheld mode:
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 
 The log has the time of every pass every 10 s, with its triangles, runs of vertex and pixel shaders, and the gaps (`VKPROF`).
+The monitor's lines, every 15 s,
+name the threads that compute most, in ms per frame: a single one near 33 ms would be the next limit.
 `tools/console.py logs <folder>` fetches all logs (each into its number below the folder) and a picture every 20 s.
 
 # Done

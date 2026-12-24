@@ -184,6 +184,9 @@ typedef struct Started {
     void (*fn)(void *);
     void *arg;
     struct Started *next;
+    char name[16];
+    uint64_t ticks; // what it had used when switch2_busy_threads last looked
+    struct Started *newer, *older; // among the running ones
 } Started;
 static Started *g_ended; // threads that have finished, or are about to; guarded by g_threads
 static Mutex g_threads;
@@ -214,9 +217,47 @@ int os_tid(void) {
     if (!tid) tid = (int)__atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
     return tid;
 }
+static Started *g_running; // the newest; under g_threads
+static void running(Started *s, int is) {
+    mutexLock(&g_threads);
+    if (is) {
+        if ((s->older = g_running)) g_running->newer = s;
+        g_running = s;
+    } else {
+        if (s->older) s->older->newer = s->newer;
+        *(s->newer ? &s->newer->older : &g_running) = s->older;
+    }
+    mutexUnlock(&g_threads);
+}
+// The threads that computed most since the last call, in milliseconds for each of `frames`.
+void switch2_busy_threads(char *text, size_t size, double frames) {
+    enum { MOST = 8 };
+    static uint64_t main_ticks;
+    struct { char name[16]; uint64_t ticks; } top[MOST + 1] = {{{0}, 0}};
+    int count = 0;
+    mutexLock(&g_threads);
+    for (Started *s = g_running;; s = s->older) { // and at last the first thread, which nobody started
+        u64 all = 0;
+        uint64_t *before = s ? &s->ticks : &main_ticks;
+        if (R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, s ? s->t.handle : envGetMainThreadHandle(), (u64)-1))) {
+            uint64_t used = all - *before;
+            *before = all, count++;
+            int i = MOST;
+            for (; i > 0 && top[i - 1].ticks < used; i--) top[i] = top[i - 1];
+            top[i].ticks = used;
+            snprintf(top[i].name, sizeof top[i].name, "%s", !s ? "main" : s->name[0] ? s->name : "?");
+        }
+        if (!s) break;
+    }
+    mutexUnlock(&g_threads);
+    int n = snprintf(text, size, "%d threads; ms per frame:", count);
+    for (int i = 0; i < MOST && top[i].ticks && n < (int)size; i++)
+        n += snprintf(text + n, size - (size_t)n, "%s %s %.1f", i ? "," : "", top[i].name, (double)armTicksToNs(top[i].ticks) / 1e6 / frames);
+}
 void os_thread_exit(void) {
     Started *s = t_started;
     if (s) {
+        running(s, 0);
         mutexLock(&g_threads);
         s->next = g_ended;
         g_ended = s;
@@ -250,7 +291,10 @@ int os_thread_start(void (*fn)(void *), void *arg, size_t host_stack) {
     s->fn = fn, s->arg = arg;
     // 0x3B is the priority at which threads on one core take turns, as the game expects.
     Result rc = threadCreate(&s->t, entry, s, NULL, host_stack, 0x3B, -2);
-    if (R_SUCCEEDED(rc) && R_FAILED(rc = threadStart(&s->t))) threadClose(&s->t);
+    if (R_SUCCEEDED(rc)) {
+        running(s, 1); // before it can end
+        if (R_FAILED(rc = threadStart(&s->t))) running(s, 0), threadClose(&s->t);
+    }
     if (R_FAILED(rc)) {
         fprintf(stderr, "[thread] couldn't start one: 0x%x\n", rc);
         free(s);
@@ -258,7 +302,12 @@ int os_thread_start(void (*fn)(void *), void *arg, size_t host_stack) {
     }
     return 0;
 }
-void os_thread_name(const char *name) { (void)name; }
+void os_thread_name(const char *name) {
+    if (!t_started) return;
+    mutexLock(&g_threads);
+    snprintf(t_started->name, sizeof t_started->name, "%s", name);
+    mutexUnlock(&g_threads);
+}
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 
