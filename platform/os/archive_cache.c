@@ -175,11 +175,17 @@ ssize_t archive_read(int id, int64_t size, ArchiveRead from, void *file, void *b
     return (ssize_t)done;
 }
 
+static uint64_t g_reported;
+uint64_t archive_bytes_read(void) {
+    return __atomic_load_n(&g_reported, __ATOMIC_RELAXED) + __atomic_load_n(&g_did.read_bytes, __ATOMIC_RELAXED) +
+           __atomic_load_n(&g_did.passed_bytes, __ATOMIC_RELAXED);
+}
 void archive_report(char *text, size_t size) {
     static uint64_t then;
     if (!then) then = g_start;
     uint64_t v[6], *from = &g_did.asked, now = os_monotonic_ns();
     for (int i = 0; i < 6; i++) v[i] = __atomic_exchange_n(from + i, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_reported, v[3] + v[5], __ATOMIC_RELAXED);
     snprintf(text, size, "archives, last %.0f s: %llu reads of %llu MiB, for which %llu of %llu MiB from the card; and %llu large ones, %llu MiB; cache %d MiB",
              (double)(now - then) / 1e9, (unsigned long long)v[0], (unsigned long long)v[1] >> 20, (unsigned long long)v[2],
              (unsigned long long)v[3] >> 20, (unsigned long long)v[4], (unsigned long long)v[5] >> 20, g_count);

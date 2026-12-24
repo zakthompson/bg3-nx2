@@ -85,6 +85,9 @@ on. The console has 6 cores for games, but the game is told 8, as on a Steam Dec
 stay off, as on Linux without special rights. The console's are strict: a thread that spins for a lock would keep a less
 important one from ever letting go of it.
 
+On the console, the system's mode for loading screens (faster CPU, slower graphics chip) is on from the start until there is
+little to read and the cores are less than half busy. The log has the clocks. `BG3_FAST_LOAD=0` leaves it out.
+
 ### What the graphics chip spends its time on
 
 `BG3_VK_PROFILE=1` prints the time and triangles of each pass every 100 frames (2: also the order; 3: also every draw). The

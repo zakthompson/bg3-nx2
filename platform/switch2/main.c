@@ -90,7 +90,6 @@ int main(void) {
     snprintf(text, sizeof text, "%s/bg3.txt", logs);
     if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
-    appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
     read_settings(ROOT "/settings.txt");
     u64 held = held_buttons();
     if (held & HidNpadButton_ZL) read_settings(ROOT "/settings-zl.txt");
