@@ -45,6 +45,10 @@ New since then: the game draws a quarter of the pixels (640x360) and FSR 2 makes
 so a choice in the game's own options stays). On the Mac a frame of the Nautiloid takes 20.7 ms that way, 21.5 with FSR 1 at
 853x480, and 24.2 without upscaling. Two saves on the Nautiloid are on the console.
 
+What to expect: standing on the Nautiloid takes 13.9 ms of core time per frame on the Mac. The console needed 5.5 times the
+Mac's time in the menu, so about 76 ms, or 13 ms on each of its six cores. In the menu 18 of 37 ms of the graphics chip's passes
+depend on the number of pixels, which upscaling cuts; 10 ms are shadow maps, which it doesn't. They are what to look at next.
+
 What to do now, two starts of about 3 minutes each, in handheld mode:
 
 1. **Hold ZL** from choosing the program until the screen changes. It goes straight into the last save, without the menu. Walk

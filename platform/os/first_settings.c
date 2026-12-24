@@ -6,7 +6,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// For quality and distance 0 is high, 1 medium, 2 low. `since` is the version of this list that a setting came with.
+// 0 is high, 1 medium, 2 low; but for textures, fog and clouds 0 is ultra, 1 high, 2 medium, 3 low. Low fog and clouds gained
+// nothing on the Nautiloid. `since` is the version of this list that a setting came with.
 // The game leaves out of its file what has its own default, so a missing setting can also be the player's choice.
 #define VERSION 2
 static const struct { const char *name; int value, since; } setting[] = {
