@@ -31,9 +31,17 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   is left there.
 - **The console's kaiHEN is new enough for the JIT calls:** 20261208.1; image mapping arrived on 2026-11-14.
 
+## Vulkan and memory (Q-2, on the console)
+- **Vulkan works:** OunceVK (NVK), API 1.4, subgroup size 32, BC textures, sparse binding, one 8992 MB heap shared with
+  the CPU. Probe 1's failure was the probe's own fault. Q-2 changed several things at once (order, extensions, no huge
+  malloc first), so which one mattered is not known. Rule for the port: start Vulkan before the text console.
+- **The game's device check passes.** `CheckPhysicalDevice` names four extensions: swapchain, descriptor_indexing,
+  timeline_semaphore, synchronization2. The console has all four, and the features it checks.
+- **Missing, looked up by name and optional as far as the code read so far shows:** shader_stencil_export,
+  memory_priority, hdr_metadata, AMD_device_coherent_memory.
+- **Memory:** 7680 MB was written with 1280 MB still free, so about 8.9 GB is really usable, shared by CPU and GPU.
+- **SD card:** 324.8 GB free, enough for the 155 GB of Linux data.
+
 ## Open
-- **Vulkan:** probe 1 got `VK_ERROR_INITIALIZATION_FAILED` when listing devices. ff7-recomp-nx runs on the same driver, so
-  the probe's own order (text console and a huge malloc first) is the suspect. Q-2 tests it.
-- **Usable heap:** the loader hands over 8992 MB. Probe 1's "12276 MB" is meaningless (malloc without touching). Q-2.
 - CPU cost of translated code at 1.1 GHz (PLAN.md Gate A). The largest risk to the project.
 - GPU clock on battery.
