@@ -3,8 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
-static int on_read(void *c, char *buf, int n) { return (int)lx_read((int)(intptr_t)c, buf, (size_t)n); }
-static int on_write(void *c, const char *buf, int n) { return (int)lx_write((int)(intptr_t)c, buf, (size_t)n); }
+#ifdef __APPLE__
+typedef int FunopenSize;
+#else
+typedef size_t FunopenSize; // newlib's
+#endif
+static int on_read(void *c, char *buf, FunopenSize n) { return (int)lx_read((int)(intptr_t)c, buf, (size_t)n); }
+static int on_write(void *c, const char *buf, FunopenSize n) { return (int)lx_write((int)(intptr_t)c, buf, (size_t)n); }
 static fpos_t on_seek(void *c, fpos_t to, int whence) { return (fpos_t)lx_lseek((int)(intptr_t)c, (int64_t)to, whence); }
 static int on_close(void *c) { return lx_close((int)(intptr_t)c); }
 

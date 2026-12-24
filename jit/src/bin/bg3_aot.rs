@@ -12,7 +12,7 @@
 
 use bg3jit::arm64_dynarec;
 use bg3jit::jump_tables;
-use bg3jit::cache::{write_header, write_record, FLAG_DYNAREC, FLAG_EH};
+use bg3jit::cache::{write_pad, write_header, write_record, FLAG_DYNAREC, FLAG_EH};
 use bg3jit::decoder::{decode_function, DecodedFunction, MappedPe};
 use bg3jit::lower::{
     aarch64_android_isa, compile_function, compile_function_for_isa, function_needs_arm_tso,
@@ -291,6 +291,7 @@ fn compile_modules_aot(
     let panics_caught = AtomicUsize::new(0);
     let code_bytes = AtomicUsize::new(0);
     let tables = AtomicUsize::new(0);
+    let handlers = AtomicUsize::new(0);
     let guessed = AtomicUsize::new(0);
     let known_tables: Mutex<std::collections::HashMap<u64, jump_tables::JumpTable>> = Mutex::default();
     let unknown_tables: Mutex<std::collections::BTreeMap<u64, &str>> = Mutex::default();
@@ -365,6 +366,16 @@ fn compile_modules_aot(
                                 if !decoded.jump_tables.is_empty() {
                                     known_tables.lock().unwrap().extend(decoded.jump_tables.iter().map(|(&pc, t)| (pc, t.clone())));
                                 }
+                                // Exception handlers come after the tables, whose analysis they would only blur.
+                                if pe.landing_pads.contains_key(&va) {
+                                    if bg3jit::decoder::add_landing_pads(&pe, &mut decoded).is_err() {
+                                        // Too large with them: they become functions by themselves.
+                                        decoded = decode_function(&pe, va, 0).map_err(|_| ())?;
+                                    }
+                                    let unknown = jump_tables::resolve(&pe, &mut decoded, &referenced, &|pc| known_tables.lock().unwrap().get(&pc).cloned());
+                                    known_tables.lock().unwrap().extend(decoded.jump_tables.iter().map(|(&pc, t)| (pc, t.clone())));
+                                    unknown_tables.lock().unwrap().extend(unknown);
+                                }
                                 tables.fetch_add(decoded.jump_tables.len(), Ordering::Relaxed);
                                 guessed.fetch_add(decoded.jump_tables.values().filter(|t| t.guessed).count(), Ordering::Relaxed);
                                 unknown_tables.lock().unwrap().extend(unknown);
@@ -377,7 +388,7 @@ fn compile_modules_aot(
                                         return Ok(Some((cc, true)));
                                     }
                                 }
-                                if !decoded.jump_tables.is_empty() {
+                                if !decoded.jump_tables.is_empty() || !decoded.landing_pads.is_empty() {
                                     // Cranelift doesn't know about tables: there, each case is a function of its own.
                                     refs.extend(decoded.jump_tables.values().flat_map(|t| &t.targets));
                                     decoded = decode_function(&pe, va, 0).map_err(|_| ())?;
@@ -406,6 +417,18 @@ fn compile_modules_aot(
                                     } else {
                                         compiled_cranelift.fetch_add(1, Ordering::Relaxed);
                                     }
+                                    if let Some(pads) = pe.landing_pads.get(&va) {
+                                        let hi = pe.pdata_range_for(va).unwrap().1;
+                                        let mut w = writer.lock().unwrap();
+                                        for &p in pads.iter().filter(|p| pe.contains_code(**p)) {
+                                            let inside = cc.pads.iter().find(|q| q.0 == p).map(|q| q.1);
+                                            if inside.is_none() {
+                                                refs.insert(p);
+                                            }
+                                            handlers.fetch_add(1, Ordering::Relaxed);
+                                            let _ = write_pad(&mut *w, p, va, hi, inside);
+                                        }
+                                    }
                                     batch.push((va, flags, cc));
                                     code_bytes.fetch_add(len, Ordering::Relaxed);
                                     let done = compiled_dynarec.load(Ordering::Relaxed)
@@ -418,6 +441,7 @@ fn compile_modules_aot(
                                     decode_skipped.fetch_add(1, Ordering::Relaxed);
                                 }
                                 Ok(Err(())) => {
+                                    eprintln!("[bg3-aot] SKIPPED the function at 0x{va:x}");
                                     compile_skipped.fetch_add(1, Ordering::Relaxed);
                                 }
                                 Err(_) => {
@@ -453,6 +477,7 @@ fn compile_modules_aot(
         w.flush().map_err(|e| format!("flush output: {e}"))?;
     }
 
+    eprintln!("[bg3-aot] {} exception handlers", handlers.into_inner());
     let unknown = unknown_tables.into_inner().unwrap();
     eprintln!("[bg3-aot] {} jump tables, {} of them with a guessed length; not worked out: {}", tables.into_inner(), guessed.into_inner(), unknown.len());
     for (va, why) in unknown {

@@ -126,7 +126,43 @@ fn read_eh_range(slice: &[u8], pos: &mut usize, enc: u8) -> Option<u64> {
     }
 }
 
-fn parse_cie_fde_encoding(slice: &[u8], cie_off: usize, base: u64, datarel_va: u64) -> u8 {
+/// The landing pads that a function's exception table (LSDA) lists. `lo` is the function's address.
+fn read_landing_pads(slice: &[u8], base: u64, lsda: u64, lo: u64) -> Option<Vec<u64>> {
+    let mut pos = lsda.checked_sub(base)? as usize;
+    let encoding = |pos: &mut usize| {
+        let e = slice.get(*pos).copied();
+        *pos += 1;
+        e
+    };
+    let start_enc = encoding(&mut pos)?;
+    let start = if start_enc == 0xff { lo } else { read_eh_ptr(slice, &mut pos, start_enc, base, 0)? };
+    if encoding(&mut pos)? != 0xff {
+        read_uleb128(slice, &mut pos)?; // where the type table is
+    }
+    let enc = encoding(&mut pos)?;
+    let end = read_uleb128(slice, &mut pos)? as usize + pos;
+    let mut pads = Vec::new();
+    while pos < end {
+        read_eh_range(slice, &mut pos, enc)?; // the calls that it covers: first and length
+        read_eh_range(slice, &mut pos, enc)?;
+        let pad = read_eh_range(slice, &mut pos, enc)?;
+        read_uleb128(slice, &mut pos)?; // what it catches
+        if pad != 0 {
+            pads.push(start.wrapping_add(pad));
+        }
+    }
+    pads.sort_unstable();
+    pads.dedup();
+    Some(pads)
+}
+
+/// The encodings of a function's address and of the pointer to its exception table (0xff: it has none).
+fn parse_cie_encodings(slice: &[u8], cie_off: usize, base: u64, datarel_va: u64) -> (u8, u8) {
+    let mut lsda = 0xff;
+    let fde = parse_cie(slice, cie_off, base, datarel_va, &mut lsda);
+    (fde, lsda)
+}
+fn parse_cie(slice: &[u8], cie_off: usize, base: u64, datarel_va: u64, lsda: &mut u8) -> u8 {
     let mut pos = cie_off;
     let Some(b4) = slice.get(pos..pos + 4) else { return 0x1b; };
     let len32 = u32::from_le_bytes(b4.try_into().unwrap());
@@ -158,6 +194,7 @@ fn parse_cie_fde_encoding(slice: &[u8], cie_off: usize, base: u64, datarel_va: u
         for &ch in &aug[1..] {
             match ch {
                 b'L' => {
+                    *lsda = slice.get(pos).copied().unwrap_or(0xff);
                     pos += 1;
                 }
                 b'P' => {
@@ -187,6 +224,8 @@ pub struct MappedPe {
     pub pdata: Vec<(u64, u64)>,
     /// Function start VAs whose `.pdata` unwind info carries UNW_FLAG_EHANDLER or UNW_FLAG_UHANDLER.
     pub eh_funcs: HashSet<u64>,
+    /// C++ exception handlers: for each function that has any, where the unwinder can enter it. Sorted.
+    pub landing_pads: HashMap<u64, Vec<u64>>,
     pub code_lo: u64,
     pub code_hi: u64,
 }
@@ -198,6 +237,7 @@ impl MappedPe {
     pub unsafe fn from_memory(base: u64, bytes: *const u8, size: usize) -> Self {
         let mut pdata = Vec::new();
         let mut eh_funcs = HashSet::new();
+        let mut landing_pads = HashMap::new();
         let mut code_lo = base.saturating_add(0x1000);
         let mut code_hi = base.saturating_add(size as u64);
 
@@ -242,7 +282,7 @@ impl MappedPe {
                     let fde_count = read_eh_ptr(slice, &mut pos, cnt_enc, base, datarel_va).unwrap_or(0) as usize;
                     if fde_count > 0 && fde_count <= 2_000_000 {
                         pdata.reserve(fde_count);
-                        let mut cie_cache: HashMap<usize, u8> = HashMap::new();
+                        let mut cie_cache: HashMap<usize, (u8, u8)> = HashMap::new();
                         for _ in 0..fde_count {
                             let Some(init_loc) = read_eh_ptr(slice, &mut pos, tbl_enc, base, datarel_va) else { break; };
                             let Some(fde_va) = read_eh_ptr(slice, &mut pos, tbl_enc, base, datarel_va) else { break; };
@@ -255,8 +295,8 @@ impl MappedPe {
                                         let cie_rel = u32::from_le_bytes(slice[fde_off + 4..fde_off + 8].try_into().unwrap()) as usize;
                                         if cie_rel != 0 && fde_off + 4 >= cie_rel {
                                             let cie_off = fde_off + 4 - cie_rel;
-                                            let fde_enc = *cie_cache.entry(cie_off).or_insert_with(|| {
-                                                parse_cie_fde_encoding(slice, cie_off, base, datarel_va)
+                                            let (fde_enc, lsda_enc) = *cie_cache.entry(cie_off).or_insert_with(|| {
+                                                parse_cie_encodings(slice, cie_off, base, datarel_va)
                                             });
                                             let mut fpos = fde_off + 8;
                                             if let Some(pc_beg) = read_eh_ptr(slice, &mut fpos, fde_enc, base, datarel_va) {
@@ -264,6 +304,15 @@ impl MappedPe {
                                                     if pc_rng > 0 {
                                                         pdata.push((pc_beg, pc_beg.wrapping_add(pc_rng)));
                                                         range = pc_rng;
+                                                        if lsda_enc != 0xff && read_uleb128(slice, &mut fpos).is_some_and(|n| n > 0) {
+                                                            let field = slice.get(fpos..fpos + 4).is_some_and(|b| b != [0; 4]);
+                                                            let lsda = read_eh_ptr(slice, &mut fpos, lsda_enc, base, datarel_va).filter(|_| field);
+                                                            if let Some(pads) = lsda.and_then(|l| read_landing_pads(slice, base, l, pc_beg)) {
+                                                                if !pads.is_empty() {
+                                                                    landing_pads.insert(pc_beg, pads);
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -343,6 +392,7 @@ impl MappedPe {
             size,
             pdata,
             eh_funcs,
+            landing_pads,
             code_lo,
             code_hi,
         }
@@ -396,6 +446,17 @@ pub struct DecodedFunction {
     pub block_starts: BTreeSet<u64>,
     /// The `switch` statements, by the address of their `jmp`. Empty until `jump_tables::resolve`.
     pub jump_tables: BTreeMap<u64, crate::jump_tables::JumpTable>,
+    /// Where the C++ unwinder can enter it. Empty until `add_landing_pads`.
+    pub landing_pads: Vec<u64>,
+}
+
+/// Adds the exception handlers of the function that starts at `f.entry`.
+pub fn add_landing_pads(pe: &MappedPe, f: &mut DecodedFunction) -> Result<(), String> {
+    let Some(pads) = pe.landing_pads.get(&f.entry) else { return Ok(()) };
+    let inside: Vec<u64> = pads.iter().copied().filter(|&p| p >= f.bound_lo && p < f.bound_hi).collect();
+    explore(pe, f, &inside, 0)?;
+    f.landing_pads = inside;
+    Ok(())
 }
 
 /// Decode a bounded CFG starting at `entry` using `iced-x86`.
@@ -418,6 +479,7 @@ pub fn decode_function(pe: &MappedPe, entry: u64, stop_pc: u64) -> Result<Decode
         instructions: BTreeMap::new(),
         block_starts: BTreeSet::new(),
         jump_tables: BTreeMap::new(),
+        landing_pads: Vec::new(),
     };
     explore(pe, &mut f, &[entry], stop_pc)?;
     if !f.instructions.contains_key(&entry) {

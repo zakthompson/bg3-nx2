@@ -107,6 +107,27 @@ pub fn is_guest_code_va(_: u64) -> bool {
     false
 }
 
+static PADS: AtomicPtr<Pad> = AtomicPtr::new(core::ptr::null_mut());
+static PAD_COUNT: AtomicUsize = AtomicUsize::new(0);
+#[cold]
+pub fn landing_pad(va: u64) -> Option<LandingPad> {
+    let rel = u32::try_from(va.wrapping_sub(PAD_BASE)).ok()?;
+    let pads = match PADS.load(Acquire) {
+        p if p.is_null() => return None,
+        p => unsafe { core::slice::from_raw_parts(p, PAD_COUNT.load(Relaxed)) },
+    };
+    let p = pads[pads.binary_search_by_key(&rel, |p| p.va).ok()?];
+    let tag = p.off & 3;
+    Some(LandingPad {
+        lo: PAD_BASE + p.lo as u64,
+        hi: PAD_BASE + p.hi as u64,
+        inside: tag == PAD_INSIDE,
+        code: IMAGE.load(Relaxed) + (p.off & !3) as usize,
+        tag: if tag == PAD_INSIDE { 0 } else { tag as usize },
+    })
+}
+static IMAGE: AtomicUsize = AtomicUsize::new(0);
+
 static RT: AtomicPtr<DynarecRuntime> = AtomicPtr::new(core::ptr::null_mut());
 static ENTER: AtomicUsize = AtomicUsize::new(0);
 #[inline(always)]
@@ -180,7 +201,7 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         return -3;
     }
     let (fns, rels, imps) = (h.fn_count as usize, h.reloc_count as usize, h.import_count as usize);
-    let need = size_of::<Header>() + fns * size_of::<FnEntry>() + rels * size_of::<Reloc>() + imps * size_of::<Import>();
+    let need = size_of::<Header>() + fns * size_of::<FnEntry>() + rels * size_of::<Reloc>() + imps * size_of::<Import>() + h.pad_count as usize * size_of::<Pad>();
     if need > meta_len || meta_len as u64 != h.code_offset {
         return -4;
     }
@@ -189,7 +210,11 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
     let p = p.add(fns.len()) as *const Reloc;
     let rels = core::slice::from_raw_parts(p, rels);
     let imps = core::slice::from_raw_parts(p.add(rels.len()) as *const Import, imps);
+    let pads = core::slice::from_raw_parts(imps.as_ptr().add(imps.len()) as *const Pad, h.pad_count as usize);
     let code = core::slice::from_raw_parts_mut(code, h.code_size as usize);
+    PAD_COUNT.store(pads.len(), Relaxed);
+    IMAGE.store(exec, Relaxed);
+    PADS.store(alloc::boxed::Box::leak(pads.to_vec().into_boxed_slice()).as_mut_ptr(), Release);
 
     // Trampolines.
     let mut at = 0;
@@ -205,7 +230,7 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         call_miss: emit(emit_tramp_call_miss().unwrap()),
         finish_direct: emit(emit_tramp_finish_direct().unwrap()),
         fn_miss: memory::se_jit_dynarec_miss as *const () as usize,
-        fn_finish: memory::se_jit_finish_direct_call as *const () as usize,
+        fn_finish: memory::se_jit_finish_dynarec_call as *const () as usize,
         fn_idiv: crate::div_mul::se_jit_idiv as *const () as usize,
         idiv_tramp: emit(emit_tramp_idiv().unwrap()),
         rep_tramp: emit(emit_tramp_rep().unwrap()),

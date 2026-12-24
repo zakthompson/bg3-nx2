@@ -110,6 +110,11 @@ impl Arm64Asm {
         id
     }
 
+    /// Where a bound label is, in bytes from the start.
+    pub fn offset_of(&self, label: usize) -> Option<u32> {
+        self.labels[label].map(|w| w as u32 * 4)
+    }
+
     pub fn bind(&mut self, label: usize) {
         debug_assert!(self.labels[label].is_none(), "label {label} bound twice");
         self.labels[label] = Some(self.words.len());

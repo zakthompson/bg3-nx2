@@ -11,6 +11,7 @@
 #include <android/log.h>
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3SDL", __VA_ARGS__)
 #else
+#include "../../platform/os/devices.h"
 #define LOGI(...) do { fprintf(stderr, "[sdl2] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #endif
 
@@ -303,6 +304,9 @@ static int32_t shim_SDL_PollEvent(SeCpu *c) {
         }
         return sysv_ret(c, 1);
     }
+#ifndef __ANDROID__
+    plat_poll();
+#endif
     pthread_mutex_lock(&g_evq_lock);
     if (g_evq_tail != g_evq_head) {
         Bg3SDLEvent *ev = &g_evq[g_evq_tail];

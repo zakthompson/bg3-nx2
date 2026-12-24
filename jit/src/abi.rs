@@ -17,3 +17,13 @@ pub const TAG_EH: usize = 1;
 pub const TAG_C_ABI: usize = 2;
 pub const TAG_FAST_SYSV: usize = 3;
 pub const TAG_MASK: usize = 3;
+
+/// An exception handler that the game's unwinder can jump to, and the function `lo..hi` whose calls it covers.
+pub struct LandingPad {
+    pub lo: u64,
+    pub hi: u64,
+    /// Inside the function's own code, to be entered with its host frame in place. Otherwise it is a function by itself.
+    pub inside: bool,
+    pub code: usize,
+    pub tag: usize,
+}

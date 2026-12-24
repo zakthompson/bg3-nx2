@@ -96,7 +96,9 @@ fn drop_unreachable(f: &mut DecodedFunction) {
     for (to, from) in Flow::new(f).before {
         from.into_iter().for_each(|p| after.entry(p).or_default().push(to));
     }
-    let (mut seen, mut todo) = (HashSet::from([f.entry]), vec![f.entry]);
+    let mut todo = vec![f.entry];
+    todo.extend(&f.landing_pads);
+    let mut seen: HashSet<u64> = todo.iter().copied().collect();
     while let Some(pc) = todo.pop() {
         for &t in after.get(&pc).into_iter().flatten() {
             if seen.insert(t) {

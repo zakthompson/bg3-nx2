@@ -25,7 +25,7 @@ pub mod trampolines;
 mod engine;
 mod x87_env;
 
-pub use engine::{code_table_slots_ptr, is_guest_code_va, nt_fast_lookup_global, nt_table_hit_global};
+pub use engine::{code_table_slots_ptr, is_guest_code_va, nt_fast_lookup_global, nt_table_hit_global, landing_pad};
 
 /// The names `memory.rs` knows these by in the translator.
 pub mod arena {

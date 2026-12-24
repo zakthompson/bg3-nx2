@@ -7,7 +7,7 @@
 //! the import stubs.
 
 use bg3jit::abi::{TAG_C_ABI, TAG_EH};
-use bg3jit::cache::{CACHE_MAGIC, CACHE_VERSION, FLAG_DYNAREC, FLAG_EH, RECORD_MAGIC};
+use bg3jit::cache::{CACHE_MAGIC, CACHE_VERSION, FLAG_DYNAREC, FLAG_EH, FLAG_PAD, RECORD_MAGIC};
 use bg3jit::memory::HELPER_COUNT;
 use bg3jit::nxi::*;
 use std::collections::{BTreeSet, HashMap};
@@ -30,7 +30,7 @@ fn u16_at(b: &[u8], o: usize) -> u16 { u16::from_le_bytes(b[o..o + 2].try_into()
 fn u32_at(b: &[u8], o: usize) -> u32 { u32::from_le_bytes(b[o..o + 4].try_into().unwrap()) }
 fn u64_at(b: &[u8], o: usize) -> u64 { u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) }
 
-fn read_records(b: &[u8]) -> (Vec<Rec>, u64) {
+fn read_records(b: &[u8]) -> (Vec<Rec>, Vec<Rec>, u64) {
     assert!(&b[..8] == CACHE_MAGIC, "not a bg3-aot bundle");
     assert_eq!(u32_at(b, 8), CACHE_VERSION, "the bundle is from another version of the translator");
     assert_eq!(u32_at(b, 12) as usize, HELPER_COUNT);
@@ -52,9 +52,11 @@ fn read_records(b: &[u8]) -> (Vec<Rec>, u64) {
         });
         p = start + code;
     }
+    let (mut pads, mut out): (Vec<_>, Vec<_>) = out.into_iter().partition(|r: &Rec| r.flags & FLAG_PAD != 0);
+    pads.sort_by_key(|r| r.va);
     out.sort_by_key(|r| r.va);
     out.dedup_by_key(|r| r.va);
-    (out, u64_at(b, 16))
+    (out, pads, u64_at(b, 16))
 }
 
 /// The import stubs of an ELF file: `jmp [rip + d]`, 16 bytes each, after the first.
@@ -98,7 +100,7 @@ fn main() {
     }
     let read = |p: &str| std::fs::read(p).unwrap_or_else(|e| { eprintln!("{p}: {e}"); std::process::exit(1) });
     let bundle = read(&args[1]);
-    let (mut recs, main_span) = read_records(&bundle);
+    let (mut recs, pad_recs, main_span) = read_records(&bundle);
     let mut plt = Vec::new();
     for (name, base) in [("bg3", 0x1_4000_0000), ("libOsiris.so", 0x1_5000_0000), ("libBink2x64.so", 0x1_5800_0000)] {
         read_plt(&read(&format!("{}/{name}", args[2])), base, &mut plt);
@@ -216,6 +218,22 @@ fn main() {
         }
     }
 
+    let mut own = BTreeSet::new(); // handlers that are functions by themselves
+    let pads: Vec<Pad> = pad_recs.iter().map(|r| {
+        let (lo, hi, inside) = (u64_at(&bundle, r.code.0), u64_at(&bundle, r.code.0 + 8), u32_at(&bundle, r.code.0 + 16));
+        let rel = |va: u64| u32::try_from(va - PAD_BASE).unwrap();
+        let off = if inside != u32::MAX {
+            (recs[index[&lo]].off as u32 + inside) | PAD_INSIDE
+        } else {
+            own.insert(r.va);
+            let r = &recs[*index.get(&r.va).unwrap_or_else(|| panic!("no code for the handler at 0x{:x}", r.va))];
+            r.off as u32 | if r.flags & FLAG_DYNAREC != 0 { 0 } else { TAG_C_ABI as u32 }
+        };
+        Pad { va: rel(r.va), lo: rel(lo), hi: rel(hi), off }
+    }).collect();
+    // The unwinder's jump mustn't find them, or it would run them without unwinding the host's stack.
+    fns.retain(|f| !own.contains(&f.va));
+
     let header = Header {
         magic: MAGIC,
         version: VERSION,
@@ -227,21 +245,22 @@ fn main() {
         code_offset: 0,
         code_size: code_size as u64,
         main_span,
-        reserved: 0,
+        pad_count: pads.len() as u64,
     };
     let mut meta = Vec::new();
     push(&mut meta, &[header]);
     push(&mut meta, &fns);
     push(&mut meta, &relocs);
     push(&mut meta, &imports);
+    push(&mut meta, &pads);
     meta.resize((meta.len() + FILE_ALIGN - 1) & !(FILE_ALIGN - 1), 0);
     let off = meta.len() as u64;
     meta[core::mem::offset_of!(Header, code_offset)..][..8].copy_from_slice(&off.to_le_bytes());
     let mut f = std::fs::File::create(&args[3]).unwrap();
     f.write_all(&meta).and_then(|_| f.write_all(&code)).unwrap();
     eprintln!(
-        "[bg3-link] {} functions, {} imports, {} helper slots; calls: {direct} direct, {relayed} relayed, {to_import} to imports, {unlinked} unlinked; {:.1} MiB",
-        fns.len(), plt.len(), relocs.len(), (meta.len() + code.len()) as f64 / 1048576.0
+        "[bg3-link] {} functions, {} exception handlers ({} of them functions by themselves), {} imports, {} helper slots; calls: {direct} direct, {relayed} relayed, {to_import} to imports, {unlinked} unlinked; {:.1} MiB",
+        fns.len(), pads.len(), own.len(), plt.len(), relocs.len(), (meta.len() + code.len()) as f64 / 1048576.0
     );
 }
 

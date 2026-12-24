@@ -1,5 +1,5 @@
-// The console program. For now it runs the game's code up to where it needs a display, with everything it prints in
-// sdmc:/bg3-nx2/logs/bg3.txt.
+// The console program. Everything it prints goes to sdmc:/bg3-nx2/logs/bg3.txt, and a picture of the screen every 10 s
+// to the same folder.
 //
 //   sdmc:/bg3-nx2/game/bin, game/Data   the Linux version of the game
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
@@ -45,12 +45,19 @@ int main(void) {
     if (!freopen(ROOT "/logs/bg3.txt", "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
+    // The game's allocator. It asks for memory 1 GB at a time, which here is taken at once and in full; so 64 MB (in KB).
+    // It also hands back what it doesn't use, which the system can't take in pieces; so not that (-1).
+    setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);
+    setenv("MIMALLOC_PURGE_DELAY", "-1", 0);
+    setenv("BG3_SHOT_DIR", ROOT "/logs", 0);
+    setenv("BG3_SHOT_EVERY", "10", 0);
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
             (unsigned long long)os_total_memory() >> 20, (unsigned long long)os_free_memory() >> 20, os_cpu_count());
     static char exe[] = ROOT "/game/bin/bg3";
-    char *args[] = {exe, NULL};
-    int r = bg3_elf_load_all(ROOT "/game/bin", "") ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", 1, args);
+    static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
+    char *args[] = {exe, no_reporter, NULL};
+    int r = bg3_elf_load_all(ROOT "/game/bin", "") ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", 2, args);
     fprintf(stderr, "[main] ended with %d\n", r);
     fflush(stderr);
     fsync(STDERR_FILENO);
@@ -63,8 +70,3 @@ void rust_eh_personality(void) {}
 // ---- What the runtime expects from its platform
 void *bg3_android_get_window(void) { return NULL; }
 void bg3_android_get_surface_size(int *w, int *h) { *w = 1280, *h = 720; }
-void bg3_android_audio_init(int rate, int channels) { fprintf(stderr, "[audio] %d Hz, %d channels\n", rate, channels); }
-void bg3_android_audio_write(const float *samples, int frames) { (void)samples, (void)frames; }
-uint32_t bg3_android_audio_writable_frames(void) { return 0; }
-uint32_t bg3_android_audio_underruns(void) { return 0; }
-void bg3_android_audio_shutdown(void) {}

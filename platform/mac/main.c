@@ -103,8 +103,3 @@ void rust_eh_personality(void) {}
 // ---- What the runtime expects from its platform
 void *bg3_android_get_window(void) { return NULL; }
 void bg3_android_get_surface_size(int *w, int *h) { *w = 1280, *h = 720; }
-void bg3_android_audio_init(int rate, int channels) { fprintf(stderr, "[audio] %d Hz, %d channels\n", rate, channels); }
-void bg3_android_audio_write(const float *samples, int frames) { (void)samples, (void)frames; }
-uint32_t bg3_android_audio_writable_frames(void) { return 0; }
-uint32_t bg3_android_audio_underruns(void) { return 0; }
-void bg3_android_audio_shutdown(void) {}

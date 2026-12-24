@@ -11,7 +11,11 @@ user="$BG3NX_FAST/mac-user"
 mkdir -p "$out" "$user"
 if pgrep -qf "$BG3NX_FAST/build/mac/bg3-mac"; then echo "it is already running" >&2; exit 1; fi
 rm -f "$out"/shot-*.bmp
-export BG3_SHOT_DIR="$out"
+export BG3_SHOT_DIR="$out" BG3_PAD_FILE="$out/pad.txt"
+: >"$BG3_PAD_FILE" # what tools/pad.sh writes to
+export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}" # errors only
+export MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=1 # it would compile one shader at a time
+export MIMALLOC_ARENA_RESERVE=65536 MIMALLOC_PURGE_DELAY=-1 # as on the console; see platform/switch2/main.c
 seconds=$1; shift
 "$BG3NX_FAST/build/mac/bg3-mac" "$BG3NX_STORE/game-linux" "$BG3NX_FAST/aot/bg3.nxi" "$user" --no-crash-reporter "$@" >"$out/log.txt" 2>&1 &
 game=$!

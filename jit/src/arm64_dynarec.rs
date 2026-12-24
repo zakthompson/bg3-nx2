@@ -32,7 +32,7 @@ use crate::decoder::{DecodedFunction, MappedPe};
 const OFF_SWITCH_CASE: u32 = core::mem::offset_of!(crate::cpu::SeCpu, switch_case) as u32;
 use crate::lower::{compute_live_flags_detailed, gpr_info, xmm_index, CompiledCode};
 use crate::memory::{
-    se_jit_dynarec_miss, se_jit_finish_direct_call, se_jit_lock_cmpxchg16b, se_jit_rep_string,
+    se_jit_dynarec_miss, se_jit_finish_dynarec_call, se_jit_lock_cmpxchg16b, se_jit_rep_string,
 };
 use crate::lower::se_jit_idiv;
 use iced_x86::{
@@ -104,7 +104,7 @@ pub fn init_trampolines(arena: &WxArena, table_ptr: u64) -> &'static DynarecTram
             call_miss,
             finish_direct,
             fn_miss: se_jit_dynarec_miss as *const () as usize,
-            fn_finish: se_jit_finish_direct_call as *const () as usize,
+            fn_finish: se_jit_finish_dynarec_call as *const () as usize,
             fn_idiv: se_jit_idiv as *const () as usize,
             idiv_tramp,
             rep_tramp,
@@ -798,8 +798,8 @@ fn analyze_dynarec(
 
     let mut blk_in: HashMap<u64, FlagMode> = HashMap::with_capacity(starts.len());
     blk_in.insert(decoded.entry, FlagMode::Unknown);
-    // The jump through a table uses the host's flags, so its targets can't expect any.
-    for &t in decoded.jump_tables.values().flat_map(|t| &t.targets) {
+    // The jump through a table uses the host's flags, so its targets can't expect any. Neither can exception handlers.
+    for &t in decoded.jump_tables.values().flat_map(|t| &t.targets).chain(&decoded.landing_pads) {
         if block_live_in.get(&t).copied().unwrap_or(0) != 0 {
             FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
             return None;
@@ -1108,6 +1108,7 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
         instructions,
         block_starts,
         jump_tables: Default::default(),
+        landing_pads: Vec::new(),
     };
     let (live_flags, block_live_in) = compute_live_flags_detailed(&mini, 0, true);
     let blk_modes = analyze_dynarec(&mini, &live_flags, &block_live_in)?;
@@ -4617,8 +4618,13 @@ impl<'a> DynarecCompiler<'a> {
         }
 
         let direct_branches = core::mem::take(&mut self.direct_branches);
+        // The unwinder's way in: the caller's frame is this function's own, so past the prologue.
+        let pads = self.decoded.landing_pads.iter()
+            .filter_map(|p| Some((*p, self.a.offset_of(*self.blk_labels.get(p)?)?)))
+            .collect();
         let bytes = self.a.finish()?;
         Ok(CompiledCode {
+            pads,
             bytes,
             relocs: Vec::new(),
             direct_branches,

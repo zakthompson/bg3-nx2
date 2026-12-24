@@ -524,11 +524,8 @@ pub unsafe extern "C" fn se_jit_dynarec_miss(c: *mut SeCpu, target: u64, resume:
         return SE_STEPS;
     }
     cpu.call_depth += 1;
-    let mut rc = nt_dispatch_one(c, target, resume, cpu.r[4]);
-    while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
-        let next = cpu.rip;
-        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
-    }
+    let rc = nt_dispatch_one(c, target, resume, cpu.r[4]);
+    // If it has to go on elsewhere, the caller's check finds out and finishes the call.
     cpu.call_depth -= 1;
     // Return SE_OK even if cpu.rip != resume (non-local unwind / longjmp): caller's
     // `after_call_lbl` checks `x16 != resume` -> `finish_lbl` -> `SE_TAIL_PENDING` -> unwind!
@@ -537,38 +534,62 @@ pub unsafe extern "C" fn se_jit_dynarec_miss(c: *mut SeCpu, target: u64, resume:
 
 #[cold]
 #[inline(never)]
-unsafe fn nt_finish_call(c: *mut SeCpu, mut rc: i32, resume: u64) -> i32 {
+unsafe fn nt_finish_call(c: *mut SeCpu, rc: i32, resume: u64) -> i32 {
+    let rc = finish_call(c, rc, resume, None);
+    (*c).call_depth -= 1;
+    rc
+}
+
+/// What a call that didn't simply return needs. The callee left with `rc`, and `cpu.rip` says where to go:
+/// - `resume`: it did return, from further down than the frame it was called from.
+/// - an exception handler: if the call was made by the handler's function, go on there, in the caller's own host frame
+///   (`go_on`, if it has one). All game state is in registers and on the game's stack, so every host frame of a
+///   function is as good as another. Otherwise it belongs to a caller further up.
+/// - with SE_OK, a return address: that of a caller further up.
+/// - anything else is a function that the callee jumped to.
+unsafe fn finish_call(c: *mut SeCpu, mut rc: i32, resume: u64, go_on: Option<&mut usize>) -> i32 {
     let cpu = &mut *c;
     while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
         let next = cpu.rip;
-        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
+        if next == resume {
+            return SE_OK;
+        }
+        let Some(pad) = crate::landing_pad(next) else {
+            rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
+            continue;
+        };
+        if !(pad.lo..pad.hi).contains(&(resume - 1)) {
+            return SE_TAIL_PENDING;
+        }
+        match (go_on, pad.inside) {
+            (Some(go_on), true) => {
+                *go_on = pad.code;
+                return SE_OK;
+            }
+            (_, true) => {
+                cpu.error = SE_TARGET;
+                return SE_TARGET;
+            }
+            (_, false) => {
+                rc = invoke_jit(c, next, core::mem::transmute::<usize, SeNtFn64>(pad.code), pad.tag);
+                // It can only end by returning for the function that it belongs to.
+                return if rc == SE_OK && cpu.rip != resume { SE_TAIL_PENDING } else { rc };
+            }
+        }
     }
-    cpu.call_depth -= 1;
-    if rc != SE_OK {
-        return rc;
-    }
-    if cpu.rip != resume {
-        return SE_TAIL_PENDING;
-    }
-    SE_OK
+    if rc == SE_OK && cpu.rip != resume { SE_TAIL_PENDING } else { rc }
 }
 
 /// Cold tail/error completion helper for inline direct/indirect JIT calls (no call_depth change).
 #[no_mangle]
 #[cold]
-pub unsafe extern "C" fn se_jit_finish_direct_call(c: *mut SeCpu, mut rc: i32, resume: u64) -> i32 {
-    let cpu = &mut *c;
-    while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
-        let next = cpu.rip;
-        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
-    }
-    if rc != SE_OK {
-        return rc;
-    }
-    if cpu.rip != resume {
-        return SE_TAIL_PENDING;
-    }
-    SE_OK
+pub unsafe extern "C" fn se_jit_finish_direct_call(c: *mut SeCpu, rc: i32, resume: u64) -> i32 {
+    finish_call(c, rc, resume, None)
+}
+/// The same for direct AArch64 code. `go_on` is where it will go on if this returns SE_OK.
+#[cold]
+pub unsafe extern "C" fn se_jit_finish_dynarec_call(c: *mut SeCpu, rc: i32, resume: u64, go_on: *mut usize) -> i32 {
+    finish_call(c, rc, resume, Some(&mut *go_on))
 }
 
 /// Ultra-fast direct NT CALL helper for constant guest-code targets.
@@ -614,19 +635,8 @@ pub unsafe extern "C" fn se_jit_call_nt_guest(c: *mut SeCpu, target: u64, resume
     core::ptr::write_unaligned(new_rsp as *mut u64, resume);
 
     cpu.call_depth += 1;
-    let mut rc = nt_dispatch_one(c, target, resume, new_rsp);
-    while rc == SE_TAIL_PENDING && cpu.error == SE_OK {
-        let next = cpu.rip;
-        rc = nt_dispatch_one(c, next, resume, cpu.r[4]);
-    }
-    cpu.call_depth -= 1;
-    if rc != SE_OK {
-        return rc;
-    }
-    if cpu.rip != resume {
-        return SE_TAIL_PENDING;
-    }
-    SE_OK
+    let rc = nt_dispatch_one(c, target, resume, new_rsp);
+    nt_finish_call(c, rc, resume)
 }
 
 /// Fast parallel NT TAIL JMP helper (`identity_mem == true`).

@@ -193,7 +193,7 @@ static int32_t s_setname(SeCpu *c) {
     Thread *t = ARG(Thread *, 0);
     const char *name = ARG(const char *, 1);
     if (!t || !name) return sysv_ret(c, L_EINVAL);
-    snprintf(t->name, sizeof t->name, "%s", name);
+    snprintf(t->name, sizeof t->name, "%.15s", name);
     if (t == self()) os_thread_name(t->name);
     if (getenv("BG3_LOG_THREADS")) LOG("%d is %s (stack %zu KiB)", t->tid, name, t->stack >> 10);
     return sysv_ret(c, 0);

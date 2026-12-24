@@ -1,6 +1,7 @@
 // os.h on the Switch 2: the only file that calls the kernel directly.
 #include "../os/os.h"
 #include "../os/linux_api.h"
+#include "../os/pages.h"
 #include "../os/sync.h"
 #include <kaihen.h>
 #include <malloc.h>
@@ -12,6 +13,9 @@
 
 // ---- Memory. Large blocks start on a 2 MiB boundary, so that the kernel can map them with few translation entries.
 enum { BLOCK = 2 << 20, SMALL_PAGE = 0x1000 };
+// What the game's allocator wants its large blocks aligned to. If they aren't, it asks for more and gives the ends back,
+// which this can't take.
+enum { SEGMENT = 32 << 20 };
 #define KERNEL_TIMED_OUT 0xea01 // module 1, description 117
 
 // Maps heap pages at a chosen address. The heap can't be reached at its own address after this.
@@ -70,7 +74,7 @@ uint64_t os_total_memory(void) { return heapGetTotalSize(); }
 uint64_t os_free_memory(void) { return heapGetFreeSize(); }
 
 // The kernel gives out memory when it is asked for, not when it is first used, and has no protection for heap pages. So
-// this keeps a list of the blocks, and gives one back when all of it has been unmapped.
+// small ones come from pages.h, and of the others this keeps a list and gives one back when all of it has been unmapped.
 typedef struct { uintptr_t at; size_t size, gone; } Block;
 static Block *g_blocks;
 static int g_count, g_space;
@@ -95,8 +99,10 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
         if (b && !(flags & MAP_FIXED_NOREPLACE) && (uintptr_t)at + len <= b->at + b->size) {
             p = at; // over part of its own
             b->gone -= b->gone < len ? b->gone : len;
-        }
-    } else if ((p = memalign(len >= BLOCK ? BLOCK : 0x10000, len))) {
+        } else if (!b && !(flags & MAP_FIXED_NOREPLACE) && pages_owns(at, len)) p = at;
+    } else if (len <= PAGES_MOST) {
+        p = pages_alloc(len);
+    } else if ((p = memalign(len >= SEGMENT ? SEGMENT : len >= BLOCK ? BLOCK : SMALL_PAGE, len))) {
         if (g_count == g_space) {
             int space = g_space ? g_space * 2 : 256;
             Block *more = realloc(g_blocks, (size_t)space * sizeof *more);
@@ -124,6 +130,7 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
 }
 int lx_munmap(void *at, size_t len) {
     len = (len + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
+    if (pages_free(at, len)) return 0;
     void *give = NULL;
     mutexLock(&g_lock);
     Block *b = find((uintptr_t)at);

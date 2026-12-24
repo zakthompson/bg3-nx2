@@ -1,0 +1,110 @@
+// The console's controllers, sound and system events.
+#include "../os/devices.h"
+#include "../os/os.h"
+#include <stdio.h>
+#include <string.h>
+#include <switch.h>
+
+extern volatile int g_bg3_should_quit;
+
+// ---- Controllers and the system. Every controller is the same player. Buttons go by their names, not their places, so
+// that A in the game's prompts is the button marked A.
+void plat_poll(void) {
+    static PadState state;
+    static bool ready;
+    static uint64_t next;
+    uint64_t now = os_monotonic_ns();
+    if (now < next) return;
+    next = now + 4000000;
+    if (!ready) {
+        ready = true;
+        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+        padInitializeAny(&state);
+        fprintf(stderr, "[pad] read by thread %d\n", os_tid());
+    }
+    if (!appletMainLoop()) g_bg3_should_quit = 1;
+    padUpdate(&state);
+    static const struct { u64 from; int to; } map[] = {
+        {HidNpadButton_A, PAD_A}, {HidNpadButton_B, PAD_B}, {HidNpadButton_X, PAD_X}, {HidNpadButton_Y, PAD_Y},
+        {HidNpadButton_Minus, PAD_BACK}, {HidNpadButton_Plus, PAD_START}, {HidNpadButton_StickL, PAD_L3}, {HidNpadButton_StickR, PAD_R3},
+        {HidNpadButton_L, PAD_L}, {HidNpadButton_R, PAD_R}, {HidNpadButton_Up, PAD_UP}, {HidNpadButton_Down, PAD_DOWN},
+        {HidNpadButton_Left, PAD_LEFT}, {HidNpadButton_Right, PAD_RIGHT}};
+    u64 held = padGetButtons(&state);
+    HidAnalogStickState l = padGetStickPos(&state, 0), r = padGetStickPos(&state, 1);
+    Pad pad = {.axis = {(int16_t)l.x, (int16_t)-l.y, (int16_t)r.x, (int16_t)-r.y,
+                        held & HidNpadButton_ZL ? 32767 : 0, held & HidNpadButton_ZR ? 32767 : 0}};
+    for (size_t i = 0; i < sizeof map / sizeof *map; i++)
+        if (held & map[i].from) pad.buttons |= 1u << map[i].to;
+    pad_update(&pad);
+}
+
+// ---- Sound. The game writes into a ring; a thread of its own hands that to the system in small pieces.
+enum { RING = 4096, PIECE = 1024, PIECES = 3 }; // in frames; a piece is one page
+static int16_t g_ring[RING][2];
+static uint32_t g_in, g_out; // frames ever written and taken
+static uint32_t g_gaps;
+static volatile bool g_running;
+static Thread g_thread;
+alignas(0x1000) static int16_t g_piece[PIECES][PIECE][2];
+
+static void play(void *unused) {
+    (void)unused;
+    AudioOutBuffer buf[PIECES] = {0};
+    for (int i = 0; i < PIECES; i++) {
+        buf[i] = (AudioOutBuffer){.buffer = g_piece[i], .buffer_size = sizeof g_piece[i], .data_size = sizeof g_piece[i]};
+        audoutAppendAudioOutBuffer(&buf[i]);
+    }
+    while (g_running) {
+        AudioOutBuffer *done = NULL;
+        u32 n = 0;
+        if (R_FAILED(audoutWaitPlayFinish(&done, &n, 100000000)) || !done) continue;
+        int16_t (*to)[2] = done->buffer;
+        uint32_t out = g_out, have = __atomic_load_n(&g_in, __ATOMIC_ACQUIRE) - out;
+        if (have > PIECE) have = PIECE;
+        if (have < PIECE) __atomic_fetch_add(&g_gaps, 1, __ATOMIC_RELAXED);
+        for (uint32_t i = 0; i < have; i++) memcpy(to[i], g_ring[(out + i) % RING], 4);
+        memset(to[have], 0, (PIECE - have) * 4);
+        __atomic_store_n(&g_out, out + have, __ATOMIC_RELEASE);
+        armDCacheFlush(to, sizeof g_piece[0]);
+        audoutAppendAudioOutBuffer(done);
+    }
+}
+void bg3_android_audio_init(int rate, int channels) {
+    fprintf(stderr, "[audio] %d Hz, %d channels\n", rate, channels);
+    if (g_running) return;
+    if (rate != 48000) {
+        fprintf(stderr, "[audio] the system plays 48000 Hz only\n");
+        return;
+    }
+    Result rc = audoutInitialize();
+    if (R_SUCCEEDED(rc)) rc = audoutStartAudioOut();
+    g_running = true;
+    // Above the game's threads: it has little to do, and a late piece is heard.
+    if (R_SUCCEEDED(rc)) rc = threadCreate(&g_thread, play, NULL, NULL, 0x8000, 0x2B, -2);
+    if (R_SUCCEEDED(rc)) rc = threadStart(&g_thread);
+    if (R_FAILED(rc)) {
+        g_running = false;
+        fprintf(stderr, "[audio] no sound: 0x%x\n", rc);
+    }
+}
+uint32_t bg3_android_audio_writable_frames(void) {
+    return g_running ? RING - (g_in - __atomic_load_n(&g_out, __ATOMIC_ACQUIRE)) : 0;
+}
+void bg3_android_audio_write(const float *samples, int frames) {
+    uint32_t in = g_in, space = bg3_android_audio_writable_frames();
+    if ((uint32_t)frames > space) frames = (int)space;
+    for (int i = 0; i < frames * 2; i++) {
+        float v = samples[i] * 32767.0f;
+        g_ring[(in + (uint32_t)i / 2) % RING][i & 1] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+    }
+    __atomic_store_n(&g_in, in + (uint32_t)frames, __ATOMIC_RELEASE);
+}
+uint32_t bg3_android_audio_underruns(void) { return __atomic_load_n(&g_gaps, __ATOMIC_RELAXED); }
+void bg3_android_audio_shutdown(void) {
+    if (!g_running) return;
+    g_running = false;
+    threadWaitForExit(&g_thread);
+    threadClose(&g_thread);
+    audoutStopAudioOut();
+    audoutExit();
+}

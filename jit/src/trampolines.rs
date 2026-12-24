@@ -202,6 +202,7 @@ pub fn emit_tramp_finish_direct() -> Result<Vec<u8>, String> {
     a.mov_reg(true, 0, CPU_REG);
     a.mov_reg(false, 1, RC_REG);
     a.mov_reg(true, 2, T0);
+    a.add_imm(true, 3, SP, 16, false); // where the call site keeps the address to go on at
     a.ldr_uimm(T5, RT_REG, OFF_FN_FINISH, 8);
     a.blr(T5);
     a.mov_reg(false, RC_REG, 0);

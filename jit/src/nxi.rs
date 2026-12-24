@@ -1,11 +1,11 @@
 //! Layout of a linked image (`.nxi`), written by `bg3-link` and loaded by the console engine (`rt/`).
 //!
-//! `Header`, then `fn_count` × `FnEntry`, `reloc_count` × `Reloc`, `import_count` × `Import`, then the code at the next
+//! `Header`, then `fn_count` × `FnEntry`, `reloc_count` × `Reloc`, `import_count` × `Import`, `pad_count` × `Pad`, then the code at the next
 //! 64 KiB boundary. Every branch inside the code is already linked. The code starts with `TRAMP_SIZE` bytes for the
 //! engine's trampolines and `LATE_SLOTS` × `SLOT_SIZE` bytes for host functions registered at run time.
 
 pub const MAGIC: [u8; 8] = *b"BG3NXI\0\0";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const TRAMP_SIZE: usize = 0x1_0000;
 pub const LATE_SLOTS: usize = 2048;
 /// Room for one import stub.
@@ -27,7 +27,7 @@ pub struct Header {
     pub code_size: u64,
     /// Memory span of the main executable, to reject an image made from another version of the game.
     pub main_span: u64,
-    pub reserved: u64,
+    pub pad_count: u64,
 }
 
 /// A translated function. `tag` is one of `abi::TAG_*`.
@@ -56,3 +56,16 @@ pub struct Import {
     pub off: u32,
     pub reserved: u32,
 }
+
+/// An exception handler (`abi::LandingPad`), sorted by address. Addresses are relative to `PAD_BASE`.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct Pad {
+    pub va: u32,
+    pub lo: u32,
+    pub hi: u32,
+    /// The code's offset, and in its low two bits the tag, or `PAD_INSIDE`.
+    pub off: u32,
+}
+pub const PAD_BASE: u64 = 0x1_4000_0000;
+pub const PAD_INSIDE: u32 = 3;

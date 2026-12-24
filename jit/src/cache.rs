@@ -71,10 +71,13 @@ impl Drop for MmapReadOnly {
 }
 
 pub const CACHE_MAGIC: &[u8; 8] = b"BG3JIT01";
-pub const CACHE_VERSION: u32 = 16; // 16: the lookup table size, which translated code has built in, doubled
+pub const CACHE_VERSION: u32 = 17; // 17: exception handlers. 16: the lookup table size, which translated code has built in, doubled
 pub const RECORD_MAGIC: u32 = 0x5245_4332; // "REC2"
 
 pub const FLAG_EH: u32 = 4;
+/// Not code but an exception handler: the function's first address and its end, then the offset in that function's code,
+/// or `u32::MAX` if the handler has a record of its own as well.
+pub const FLAG_PAD: u32 = 16;
 pub const FLAG_DYNAREC: u32 = 8;
 
 #[cfg(target_os = "android")]
@@ -108,6 +111,14 @@ pub fn write_header(w: &mut impl Write, pe_size: u64) -> std::io::Result<()> {
     hdr[12..16].copy_from_slice(&(HELPER_COUNT as u32).to_le_bytes());
     hdr[16..24].copy_from_slice(&pe_size.to_le_bytes());
     w.write_all(&hdr)
+}
+
+pub fn write_pad(w: &mut impl Write, pad: u64, lo: u64, hi: u64, off: Option<u32>) -> std::io::Result<()> {
+    let mut bytes = Vec::with_capacity(20);
+    bytes.extend_from_slice(&lo.to_le_bytes());
+    bytes.extend_from_slice(&hi.to_le_bytes());
+    bytes.extend_from_slice(&off.unwrap_or(u32::MAX).to_le_bytes());
+    write_record(w, pad, FLAG_PAD, &CompiledCode { pads: Vec::new(), bytes, relocs: Vec::new(), direct_branches: Vec::new() })
 }
 
 pub fn write_record(

@@ -381,6 +381,10 @@ fn engine() -> &'static JitEngine {
 }
 
 #[inline(always)]
+/// Exception handlers are only known to the console's engine; here, any address can be translated when it is reached.
+pub(crate) fn landing_pad(_: u64) -> Option<abi::LandingPad> {
+    None
+}
 pub(crate) fn nt_fast_lookup_global(entry: u64) -> Option<(SeNtFn64, usize)> {
     engine().nt_fast_lookup(entry)
 }

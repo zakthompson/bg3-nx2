@@ -565,6 +565,8 @@ fn compute_live_flags(
 /// eligible for direct PC-relative `BL`/`B` call chaining before pages are sealed `RX`.
 #[derive(Clone, Debug)]
 pub struct CompiledCode {
+    /// Exception handlers inside the code: the game's address and the offset.
+    pub pads: Vec<(u64, u32)>,
     pub bytes: Vec<u8>,
     pub relocs: Vec<(u32, u16)>,
     pub direct_branches: Vec<(u32, u64, bool)>,
@@ -4023,5 +4025,5 @@ pub fn compile_function_for_isa(
         .map(|(off, uref)| (off, ctx.func.params.user_named_funcs()[uref].index as u16))
         .collect();
 
-    Ok(CompiledCode { bytes, relocs, direct_branches: Vec::new() })
+    Ok(CompiledCode { pads: Vec::new(), bytes, relocs, direct_branches: Vec::new() })
 }

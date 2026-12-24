@@ -2,7 +2,16 @@
 
 Tests waiting for a person at the console, to run in one sitting. Start each from hbmenu in title takeover (hold R).
 
-Nothing is waiting.
+## Q-3: the game's first run
+Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`). If it says that the address is taken, close it and
+start it again; that is a matter of luck for now.
+
+- Expected at best: the NVIDIA logo, then the loading screen with "Generating shader cache" and a percentage. It has never
+  run on the console, so a black screen or a crash is just as useful.
+- Let it run for 5 minutes, or until it crashes. If the menu appears, try the buttons and listen for sound.
+- Close it with HOME, then X. Turn FTP back on; the log and a picture of the screen every 10 s are in
+  `sdmc:/bg3-nx2/logs` (`tools/console.py logs <folder>` fetches them).
+- Worth noting: how far it got, the percentage after 5 minutes, whether sound played, how hot it got.
 
 # Done
 
