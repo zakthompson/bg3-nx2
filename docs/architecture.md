@@ -77,6 +77,14 @@ card. It gives memory back when little is free. What it does is in the console's
 `BG3_CARD_MBPS=90 tools/run_mac.sh 100` imitates an SD card of that speed. The first menu then appears after about 40 s, and
 after more than 60 s without the cache (`BG3_CACHE_MB=0`).
 
+### Worker threads
+
+The game makes one worker thread for urgent work and one for the rest on fewer than 8 cores, four of each on 8, six from 10
+on. The console has 6 cores for games, but the game is told 8, as on a Steam Deck: the first menu then appears after about
+35 s instead of more than 55 s (on the Mac, with the imitated SD card). `BG3_CPUS` changes the number. Thread priorities
+stay off, as on Linux without special rights. The console's are strict: a thread that spins for a lock would keep a less
+important one from ever letting go of it.
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore

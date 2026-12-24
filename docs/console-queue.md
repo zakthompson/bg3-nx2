@@ -16,6 +16,10 @@ start it again; that is a matter of luck for now.
   `sdmc:/bg3-nx2/logs` (`tools/console.py logs <folder>` fetches them).
 - Worth noting: how far it got, the percentage after 5 minutes, whether sound played, how hot it got.
 
+If there is time for a second and third start, compare numbers of worker threads: put a file `settings.txt` with the line
+`BG3_CPUS=6` or `BG3_CPUS=10` in `sdmc:/bg3-nx2`. Without the file it is 8. The log says which settings were read. Copy
+`logs/bg3.txt` somewhere else between starts, as each start writes it anew.
+
 # Done
 
 ## Q-2: probe 2 (2026-12-24)

@@ -39,4 +39,5 @@ uint64_t os_realtime_ns(void); // since 1970
 // ---- Other
 void os_random(void *out, size_t size);
 int os_cpu_count(void);
+int bg3_cpus_for_game(void); // what the game is told
 #endif

@@ -50,7 +50,11 @@ void bg3_list_threads(void) {
         Thread *t = i < 0 ? &g_main : g_threads[i];
         if (!t || !t->ts) continue;
         const char *import = bg3_tramp_name(t->ts->cpu.rip);
-        fprintf(stderr, "[threads] %-16s %6d  last call out %s\n", t->name, t->tid, import ? import : "unknown");
+        const uint64_t *low = (const uint64_t *)((uintptr_t)t->ts->stack_mem + 4096); // after the guard page
+        size_t size = t->ts->stack_size - 4096, unused = 0;
+        while (unused < size / 8 && !low[unused]) unused++;
+        fprintf(stderr, "[threads] %-16s %6d  stack %zu of %zu KiB used, last call out %s\n", t->name, t->tid,
+                (size - unused * 8) >> 10, size >> 10, import ? import : "unknown");
         bg3_print_stack(t->ts, t->ts->cpu.r[R_RSP]);
     }
 }
@@ -215,11 +219,23 @@ static int32_t s_attr_setstack(SeCpu *c) { ARG(Attr *, 0)->stack = SYSV_ARG1(c);
 static int32_t s_attr_getstack(SeCpu *c) { *ARG(uint64_t *, 1) = ARG(Attr *, 0)->stack; return sysv_ret(c, 0); }
 static int32_t s_attr_setdetach(SeCpu *c) { ARG(Attr *, 0)->detached = (int)SYSV_ARG1(c); return sysv_ret(c, 0); }
 static int32_t s_attr_getdetach(SeCpu *c) { *ARG(int *, 1) = ARG(Attr *, 0)->detached; return sysv_ret(c, 0); }
+// With fewer than 8 cores the game makes one worker thread for urgent work and one for the rest, with 8 or 9 four of each,
+// from 10 on six. Four suit the console's 6 cores better than one: loading takes little more than half the time. It is also
+// what the game does on a Steam Deck.
+int bg3_cpus_for_game(void) {
+    static int n;
+    if (!n) {
+        const char *e = getenv("BG3_CPUS");
+        int have = os_cpu_count(), want = e ? atoi(e) : have < 8 ? 8 : have;
+        n = want < 1 ? 1 : want > 63 ? 63 : want;
+    }
+    return n;
+}
 static int32_t s_getaffinity(SeCpu *c) {
     size_t n = SYSV_ARG1(c);
     uint64_t *set = ARG(uint64_t *, 2);
     memset(set, 0, n);
-    if (n >= 8) set[0] = (1ull << os_cpu_count()) - 1;
+    if (n >= 8) set[0] = (1ull << bg3_cpus_for_game()) - 1;
     return sysv_ret(c, 0);
 }
 

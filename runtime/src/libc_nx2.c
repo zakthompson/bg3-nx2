@@ -181,7 +181,7 @@ static int32_t s_sysconf(SeCpu *c) {
     case 4: return sysv_ret(c, 768);                       // open files
     case 30: return sysv_ret(c, 4096);                     // page size
     case 75: return sysv_ret(c, 16384);                    // smallest stack
-    case 83: case 84: return sysv_ret(c, (uint64_t)os_cpu_count());
+    case 83: case 84: return sysv_ret(c, (uint64_t)bg3_cpus_for_game());
     case 85: return sysv_ret(c, os_total_memory() / 4096);
     case 86: return sysv_ret(c, os_free_memory() / 4096);
     case 190: return sysv_ret(c, 64);                      // cache line

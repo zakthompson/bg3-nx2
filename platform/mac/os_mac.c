@@ -92,7 +92,4 @@ void os_sleep_ns(uint64_t ns) {
 uint64_t os_monotonic_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 uint64_t os_realtime_ns(void) { return clock_gettime_nsec_np(CLOCK_REALTIME); }
 void os_random(void *out, size_t size) { arc4random_buf(out, size); }
-int os_cpu_count(void) {
-    const char *e = getenv("BG3_CPUS");
-    return e ? atoi(e) : 7;
-}
+int os_cpu_count(void) { return 6; } // as many as the console has

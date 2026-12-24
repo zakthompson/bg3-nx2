@@ -47,6 +47,21 @@ void abort(void) {
     __builtin_trap(); // to the above
 }
 
+// Lines like BG3_CPUS=8 in settings.txt become environment variables, for experiments without a new build.
+static void read_settings(void) {
+    FILE *f = fopen(ROOT "/settings.txt", "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *value = strchr(line, '=');
+        if (line[0] == '#' || !value || value == line) continue;
+        *value++ = 0;
+        setenv(line, value, 1);
+        fprintf(stderr, "[main] setting %s=%s\n", line, value);
+    }
+    fclose(f);
+}
 int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
@@ -55,6 +70,7 @@ int main(void) {
     if (!freopen(ROOT "/logs/bg3.txt", "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
+    read_settings();
     // The game's allocator. It asks for memory 1 GB at a time, which here is taken at once and in full; so 64 MB (in KB).
     // It also hands back what it doesn't use, which the system can't take in pieces; so not that (-1).
     setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);
