@@ -162,6 +162,7 @@ fn every_address_form() {
 /// A `switch` in a loop, with its base address set outside. All of it must become one translated function.
 #[test]
 fn a_switch() {
+    if std::env::var_os("SE64_JIT_NO_DYNAREC").is_some() { return; } // it is about how the dynarec does them
     let _g = LOCK.lock().unwrap();
     let mut mem = vec![0xCCu8; 0x1200];
     let mut put = |at: usize, b: &[u8]| mem[at..at + b.len()].copy_from_slice(b);
@@ -493,5 +494,73 @@ fn extensions_shifts_and_constant_stores() {
         (s.r[1], s.r[7]) = (0x1000 + 4 + 5, 24);
         c.run(fs + i, &mut s);
         assert_eq!(s.r[2], want, "fs access {i}");
+    }
+}
+
+#[test]
+fn float_to_integer() {
+    let _g = LOCK.lock().unwrap();
+    // cvt(t)ss2si / cvt(t)sd2si to rdx or edx from xmm1, after a compare whose result is read afterwards.
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for dbl in [false, true] {
+        for wide in [false, true] {
+            for trunc in [false, true] {
+                for flags in [false, true] {
+                    let mut b = if flags { vec![0x48, 0x39, 0xF9] } else { vec![] }; // cmp rcx, rdi
+                    b.push(if dbl { 0xF2 } else { 0xF3 });
+                    if wide { b.push(0x48); }
+                    b.extend_from_slice(&[0x0F, if trunc { 0x2C } else { 0x2D }, 0xD1]);
+                    if flags { b.extend_from_slice(&[0x41, 0x0F, 0x92, 0xC0]); } // setb r8b
+                    code.push(b);
+                    info.push((dbl, wide, trunc, flags));
+                }
+            }
+        }
+    }
+    let n = code.len();
+    code.push(vec![0xF3, 0x0F, 0x5B, 0xC1]); // cvttps2dq xmm0, xmm1
+    code.push(vec![0x66, 0x0F, 0x5B, 0xC1]); // cvtps2dq xmm0, xmm1
+    code.push(vec![0xF3, 0x0F, 0x5B, 0xC9]); // cvttps2dq xmm1, xmm1
+    // The usual conversion to u64: rdx = v - 2^63 as i64, rax = v as i64, rdx = rax | (rdx & (rax >> 63)). xmm2 = 2^63.
+    code.push(vec![0xF3, 0x48, 0x0F, 0x2C, 0xC1, 0xF3, 0x0F, 0x5C, 0xCA, 0xF3, 0x48, 0x0F, 0x2C, 0xD1,
+        0x48, 0x89, 0xC1, 0x48, 0xC1, 0xF9, 0x3F, 0x48, 0x21, 0xCA, 0x48, 0x09, 0xC2]);
+    let mut c = Code::new(&code);
+    let two = |e: i32| 2f64.powi(e);
+    let vals = [0.0, -0.0, 0.5, 1.5, 2.5, -0.5, -1.5, -2.7, 3.99, 1e6, 2147483646.5, 2147483647.0, 2147483647.4, 2147483647.5, 2147483647.9,
+        two(31), -two(31), -two(31) - 0.5, -two(31) - 1.0, two(32), 1e15, two(62), two(63), -two(63), two(64), 1e30, -1e30, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+    // Rust's `as` cuts off and saturates, so check the range first.
+    let int = |v: f64, wide: bool, trunc: bool| {
+        let r = if trunc { v.trunc() } else { v.round_ties_even() };
+        let lim = if wide { two(63) } else { two(31) };
+        let fits = r >= -lim && r < lim;
+        if wide { if fits { r as i64 as u64 } else { 1 << 63 } } else if fits { r as i32 as u32 as u64 } else { 1 << 31 }
+    };
+    for v in vals {
+        for (i, &(dbl, wide, trunc, flags)) in info.iter().enumerate() {
+            let v = if dbl { v } else { v as f32 as f64 };
+            for (a, b) in [(1u64, 2u64), (2, 1)] {
+                let mut s = cpu();
+                (s.r[1], s.r[7]) = (a, b);
+                s.xmm[1] = if dbl { bytes(&[v, 0.0]) } else { bytes(&[v as f32, 0.0, 0.0, 0.0]) };
+                c.run(i, &mut s);
+                assert_eq!(s.r[2], int(v, wide, trunc), "{v} {:?}", info[i]);
+                if flags { assert_eq!(s.r[8], (a < b) as u64, "flags lost: {:?}", info[i]); }
+            }
+        }
+        let f = v as f32;
+        for (k, trunc, reg) in [(0, true, 0), (1, false, 0), (2, true, 1)] {
+            let mut s = cpu();
+            s.xmm[1] = bytes(&[f, 1.5, -f, 7.0]);
+            c.run(n + k, &mut s);
+            let want = [f, 1.5, -f, 7.0].map(|x| int(x as f64, false, trunc) as u32);
+            assert_eq!(s.xmm[reg], bytes(&want), "{f} vector {k}");
+        }
+        if v > -1.0 && f < two(64) as f32 {
+            let mut s = cpu();
+            s.xmm[1] = bytes(&[f, 0.0, 0.0, 0.0]);
+            s.xmm[2] = bytes(&[two(63) as f32, 0.0, 0.0, 0.0]);
+            c.run(n + 3, &mut s);
+            assert_eq!(s.r[2], f as u64, "{f} to u64");
+        }
     }
 }

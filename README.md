@@ -23,7 +23,7 @@ translator and most of the runtime are that project's work.
 | Part | State |
 |---|---|
 | Console checks: running translated code, memory, Vulkan, SD card | Passed on a real console |
-| Translating the game | All 376,281 functions and 215,662 C++ exception handlers; 98 functions contain an instruction that isn't supported |
+| Translating the game | All 376,281 functions and 215,662 C++ exception handlers; the only unsupported instructions are AVX/BMI variants, which the runtime doesn't offer to the game |
 | Running the game's code in the Mac test harness | Reaches the first menu screen, with sound and controller; 60 fps while loading, about 39 on that screen (limited by the Mac's GPU) |
 | Console program | Builds; the game hasn't been run with it yet |
 | Gameplay | Not yet |

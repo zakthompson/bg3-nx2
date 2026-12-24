@@ -946,6 +946,10 @@ impl Arm64Asm {
     #[inline] pub fn fcmgt_2d(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x6EE0_E400 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn fcmeq_2d(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x4E60_E400 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn fcmge_2d(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x6E60_E400 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
+    /// Takes the bits of `vn` where `vm` has zeros; the others keep the value of `vd`.
+    #[inline] pub fn bif_v(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x6EE0_1C00 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
+    /// Each 32-bit lane = `top << 24`.
+    #[inline] pub fn movi_4s_top(&mut self, vd: u32, top: u8) { self.emit(0x4F00_6400 | ((top as u32 >> 5) << 16) | ((top as u32 & 31) << 5) | (vd & 31)); }
     #[inline] pub fn bsl_v(&mut self, vd: u32, vn: u32, vm: u32) { self.emit(0x6E60_1C00 | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn not_v(&mut self, vd: u32, vn: u32) { self.emit(0x6E20_5800 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn ext_16b(&mut self, vd: u32, vn: u32, vm: u32, imm4: u32) { self.emit(0x6E00_0000 | ((vm & 31) << 16) | ((imm4 & 15) << 11) | ((vn & 31) << 5) | (vd & 31)); }

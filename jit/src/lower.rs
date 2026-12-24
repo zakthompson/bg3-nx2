@@ -1021,6 +1021,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             });
         }
         let mut addr = acc.unwrap();
+        if [base, ins.memory_index()].iter().any(|&r| r != Register::RIP && gpr_info(r).is_some_and(|(_, w, _)| w == 4)) {
+            addr = self.b.ins().band_imm(addr, 0xFFFF_FFFF); // with 32-bit registers the whole sum has 32 bits
+        }
         if ins.segment_prefix() == Register::GS {
             let gs = self.b.ins().load(types::I64, mf_trusted(), self.cpu, 464);
             addr = self.b.ins().iadd(addr, gs);
@@ -1848,6 +1851,16 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         } else {
             self.b.ins().store(mf_xmm(), val, self.cpu, Self::xmm_offset(idx));
         }
+    }
+
+    /// Cuts off the fraction. What doesn't fit, NaN too, gives the smallest integer as on x86; saturating isn't enough.
+    fn float_to_int(&mut self, ty: types::Type, v: Value) -> Value {
+        let limit = 2f64.powi(ty.bits() as i32 - 1);
+        let limit = if self.b.func.dfg.value_type(v) == types::F64 { self.b.ins().f64const(limit) } else { self.b.ins().f32const(limit as f32) };
+        let fits = self.b.ins().fcmp(FloatCC::LessThan, v, limit);
+        let int = self.b.ins().fcvt_to_sint_sat(ty, v);
+        let smallest = self.b.ins().iconst(ty, if ty == types::I64 { i64::MIN } else { 1 << 31 });
+        self.b.ins().select(fits, int, smallest)
     }
 
     pub(crate) fn read_xmm_f32(&mut self, idx: usize) -> Value {
@@ -3250,9 +3263,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let fv = if is_round { self.b.ins().nearest(fv) } else { fv };
                 let dw = self.op_size(ins, 0);
                 let iv = if dw == 8 {
-                    self.b.ins().fcvt_to_sint_sat(types::I64, fv)
+                    self.float_to_int(types::I64, fv)
                 } else {
-                    let i32v = self.b.ins().fcvt_to_sint_sat(types::I32, fv);
+                    let i32v = self.float_to_int(types::I32, fv);
                     self.b.ins().uextend(types::I64, i32v)
                 };
                 self.write_op(ins, 0, iv, dw);
@@ -3453,7 +3466,14 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 } else {
                     let sv = self.load_xmm_v128(ins, 1, types::F32X4);
                     let sv2 = if m == Mnemonic::Cvtps2dq { self.b.ins().nearest(sv) } else { sv };
-                    let iv = self.b.ins().fcvt_to_sint_sat(types::I32X4, sv2);
+                    let lanes = [0u8, 1, 2, 3].map(|i| {
+                        let f = self.b.ins().extractlane(sv2, i);
+                        self.float_to_int(types::I32, f)
+                    });
+                    let mut iv = self.b.ins().splat(types::I32X4, lanes[0]);
+                    for i in 1..4u8 {
+                        iv = self.b.ins().insertlane(iv, lanes[i as usize], i);
+                    }
                     self.write_xmm(d_idx, iv);
                 }
                 return Ok(false);
@@ -3754,8 +3774,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 } else {
                     (d0, d1)
                 };
-                let i0 = self.b.ins().fcvt_to_sint_sat(types::I32, d0);
-                let i1 = self.b.ins().fcvt_to_sint_sat(types::I32, d1);
+                let i0 = self.float_to_int(types::I32, d0);
+                let i1 = self.float_to_int(types::I32, d1);
                 let v0 = self.b.ins().scalar_to_vector(types::I32X4, i0);
                 let v = self.b.ins().insertlane(v0, i1, 1);
                 self.write_xmm(xmm_index(ins.op0_register()).unwrap(), v);

@@ -2854,6 +2854,14 @@ impl<'a> DynarecCompiler<'a> {
         x.mov_v(dst, VT1);
     }
 
+    /// For conversions to i32: ones in the lanes of VT1 where `src` is below 2^31 (and not NaN), and the smallest i32 in
+    /// all lanes of VT2, which is x86's answer for the others.
+    fn emit_fits_4s(&mut self, src: u32) {
+        self.a.movi_4s_top(VT1, 0x4F);
+        self.a.fcmgt_4s(VT1, VT1, src);
+        self.a.movi_4s_top(VT2, 0x80);
+    }
+
     fn emit_sse(&mut self, ins: &Instruction, m: Mnemonic) {
         match m {
             Mnemonic::Movaps
@@ -3110,10 +3118,31 @@ impl<'a> DynarecCompiler<'a> {
                 let dw = op_byte_size(ins, 0);
                 let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
                 let src = self.read_xmm_fast(ins, 1, if dbl { 8 } else { 4 }, VT0);
+                // What doesn't fit gives the smallest integer on x86, NaN too. ARM only agrees for negative numbers.
+                // Conversions to u64 rely on it. MI: less than the limit, and not NaN.
+                let keep_flags = self.live_flags.get(&ins.ip()).is_none_or(|&f| f != 0);
+                if keep_flags {
+                    self.a.mrs_nzcv(T2);
+                }
+                let limit = match (dbl, dw == 8) {
+                    (false, false) => 0x4F00_0000,
+                    (false, true) => 0x5F00_0000,
+                    (true, true) => 0x43E0_0000_0000_0000,
+                    (true, false) if trunc => 0x41E0_0000_0000_0000,
+                    (true, false) => 0x41DF_FFFF_FFE0_0000, // 2^31 - 0.5, which rounds up
+                };
+                self.a.mov_imm64(T0, limit);
+                self.a.fmov_to_v(dbl, VT1, T0);
+                self.a.fcmp_sc(dbl, src, VT1);
                 if trunc {
-                    self.a.fcvtzs_sc(dw == 8, dbl, didx as u32, src);
+                    self.a.fcvtzs_sc(dw == 8, dbl, T0, src);
                 } else {
-                    self.a.fcvtns_sc(dw == 8, dbl, didx as u32, src);
+                    self.a.fcvtns_sc(dw == 8, dbl, T0, src);
+                }
+                self.a.movz(dw == 8, T1, 0x8000, if dw == 8 { 48 } else { 16 });
+                self.a.csel(dw == 8, didx as u32, T0, T1, Cond::Mi);
+                if keep_flags {
+                    self.a.msr_nzcv(T2);
                 }
             }
             Mnemonic::Cvtdq2ps => {
@@ -3124,12 +3153,16 @@ impl<'a> DynarecCompiler<'a> {
             Mnemonic::Cvttps2dq => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.emit_fits_4s(src);
                 self.a.fcvtzs_4s(dst, src);
+                self.a.bif_v(dst, VT2, VT1);
             }
             Mnemonic::Cvtps2dq => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.emit_fits_4s(src);
                 self.a.fcvtns_4s(dst, src);
+                self.a.bif_v(dst, VT2, VT1);
             }
             Mnemonic::Cvtps2pd => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;

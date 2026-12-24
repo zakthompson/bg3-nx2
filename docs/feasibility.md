@@ -44,9 +44,9 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 
 ## Translating the game (2026-12-24, on the Mac)
 - **Upstream's translator handles the whole game:** 375,599 of 375,599 functions in under a minute with 3 jobs; 270 MiB
-  of ARM64 code. 98 functions contain an instruction it only traps on. 51 have names: AVX/AVX2 variants
-  of the audio and physics code, chosen by CPUID, and `_start`. Of the 47 without names, 28 use AVX and 2 use MULX. The
-  other 17 are not explained yet; some use LZCNT/SHLX. The runtime must not report AVX or BMI2.
+  of ARM64 code. It traps on 2,412 instructions (`NINAH_JIT_VERBOSE=1` lists them): all AVX/AVX2/FMA or
+  BMI1/BMI2, except the `hlt` at the end of `_start`, which is never reached. Our CPUID reports none of those features,
+  and must not. A trap names the address, so a variant chosen some other way would show up in the log.
 - **It runs correctly on Apple Silicon**, so translated code can be tested here without the console: `tools/test_jit.sh`.
 - **Speed against native, Apple Silicon** (`tools/cpubench/run.sh`, same C source, same results):
 
@@ -56,7 +56,7 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   | Indirect calls | 1.51x | 1.46x |
   | Memory bound | 0.96x | 0.98x |
   | Hash map | 1.76x | 1.79x |
-  | Small direct calls | 2.75x | 2.97x |
+  | Small direct calls | 2.75x | 2.48x |
 
   Differences below about 10% are noise (the second run shared the Mac with the tests). These are small synthetic
   loops on a different CPU, so they rank problems; they do not predict the game's frame rate.
@@ -64,11 +64,12 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   next instruction; the indirect-call table is twice as big (10,587 functions would have gone through a global lock on
   every indirect call, now 137). Fixed: loads with a displacement of 16 MB or more read the wrong address. This game
   version has no such load.
-- **Next target:** the call and return sequence, about 9 extra instructions per call.
+- **Float to integer:** values that don't fit, and NaN, now give the smallest integer as on x86. ARM saturates, which broke
+  the usual conversion to u64 for large values.
+- **Next target:** indirect calls, about 18 instructions each.
 
 ## Open
 - CPU cost of translated code at 1.1 GHz on the console (PLAN.md Gate A). The largest risk to the project.
 - Translated code expects the game image at the fixed address 0x140000000. The console randomises its layout, so that
   range can be taken on some launches. Needs a check at start-up and a fallback.
-- 17 functions with an unsupported instruction that is not yet identified: which one, and does the game call them?
 - GPU clock on battery.
