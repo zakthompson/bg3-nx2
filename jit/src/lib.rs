@@ -10,6 +10,7 @@ pub mod cpu;
 pub mod decoder;
 pub mod div_mul;
 pub mod jump_tables;
+pub mod lanes;
 pub mod lower;
 pub mod lower_ext;
 pub mod memory;

@@ -10,19 +10,20 @@ const RET: u64 = 0xDEAD_C0DE_0000_0001;
 const SLOT: usize = 64;
 
 /// Translated snippets, one per 64-byte slot, each followed by `ret`.
-struct Code { mem: Vec<u8>, n: usize, stack: Vec<u64>, cranelift: bool }
+struct Code { mem: Vec<u8>, n: usize, slot: usize, stack: Vec<u64>, cranelift: bool }
 impl Code {
-    fn new(snippets: &[Vec<u8>]) -> Self {
-        let mut mem = vec![0x90u8; 0x1000 + (snippets.len() + 1) * SLOT];
+    fn new(snippets: &[Vec<u8>]) -> Self { Self::with_slot(snippets, SLOT) }
+    fn with_slot(snippets: &[Vec<u8>], slot: usize) -> Self {
+        let mut mem = vec![0x90u8; 0x1000 + (snippets.len() + 1) * slot];
         for (i, s) in snippets.iter().enumerate() {
-            assert!(s.len() < SLOT);
-            let o = 0x1000 + i * SLOT;
+            assert!(s.len() < slot);
+            let o = 0x1000 + i * slot;
             mem[o..o + s.len()].copy_from_slice(s);
             mem[o + s.len()] = 0xC3;
         }
         let base = mem.as_ptr() as u64;
         unsafe { w64_jit_init(base, mem.as_ptr(), mem.len(), core::ptr::null()); }
-        Self { mem, n: snippets.len(), stack: vec![0; 512], cranelift: false }
+        Self { mem, n: snippets.len(), slot, stack: vec![0; 512], cranelift: false }
     }
     fn run(&mut self, i: usize, cpu: &mut SeCpu) {
         assert_eq!(self.result(i, cpu), SE_OK, "snippet {i}");
@@ -30,7 +31,7 @@ impl Code {
     }
     fn result(&mut self, i: usize, cpu: &mut SeCpu) -> i32 {
         assert!(i < self.n);
-        let va = self.mem.as_ptr() as u64 + 0x1000 + (i * SLOT) as u64;
+        let va = self.mem.as_ptr() as u64 + 0x1000 + (i * self.slot) as u64;
         let pe = unsafe { decoder::MappedPe::from_memory(self.mem.as_ptr() as u64, self.mem.as_ptr(), self.mem.len()) };
         let d = decoder::decode_function(&pe, va, 0).unwrap();
         assert!(self.cranelift || arm64_dynarec::try_compile_dynarec(Some(&pe), &d, false).unwrap().is_some(), "snippet {i} is not handled by the dynarec");
@@ -591,4 +592,113 @@ fn x87_as_the_game_uses_it() {
             assert_eq!(got.to_bits(), want.to_bits(), "case {i}: {a} {b}");
         }
     }
+}
+
+/// Random programs must return the same and leave the same memory whether or not unread lanes are left out. At a
+/// function's end XMM0-3 count as read.
+#[test]
+fn unread_lanes_make_no_difference() {
+    if std::env::var_os("SE64_JIT_NO_DYNAREC").is_some() { return } // only the main generator leaves them out
+    let _g = LOCK.lock().unwrap();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 20) % n };
+    // Prefix (0: none), opcode after 0F, whether an immediate follows, whether it takes a register only (1), memory only (2)
+    const OPS: &[(u8, &[u8], bool, u8)] = &[
+        (0xF3, &[0x58], false, 0), (0xF3, &[0x59], false, 0), (0xF3, &[0x5C], false, 0), (0xF3, &[0x5E], false, 0), (0xF3, &[0x5D], false, 0),
+        (0xF3, &[0x5F], false, 0), (0xF3, &[0x51], false, 0), (0xF3, &[0x10], false, 0), (0xF3, &[0x10], false, 2), (0xF3, &[0x11], false, 2),
+        (0xF3, &[0x5A], false, 0), (0xF3, &[0x2A], false, 0), (0xF3, &[0x2C], false, 1), (0xF3, &[0xC2], true, 0), (0xF3, &[0x12], false, 0),
+        (0xF3, &[0x16], false, 0), (0xF3, &[0x7E], false, 0), (0xF3, &[0x5B], false, 0),
+        (0xF2, &[0x58], false, 0), (0xF2, &[0x59], false, 0), (0xF2, &[0x5C], false, 0), (0xF2, &[0x5E], false, 0), (0xF2, &[0x5D], false, 0),
+        (0xF2, &[0x51], false, 0), (0xF2, &[0x10], false, 0), (0xF2, &[0x11], false, 2), (0xF2, &[0x5A], false, 0), (0xF2, &[0x2A], false, 0),
+        (0xF2, &[0xC2], true, 0), (0xF2, &[0x2C], false, 1),
+        (0, &[0x58], false, 0), (0, &[0x59], false, 0), (0, &[0x5C], false, 0), (0, &[0x5D], false, 0), (0, &[0x5F], false, 0),
+        (0, &[0x54], false, 0), (0, &[0x55], false, 0), (0, &[0x56], false, 0), (0, &[0x57], false, 0), (0, &[0x28], false, 0),
+        (0, &[0x28], false, 2), (0, &[0x29], false, 2), (0, &[0x10], false, 0), (0, &[0x11], false, 2), (0, &[0xC6], true, 0), (0, &[0xC6], true, 1),
+        (0, &[0x14], false, 0), (0, &[0x15], false, 0), (0, &[0x12], false, 0), (0, &[0x16], false, 0), (0, &[0x13], false, 2),
+        (0, &[0x17], false, 2), (0, &[0x5B], false, 0), (0, &[0xC2], true, 0),
+        (0x66, &[0x58], false, 0), (0x66, &[0x59], false, 0), (0x66, &[0x5C], false, 0), (0x66, &[0x57], false, 0), (0x66, &[0xEF], false, 0),
+        (0x66, &[0xDB], false, 0), (0x66, &[0x70], true, 0), (0x66, &[0x14], false, 0), (0x66, &[0x15], false, 0), (0x66, &[0x62], false, 0),
+        (0x66, &[0x6A], false, 0), (0x66, &[0x6C], false, 0), (0x66, &[0x6D], false, 0), (0x66, &[0x6E], false, 0), (0x66, &[0x7E], false, 0),
+        (0x66, &[0xD6], false, 2), (0x66, &[0xFE], false, 0), (0x66, &[0x76], false, 0), (0x66, &[0x61], false, 0), (0x66, &[0xD4], false, 0),
+        (0x66, &[0x12], false, 2), (0x66, &[0x3A, 0x0A], true, 0), (0x66, &[0x3A, 0x0B], true, 0), (0x66, &[0x3A, 0x21], true, 0), (0x66, &[0x38, 0x14], false, 0),
+    ];
+    // Loads that clear, shuffles and arithmetic are where it matters, so they get half of the places.
+    let often: Vec<_> = OPS.iter().filter(|o| matches!((o.0, o.1[0], o.3), (0xF3, 0x10, 2) | (0xF3, 0x58 | 0x51 | 0x12 | 0x16 | 0x7E, _)
+        | (0xF2, 0x58, _) | (0, 0xC6 | 0x14 | 0x16 | 0x12, 0) | (0x66, 0x70 | 0x62 | 0x6C | 0xDB, _))).collect();
+    const SIZE: usize = 512;
+    // More of them, in a release build, after a change of the analysis: 20000 find any one wrong rule but the rarest.
+    let count = std::env::var("BG3_TEST_PROGRAMS").map_or(1500, |n| n.parse().unwrap());
+    let programs: Vec<Vec<u8>> = (0..count).map(|_| {
+        let wide = rnd(3) == 0; // all 16 registers, or a few that meet more often
+        let mut one = |b: &mut Vec<u8>| {
+            let (prefix, op, imm, kind) = if rnd(2) == 0 { *often[rnd(often.len() as u64) as usize] } else { OPS[rnd(OPS.len() as u64) as usize] };
+            let gpr = matches!((prefix, op[0]), (0xF2 | 0xF3, 0x2A) | (0x66, 0x6E | 0x7E));
+            let to_gpr = matches!((prefix, op[0]), (0xF2 | 0xF3, 0x2C));
+            let n = if wide { 16 } else { 5 };
+            let (r, m) = (if to_gpr { 0 } else { rnd(n) as u8 }, if gpr { 0 } else { rnd(n) as u8 });
+            let memory = !gpr && (kind == 2 || kind == 0 && rnd(4) == 0);
+            if prefix != 0 { b.push(prefix) }
+            let rex = 0x40 | (r >> 3) << 2 | if memory { 0 } else { m >> 3 };
+            if rex != 0x40 { b.push(rex) }
+            b.push(0x0F);
+            b.extend(op);
+            if memory { b.extend([0x47 | (r & 7) << 3, 16 * rnd(4) as u8]) } else { b.push(0xC0 | (r & 7) << 3 | m & 7) }
+            if imm { b.push(if op[0] == 0xC2 { rnd(8) as u8 } else if op.last() == Some(&0x0A) || op.last() == Some(&0x0B) { 8 | rnd(4) as u8 } else { rnd(256) as u8 }) }
+        };
+        let mut code = Vec::new();
+        for _ in 0..3 {
+            let top = code.len();
+            for _ in 0..3 {
+                one(&mut code);
+                one(&mut code);
+                // ucomiss xmm0, xmm1; ja over some
+                let mut skipped = Vec::new();
+                one(&mut skipped);
+                one(&mut skipped);
+                code.extend([0x0F, 0x2E, 0xC1, 0x77, skipped.len() as u8]);
+                code.extend(skipped);
+            }
+            // dec ecx; jg top
+            code.extend([0xFF, 0xC9, 0x0F, 0x8F]);
+            let back = top as i64 - (code.len() as i64 + 4);
+            code.extend((back as i32).to_le_bytes());
+        }
+        // Real functions leave most registers unread. movaps xmm, [rdi+...]
+        for r in 0..16u8 {
+            if rnd(3) != 0 {
+                if r > 7 { code.push(0x44) }
+                code.extend([0x0F, 0x28, 0x47 | (r & 7) << 3, 16 * rnd(4) as u8]);
+            }
+        }
+        code
+    }).collect();
+    #[repr(align(16))]
+    struct Memory([f32; 16]);
+    let run = |keep: bool| {
+        bg3jit::lanes::KEEP_ALL.store(keep, std::sync::atomic::Ordering::Relaxed);
+        let mut code = Code::with_slot(&programs, SIZE);
+        let out: Vec<_> = (0..programs.len()).map(|i| {
+            let mut c = cpu();
+            let mut mem = Memory(core::array::from_fn(|k| k as f32 * 1.25 - 7.5));
+            for r in 0..16 { c.xmm[r] = unsafe { core::mem::transmute_copy(&core::array::from_fn::<f32, 4, _>(|k| (r * 4 + k) as f32 * 0.75 - 11.0)) } }
+            c.r[7] = mem.0.as_mut_ptr() as u64;
+            c.r[0] = 5;
+            c.r[1] = 4;
+            code.run(i, &mut c);
+            let regs: Vec<[u8; 16]> = c.xmm[..4].iter().map(|x| unsafe { core::mem::transmute_copy(x) }).collect();
+            (regs, c.r[0], mem.0.map(f32::to_bits))
+        }).collect();
+        let pe = unsafe { decoder::MappedPe::from_memory(code.mem.as_ptr() as u64, code.mem.as_ptr(), code.mem.len()) };
+        let size: Vec<usize> = (0..programs.len()).map(|i| {
+            let d = decoder::decode_function(&pe, code.mem.as_ptr() as u64 + 0x1000 + (i * SIZE) as u64, 0).unwrap();
+            arm64_dynarec::try_compile_dynarec(Some(&pe), &d, false).unwrap().unwrap().bytes.len()
+        }).collect();
+        bg3jit::lanes::KEEP_ALL.store(false, std::sync::atomic::Ordering::Relaxed);
+        (out, size)
+    };
+    let ((kept, big), (left_out, small)) = (run(true), run(false));
+    for i in 0..programs.len() { assert_eq!(kept[i], left_out[i], "program {i}: {:02x?}", programs[i]) }
+    let shorter = big.iter().zip(&small).filter(|(b, s)| s < b).count();
+    println!("{shorter} of {} programs got shorter, {} to {} bytes", programs.len(), big.iter().sum::<usize>(), small.iter().sum::<usize>());
+    assert!(shorter > programs.len() / 2);
 }

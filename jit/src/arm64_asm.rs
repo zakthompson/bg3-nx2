@@ -882,6 +882,7 @@ impl Arm64Asm {
     #[inline] pub fn scvtf_sc(&mut self, sf64: bool, dbl: bool, vd: u32, rn: u32) { self.emit(((sf64 as u32) << 31) | 0x1E22_0000 | ((dbl as u32) << 22) | ((rn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn fcvtzs_sc(&mut self, sf64: bool, dbl: bool, rd: u32, vn: u32) { self.emit(((sf64 as u32) << 31) | 0x1E38_0000 | ((dbl as u32) << 22) | ((vn & 31) << 5) | (rd & 31)); }
     #[inline] pub fn fcvtns_sc(&mut self, sf64: bool, dbl: bool, rd: u32, vn: u32) { self.emit(((sf64 as u32) << 31) | 0x1E20_0000 | ((dbl as u32) << 22) | ((vn & 31) << 5) | (rd & 31)); }
+    #[inline] pub fn fmov_sc(&mut self, dbl: bool, vd: u32, vn: u32) { self.emit(0x1E20_4000 | ((dbl as u32) << 22) | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn fcvt_s_to_d(&mut self, vd: u32, vn: u32) { self.emit(0x1E22_C000 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn fcvt_d_to_s(&mut self, vd: u32, vn: u32) { self.emit(0x1E62_4000 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn frintn_sc(&mut self, dbl: bool, vd: u32, vn: u32) { self.emit(0x1E24_4000 | ((dbl as u32) << 22) | ((vn & 31) << 5) | (vd & 31)); }

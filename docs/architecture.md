@@ -40,6 +40,21 @@ adds the stronger ordering only to functions that use atomic instructions.
 The code expects the game at fixed addresses: `0x140000000` for `bg3`, `0x150000000` for `libOsiris` and `0x158000000`
 for `libBink2`.
 
+### The upper parts of XMM registers
+
+x86's scalar float instructions keep the upper part of their target; ARM64's clear it. Keeping it costs an extra
+instruction, on which every later use of the result has to wait. `jit/src/lanes.rs` finds out where that isn't needed:
+where nobody reads the upper part later, or where it is zero anyway. That removes 71 % of these instructions (150,000 to
+44,000). On an M4 the game's total load doesn't change measurably; the console hasn't been measured.
+
+It relies on the System V calling convention: nothing is passed in XMM8-15, nor returned in XMM4-15. `build_aot.sh`
+checks this and lists the functions that seem to deviate. For the current game these are 27 that read such a register
+on entry and 88 after a call. The callers of the 27 were checked: none passes anything there. Functions that read one
+after a call are translated without the assumption. After a game update, look at the list again if it has grown.
+
+The test `unread_lanes_make_no_difference` runs random programs with and without this. After changing the rules, run it
+with `BG3_TEST_PROGRAMS=150000` in a release build: a wrong rule for a single shuffle can take that many to show.
+
 ### Addresses that must be known in advance
 
 - **Functions:** from the exception tables' list of functions, symbols, relocations, and references found in the code.

@@ -595,6 +595,12 @@ fn main() {
     match compile_modules_aot(&modules, &output, use_aarch64, use_dynarec, jobs) {
         Ok(st) => {
             let total_ok = st.compiled_dynarec + st.compiled_cranelift;
+            let mut odd = std::mem::take(&mut *bg3jit::lanes::ODD.lock().unwrap());
+            odd.sort_unstable();
+            odd.dedup();
+            eprintln!("[bg3-aot] XMM registers outside the calling convention: {} functions read some on entry, {} after a call",
+                      odd.iter().filter(|o| !o.1).count(), odd.iter().filter(|o| o.1).count());
+            for (va, call, lanes) in odd.iter().take(400) { eprintln!("[bg3-aot]   0x{va:x} {} {lanes:016x}", if *call { "after a call" } else { "on entry" }) }
             let out_len = fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
             eprintln!(
                 "[bg3-aot] done in {:.1}s: modules={} compiled={}/{} (dynarec={}, cranelift={}, decode_skip={}, compile_skip={}, panics={}) code={:.1} MiB bundle={:.1} MiB -> {}",

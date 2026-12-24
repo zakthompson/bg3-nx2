@@ -30,6 +30,7 @@ use crate::arm64_asm::{Arm64Asm, Cond, FP, LR, SP, XZR};
 use crate::cpu::*;
 use crate::decoder::{DecodedFunction, MappedPe};
 const OFF_SWITCH_CASE: u32 = core::mem::offset_of!(crate::cpu::SeCpu, switch_case) as u32;
+use crate::lanes;
 use crate::lower::{compute_live_flags_detailed, gpr_info, xmm_index, CompiledCode};
 use crate::memory::{
     se_jit_dynarec_miss, se_jit_finish_dynarec_call, se_jit_lock_cmpxchg16b, se_jit_rep_string,
@@ -938,6 +939,7 @@ struct InlineLeaf {
     starts: Vec<u64>, // entry first, then sorted internal blocks
     instructions: std::collections::BTreeMap<u64, Instruction>,
     live_flags: HashMap<u64, u32>,
+    lanes: HashMap<u64, lanes::After>,
     blk_modes: HashMap<u64, FlagMode>,
 }
 
@@ -946,6 +948,9 @@ struct DynarecCompiler<'a> {
     pe: Option<&'a MappedPe>,
     decoded: &'a DecodedFunction,
     live_flags: &'a HashMap<u64, u32>,
+    /// The parts of the XMM registers that are read after each instruction, and after the present one.
+    lanes: HashMap<u64, lanes::After>,
+    lanes_after: lanes::After,
     inlined_leaves: HashMap<u64, InlineLeaf>,
     blk_labels: HashMap<u64, usize>,
     inline_ret_lbl: Option<usize>,
@@ -1118,6 +1123,7 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
     };
     let (live_flags, block_live_in) = compute_live_flags_detailed(&mini, 0, true);
     let blk_modes = analyze_dynarec(&mini, &live_flags, &block_live_in)?;
+    let lanes = lanes::analyze(&mini);
 
     let mut starts: Vec<u64> = mini.block_starts.into_iter().collect();
     if let Some(pos) = starts.iter().position(|&s| s == target) {
@@ -1129,6 +1135,7 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
         starts,
         instructions: mini.instructions,
         live_flags,
+        lanes,
         blk_modes,
     })
 }
@@ -1208,6 +1215,8 @@ impl<'a> DynarecCompiler<'a> {
             pe,
             decoded,
             live_flags,
+            lanes: lanes::analyze(decoded),
+            lanes_after: lanes::After { read: lanes::ALL, zero: 0 },
             inlined_leaves,
             blk_labels,
             inline_ret_lbl: None,
@@ -1752,6 +1761,28 @@ impl<'a> DynarecCompiler<'a> {
             OpKind::Register => self.write_gpr_from(ins.op_register(op), val),
             OpKind::Memory => self.store_mem(ins, val, width),
             _ => unreachable!(),
+        }
+    }
+
+    /// Of the lanes of `dst` above its lowest `bytes`: whether nothing reads them later, and whether they may be cleared,
+    /// because of that or because they are zero anyway.
+    fn upper(&self, dst: u32, bytes: u32) -> (bool, bool) {
+        let up = if bytes == 8 { 0b1100 } else { 0b1110 };
+        let read = self.lanes_after.read >> (4 * dst) & up;
+        (read == 0, read & !(self.lanes_after.zero >> (4 * dst)) == 0)
+    }
+    /// Where a scalar instruction may write its result: straight into `dst`, which clears the upper part, or into `tmp`.
+    /// `put_scalar` has to follow.
+    fn scalar_target(&self, dst: u32, tmp: u32, bytes: u32) -> u32 {
+        if self.upper(dst, bytes).1 { dst } else { tmp }
+    }
+    /// The lowest `bytes` of `dst` become those of `src`; the rest stays if it matters.
+    fn put_scalar(&mut self, dst: u32, src: u32, bytes: u32) {
+        if dst == src { return }
+        match self.upper(dst, bytes) {
+            (true, _) => self.a.mov_v(dst, src),
+            (_, true) => self.a.fmov_sc(bytes == 8, dst, src),
+            _ => self.a.ins_v_elem(dst, 0, src, 0, bytes),
         }
     }
 
@@ -2620,6 +2651,7 @@ impl<'a> DynarecCompiler<'a> {
                             break;
                         }
                         let leaf_live = leaf.live_flags.get(&pc).copied().unwrap_or(0);
+                        self.lanes_after = leaf.lanes.get(&pc).copied().unwrap_or(lanes::After { read: lanes::ALL, zero: 0 });
                         let is_term = self.lower_insn_with_live(leaf_ins, leaf_mode, leaf_live);
                         leaf_mode = step_flag_mode(leaf_ins, leaf_mode, leaf_live)
                             .unwrap_or(FlagMode::Unknown);
@@ -2917,7 +2949,7 @@ impl<'a> DynarecCompiler<'a> {
                     if ins.op1_kind() == OpKind::Register {
                         // reg <- reg: insert lane 0, preserve upper lanes!
                         let src = xmm_index(ins.op1_register()).unwrap() as u32;
-                        self.a.ins_v_elem(dst, 0, src, 0, bytes);
+                        self.put_scalar(dst, src, bytes);
                     } else {
                         // reg <- mem: ARM64 LDR Sd/Dd automatically zero-extends upper bits!
                         self.load_xmm_mem(ins, dst, bytes);
@@ -2971,25 +3003,30 @@ impl<'a> DynarecCompiler<'a> {
                 let bytes = if dbl { 8 } else { 4 };
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let rhs = self.read_xmm_fast(ins, 1, bytes, VT0);
+                let to = self.scalar_target(dst, VT1, bytes);
                 match m {
-                    Mnemonic::Addss | Mnemonic::Addsd => self.a.fadd_sc(dbl, VT1, dst, rhs),
-                    Mnemonic::Subss | Mnemonic::Subsd => self.a.fsub_sc(dbl, VT1, dst, rhs),
-                    Mnemonic::Mulss | Mnemonic::Mulsd => self.a.fmul_sc(dbl, VT1, dst, rhs),
-                    Mnemonic::Divss | Mnemonic::Divsd => self.a.fdiv_sc(dbl, VT1, dst, rhs),
-                    Mnemonic::Sqrtss | Mnemonic::Sqrtsd => self.a.fsqrt_sc(dbl, VT1, rhs),
+                    Mnemonic::Addss | Mnemonic::Addsd => self.a.fadd_sc(dbl, to, dst, rhs),
+                    Mnemonic::Subss | Mnemonic::Subsd => self.a.fsub_sc(dbl, to, dst, rhs),
+                    Mnemonic::Mulss | Mnemonic::Mulsd => self.a.fmul_sc(dbl, to, dst, rhs),
+                    Mnemonic::Divss | Mnemonic::Divsd => self.a.fdiv_sc(dbl, to, dst, rhs),
+                    Mnemonic::Sqrtss | Mnemonic::Sqrtsd => self.a.fsqrt_sc(dbl, to, rhs),
                     Mnemonic::Minss | Mnemonic::Minsd => {
                         // x86 MINSS/MINSD: if (a < b) a else b (NaN/±0 returns rhs; NEVER clobbers NZCV!)
                         if dbl { self.a.fcmgt_2d(VT1, rhs, dst); } else { self.a.fcmgt_4s(VT1, rhs, dst); }
                         self.a.bsl_v(VT1, dst, rhs);
+                        self.put_scalar(dst, VT1, bytes);
+                        return;
                     }
                     Mnemonic::Maxss | Mnemonic::Maxsd => {
                         // x86 MAXSS/MAXSD: if (a > b) a else b (NaN/±0 returns rhs; NEVER clobbers NZCV!)
                         if dbl { self.a.fcmgt_2d(VT1, dst, rhs); } else { self.a.fcmgt_4s(VT1, dst, rhs); }
                         self.a.bsl_v(VT1, dst, rhs);
+                        self.put_scalar(dst, VT1, bytes);
+                        return;
                     }
                     _ => unreachable!(),
                 }
-                self.a.ins_v_elem(dst, 0, VT1, 0, bytes);
+                self.put_scalar(dst, to, bytes);
             }
 
             Mnemonic::Comiss | Mnemonic::Ucomiss | Mnemonic::Comisd | Mnemonic::Ucomisd => {
@@ -3111,6 +3148,9 @@ impl<'a> DynarecCompiler<'a> {
             }
             Mnemonic::Xorps | Mnemonic::Xorpd | Mnemonic::Pxor => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                if ins.op1_register() == ins.op0_register() && self.lanes_after.read >> (4 * dst) & 15 == 0 {
+                    return; // only there to free x86's scalar conversions from the old value
+                }
                 let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
                 self.a.eor_v(dst, dst, rhs);
             }
@@ -3121,20 +3161,24 @@ impl<'a> DynarecCompiler<'a> {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let sw = op_byte_size(ins, 1);
                 let src = self.read_op_fast(ins, 1, sw, T0);
-                self.a.scvtf_sc(sw == 8, dbl, VT0, src);
-                self.a.ins_v_elem(dst, 0, VT0, 0, if dbl { 8 } else { 4 });
+                let bytes = if dbl { 8 } else { 4 };
+                let to = self.scalar_target(dst, VT0, bytes);
+                self.a.scvtf_sc(sw == 8, dbl, to, src);
+                self.put_scalar(dst, to, bytes);
             }
             Mnemonic::Cvtss2sd => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 4, VT0);
-                self.a.fcvt_s_to_d(VT1, src);
-                self.a.ins_v_elem(dst, 0, VT1, 0, 8);
+                let to = self.scalar_target(dst, VT1, 8);
+                self.a.fcvt_s_to_d(to, src);
+                self.put_scalar(dst, to, 8);
             }
             Mnemonic::Cvtsd2ss => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
                 let src = self.read_xmm_fast(ins, 1, 8, VT0);
-                self.a.fcvt_d_to_s(VT1, src);
-                self.a.ins_v_elem(dst, 0, VT1, 0, 4);
+                let to = self.scalar_target(dst, VT1, 4);
+                self.a.fcvt_d_to_s(to, src);
+                self.put_scalar(dst, to, 4);
             }
             Mnemonic::Cvttss2si | Mnemonic::Cvttsd2si | Mnemonic::Cvtss2si | Mnemonic::Cvtsd2si => {
                 let dbl = matches!(m, Mnemonic::Cvttsd2si | Mnemonic::Cvtsd2si);
@@ -3528,7 +3572,7 @@ impl<'a> DynarecCompiler<'a> {
                     2 => self.a.frintp_sc(dbl, VT1, src),
                     _ => self.a.frintz_sc(dbl, VT1, src),
                 }
-                self.a.ins_v_elem(dst, 0, VT1, 0, bytes);
+                self.put_scalar(dst, VT1, bytes);
             }
             Mnemonic::Ptest => {
                 // ZF = ((dst & rhs) == 0), CF = (((~dst) & rhs) == 0), N=V=0 (AddNormal!)
@@ -3623,7 +3667,7 @@ impl<'a> DynarecCompiler<'a> {
                     }
                     _ => unreachable!(),
                 }
-                self.a.ins_v_elem(dst, 0, VT1, 0, bytes);
+                self.put_scalar(dst, VT1, bytes);
             }
             Mnemonic::Blendps | Mnemonic::Blendpd | Mnemonic::Pblendw => {
                 let dst = xmm_index(ins.op0_register()).unwrap() as u32;
@@ -3769,6 +3813,7 @@ impl<'a> DynarecCompiler<'a> {
 
     fn lower_insn(&mut self, ins: &Instruction, cur_mode: FlagMode) -> bool {
         let live = self.live_flags.get(&ins.ip()).copied().unwrap_or(0);
+        self.lanes_after = self.lanes.get(&ins.ip()).copied().unwrap_or(lanes::After { read: lanes::ALL, zero: 0 });
         self.lower_insn_with_live(ins, cur_mode, live)
     }
 
