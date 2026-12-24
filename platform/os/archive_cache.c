@@ -156,10 +156,30 @@ static ssize_t read_slot(int id, int64_t size, ArchiveRead from, void *file, uin
     return (ssize_t)n;
 }
 
+// BG3_READ_LOG=<file>: every read, as milliseconds since the first archive, archive, offset and size.
+static void log_read(int id, int64_t off, size_t n) {
+    static FILE *f;
+    static int state; // 0: not asked yet, 1: off, 2: on
+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 1) return;
+    gm_lock(&g_lock);
+    if (!state) {
+        const char *path = getenv("BG3_READ_LOG");
+        f = path ? fopen(path, "w") : NULL;
+        __atomic_store_n(&state, f ? 2 : 1, __ATOMIC_RELEASE);
+    }
+    if (f) {
+        static int named;
+        for (; named < g_paths; named++) fprintf(f, "archive %d %s\n", named, g_path[named]);
+        fprintf(f, "%llu %d %lld %zu\n", (unsigned long long)(os_monotonic_ns() - g_start) / 1000000, id, (long long)off, n);
+    }
+    gm_unlock(&g_lock);
+}
+
 ssize_t archive_read(int id, int64_t size, ArchiveRead from, void *file, void *buf, size_t n, int64_t off) {
     if (off >= 0 && off < size && (int64_t)n > size - off) n = (size_t)(size - off);
     if (off < 0 || off >= size || !n) return from(file, buf, n, off);
     int direct = n > BIG && !g_blocks[id];
+    log_read(id, off, n);
     __atomic_fetch_add(direct ? &g_did.passed : &g_did.asked, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(direct ? &g_did.passed_bytes : &g_did.asked_bytes, n, __ATOMIC_RELAXED);
     if (direct) return from(file, buf, n, off);

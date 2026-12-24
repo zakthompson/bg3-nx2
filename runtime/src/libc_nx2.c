@@ -111,8 +111,32 @@ static int32_t s_utimes(SeCpu *c) {
 }
 
 // ---- Time
+// A worker without jobs keeps looking at its queues and at the clock for a while before it sleeps. That takes a core from
+// threads that have work, so whoever reads the clock over and over naps in between. BG3_SPIN_NAP: nanoseconds, 0 is off.
+static uint64_t now_or_nap(void) {
+    static int64_t nap = -1;
+    static __thread uint64_t last;
+    static __thread uint32_t streak;
+    uint64_t now = os_monotonic_ns();
+    if (now - last >= 4000) streak = 0;
+    else if (++streak >= 32) {
+        if (nap < 0) {
+            const char *e = getenv("BG3_SPIN_NAP");
+            nap = e ? atoll(e) : 50000;
+        }
+        if (nap) os_sleep_ns((uint64_t)nap);
+        streak = 24; // a few more looks, then the next nap
+        now = os_monotonic_ns();
+    }
+    return last = now;
+}
 static uint64_t f_clock_gettime(uint64_t clock, uint64_t ts) {
     struct timespec *t = (struct timespec *)(uintptr_t)ts;
+    if (clock == 1) {
+        const uint64_t ns = now_or_nap();
+        *t = (struct timespec){(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
+        return 0;
+    }
     if (lx_clock_gettime((int)clock, t) == 0) return 0;
     Bg3ThreadState *s = bg3_current_thread();
     if (s) s->guest_errno = 22;

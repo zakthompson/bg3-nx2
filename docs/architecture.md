@@ -96,6 +96,16 @@ important one from ever letting go of it.
 On the console, the system's mode for loading screens (faster CPU, slower graphics chip) is on from the start until there is
 little to read and the cores are less than half busy. The log has the clocks. `BG3_FAST_LOAD=0` leaves it out.
 
+`BG3_READ_LOG=<file>` lists every read from the archives. Up to the first level the game asks for 3.5 GB, 2.6 GB of it
+distinct, and the cache reads 3.3 GB. Replaying that list with other sizes of cache, blocks and parts gained 3 % of the
+estimated time at best.
+
+### Idle workers
+
+A worker without jobs looks at its queues and at the clock over and over for a while before it sleeps. In the first level that
+took 17 % of a core on an M4. Whoever reads the clock 32 times in a row less than 4 µs apart now naps for 50 µs in between
+(`now_or_nap` in `runtime/src/libc_nx2.c`). `BG3_SPIN_NAP=0` turns it off.
+
 ### What the graphics chip spends its time on
 
 `BG3_VK_PROFILE=1` prints the time and triangles of each pass every 100 frames (2: also the order; 3: also every draw). The
