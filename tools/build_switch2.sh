@@ -7,7 +7,7 @@ source "$DEVKITPRO/switch2vars.sh"
 out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
-sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor}.c platform/os/{sync,fds,linux_misc,stdio,archive_cache,first_settings,events,pad,pages,blocks}.c
+sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,gpu_cache}.c platform/os/{sync,fds,linux_misc,stdio,archive_cache,first_settings,events,pad,pages,blocks}.c
   runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_cache,vk_trace}.c)
 objects=()
 todo=()
@@ -20,7 +20,7 @@ if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
     'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -ffunction-sections -fdata-sections $CPPFLAGS -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
 fi
-aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
+aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=gsvGpuMap,--wrap=gsvGpuUnregisterMemory -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
   "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 "$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "0.1.0" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" >/dev/null

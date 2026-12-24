@@ -24,3 +24,4 @@ VkResult plat_vk_create_surface(PFN_vkGetInstanceProcAddr gipa, VkInstance insta
     if (!create) return VK_ERROR_EXTENSION_NOT_PRESENT;
     return create(instance, &(VkHeadlessSurfaceCreateInfoEXT){.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT}, NULL, out);
 }
+int plat_vk_gpu_cached(int on) { (void)on; return 0; }

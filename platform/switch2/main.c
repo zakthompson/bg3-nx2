@@ -83,7 +83,10 @@ static u64 held_buttons(void) {
 // The game didn't start, so nothing else draws on the screen: say so, or it looks as if nothing happened.
 static void show_failure(const char *log) {
     consoleInit(NULL);
-    printf("\n  Baldur's Gate 3 couldn't start. The end of %s:\n\n", log);
+    printf("\n  Baldur's Gate 3 couldn't start.\n\n");
+    if (switch2_address_taken()) printf("  The system happened to use the addresses that the game needs. They change with each\n"
+                                        "  start of the homebrew menu: close it with HOME, open it again, and try once more.\n\n");
+    printf("  The end of %s:\n\n", log);
     FILE *f = fopen(log, "r");
     char line[256];
     long size = f && !fseek(f, 0, SEEK_END) ? ftell(f) : 0;
@@ -123,6 +126,7 @@ int main(void) {
     setenv("BG3_SHOT_DIR", logs, 0);
     setenv("BG3_VK_PROFILE", "2", 0); // for as long as the graphics chip is what holds it back
     setenv("BG3_SHOT_EVERY", "20", 0);
+    setenv("BG3_VK_CHIP_ONLY", "1", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),

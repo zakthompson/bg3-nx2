@@ -3,6 +3,7 @@
 #define BG3_SWITCH2_H
 #include <stdint.h>
 
+int switch2_address_taken(void); // whether os_map_fixed failed because the system uses the address for something else
 int switch2_core_idle(int core, uint64_t *ticks); // how long that core has been idle in all; 0: not a core of ours
 void switch2_start_monitor(void);
 #endif

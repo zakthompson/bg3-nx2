@@ -125,6 +125,9 @@ took 17 % of a core on an M4. Whoever reads the clock 32 times in a row less tha
 
 ### What the graphics chip spends its time on
 
+On the console, `BG3_GPU_CACHE=0` leaves the game's models out of the graphics chip's cache, as the driver does by itself, and
+`BG3_VK_CHIP_ONLY=0` leaves its largest texture in memory shared with the CPU.
+
 `BG3_VK_PROFILE=1` prints the time and triangles of each pass every 10 s, and the gaps between passes (2: also the order; 3: also every draw). The
 scene behind the first menu has 11.6 million triangles a frame with the settings that the game picks for a chip it doesn't
 know. Depth, shadows and the G-buffer take 17 of its 26 ms on an M4, while pixels cost little. With everything on low it is

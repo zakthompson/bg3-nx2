@@ -443,6 +443,7 @@ typedef struct ProfRec {
     uint64_t tris;
     uint32_t kind; /* 1=RP, 2=DRP, 3=DISP, 4=DISPI */
     uint32_t a, b, c;
+    int counted;
     char desc[64];
 } ProfRec;
 
@@ -545,6 +546,12 @@ static const uint32_t k_cvrs_prep_spv[273] = {
 
 static VkDevice g_prof_dev = VK_NULL_HANDLE;
 static VkQueryPool g_prof_pool = VK_NULL_HANDLE;
+/* What each render pass had the chip do, if it can count that: runs of vertex shaders, triangles left after clipping and
+ * culling, runs of pixel shaders. */
+enum { PROF_COUNTS = 3 };
+static VkQueryPool g_prof_counts = VK_NULL_HANDLE;
+static PFN_vkCmdBeginQuery g_prof_begin_q = NULL;
+static PFN_vkCmdEndQuery g_prof_end_q = NULL;
 static float g_prof_ts_period = 1.0f;
 static PFN_vkCmdWriteTimestamp g_prof_cmd_ts = NULL;
 static PFN_vkResetQueryPool g_prof_reset_qp = NULL;
@@ -2364,9 +2371,18 @@ static int prof_alloc_rec(uint32_t kind, const char *desc, uint32_t *out_slot) {
     g_prof_recs[r].draws = 0;
     g_prof_recs[r].tris = 0;
     g_prof_recs[r].kind = kind;
+    g_prof_recs[r].counted = 0;
     snprintf(g_prof_recs[r].desc, sizeof(g_prof_recs[r].desc), "%s", desc);
     *out_slot = s;
     return (int)r;
+}
+static void prof_count_begin(VkCommandBuffer cb, int rec) {
+    if (!g_prof_counts) return;
+    g_prof_begin_q(cb, g_prof_counts, (uint32_t)rec, 0);
+    g_prof_recs[rec].counted = 1;
+}
+static void prof_count_end(VkCommandBuffer cb, int rec) {
+    if (g_prof_counts && g_prof_recs[rec].counted == 1) g_prof_end_q(cb, g_prof_counts, (uint32_t)rec), g_prof_recs[rec].counted = 2;
 }
 
 #ifndef __ANDROID__
@@ -2497,7 +2513,11 @@ static void prof_finish_and_dump(void) {
             if (t0 == 0 || t1 < t0) continue;
             double ms = (double)(t1 - t0) * (double)g_prof_ts_period / 1e6;
             if ((all || ms >= 0.12) && ms <= 5000.0) {
-                LOGI("VKPROF SEQ %02d %5.2fms d=%4u | %s", seq_n++, ms, g_prof_recs[i].draws, g_prof_recs[i].desc);
+                char counts[96] = "";
+                uint64_t v[PROF_COUNTS];
+                if (g_prof_recs[i].counted == 2 && g_prof_get_qpr(g_prof_dev, g_prof_counts, i, 1, sizeof v, v, sizeof v, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                    snprintf(counts, sizeof counts, " vs=%llu left=%llu ps=%llu", (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2]);
+                LOGI("VKPROF SEQ %02d %5.2fms d=%4u t=%llu%s | %s", seq_n++, ms, g_prof_recs[i].draws, (unsigned long long)g_prof_recs[i].tris, counts, g_prof_recs[i].desc);
             }
         }
     }
@@ -2981,6 +3001,7 @@ static void vk_fast_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeg
             int rec = prof_alloc_rec(1, desc, &slot);
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
+                prof_count_begin(cb, rec);
                 cbi->open_rec = rec;
                 cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
@@ -3012,6 +3033,7 @@ static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
+            prof_count_end(cb, rec);
             g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
             g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
         }
@@ -3055,6 +3077,7 @@ static void vk_fast_CmdBeginRenderPass2_impl(PFN_vkCmdBeginRenderPass2 fn, VkCom
             int rec = prof_alloc_rec(1, desc, &slot);
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
+                prof_count_begin(cb, rec);
                 cbi->open_rec = rec;
                 cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
@@ -3098,6 +3121,7 @@ static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommand
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
+            prof_count_end(cb, rec);
             g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
             g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
         }
@@ -3137,6 +3161,7 @@ static int32_t vk_prof_CmdBeginRendering(SeCpu *c, void *ctx) {
             int rec = prof_alloc_rec(2, desc, &slot);
             if (rec >= 0) {
                 g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_prof_pool, slot);
+                prof_count_begin(cb, rec);
                 cbi->open_rec = rec;
                 cbi->cur_draws = 0; cbi->cur_tris = 0;
             }
@@ -3154,6 +3179,7 @@ static int32_t vk_prof_CmdEndRendering(SeCpu *c, void *ctx) {
     if (cbi && cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool) {
         int rec = cbi->open_rec;
         cbi->open_rec = -1;
+        prof_count_end(cb, rec);
         g_prof_recs[rec].draws = cbi->cur_draws; g_prof_recs[rec].tris = cbi->cur_tris;
         g_prof_cmd_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_prof_pool, g_prof_recs[rec].slot + 1);
     }
@@ -3720,6 +3746,28 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
         if (!have) reset_feat.pNext = (void *)ci.pNext, ci.pNext = &reset_feat;
         exts[ec++] = "VK_EXT_host_query_reset";
     }
+    /* Counting needs a feature that the game doesn't ask for. */
+    int counts_on = 0;
+    VkPhysicalDeviceFeatures counting;
+    VkPhysicalDeviceFeatures *asked = NULL;
+    if (vk_prof_enabled()) {
+        PFN_vkGetPhysicalDeviceFeatures gpdf = (PFN_vkGetPhysicalDeviceFeatures)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceFeatures");
+        VkPhysicalDeviceFeatures can;
+        memset(&can, 0, sizeof can);
+        if (gpdf) gpdf(pd, &can);
+        counts_on = can.pipelineStatisticsQuery;
+    }
+    if (counts_on) {
+        for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci.pNext; s; s = s->pNext)
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) asked = &((VkPhysicalDeviceFeatures2 *)s)->features;
+        if (asked) asked->pipelineStatisticsQuery = VK_TRUE;
+        else {
+            memset(&counting, 0, sizeof counting);
+            if (ci.pEnabledFeatures) counting = *ci.pEnabledFeatures;
+            counting.pipelineStatisticsQuery = VK_TRUE;
+            ci.pEnabledFeatures = &counting;
+        }
+    }
     ci.enabledExtensionCount = ec;
     ci.ppEnabledExtensionNames = exts;
     ci.enabledLayerCount = 0;
@@ -3827,6 +3875,16 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
                 qci.queryCount = PROF_MAX_SLOTS;
                 VkResult qr = cqp(*out_dev, &qci, NULL, &g_prof_pool);
                 LOGI("VKPROF queryPool=%p res=%d", (void *)g_prof_pool, (int)qr);
+                g_prof_begin_q = (PFN_vkCmdBeginQuery)g_vk_gdpa(*out_dev, "vkCmdBeginQuery");
+                g_prof_end_q = (PFN_vkCmdEndQuery)g_vk_gdpa(*out_dev, "vkCmdEndQuery");
+                if (counts_on && g_prof_begin_q && g_prof_end_q) {
+                    qci.queryType = VK_QUERY_TYPE_PIPELINE_STATISTICS;
+                    qci.queryCount = PROF_MAX_RECS;
+                    qci.pipelineStatistics = VK_QUERY_PIPELINE_STATISTIC_VERTEX_SHADER_INVOCATIONS_BIT | VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT |
+                                             VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT;
+                    if (cqp(*out_dev, &qci, NULL, &g_prof_counts) != VK_SUCCESS) g_prof_counts = VK_NULL_HANDLE;
+                }
+                LOGI("VKPROF counts per pass: %s", g_prof_counts ? "yes" : "no");
             } else {
                 LOGW("VKPROF off: create=%d write=%d reset=%d get=%d", !!cqp, !!g_prof_cmd_ts, !!g_prof_reset_qp, !!g_prof_get_qpr);
             }
@@ -4261,11 +4319,33 @@ static void chip_only(VkDevice dev, VkMemoryAllocateInfo *in) {
         return;
     }
 }
+/* Whether this is one of the large blocks into which the game writes its models. The graphics chip may cache those, but only
+ * while there is also some memory in the CPU's cache: see platform/switch2/gpu_cache.c. */
+static int for_gpu_cache(VkDevice dev, PFN_vkAllocateMemory alloc, const VkMemoryAllocateInfo *in) {
+    const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, cached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    if (in->allocationSize <= 8 << 20 || in->memoryTypeIndex >= g_mem_props.memoryTypeCount) return 0; /* smaller ones share memory with the driver's */
+    if ((g_mem_props.memoryTypes[in->memoryTypeIndex].propertyFlags & (seen | cached)) != seen || !plat_vk_gpu_cached(0)) return 0;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static VkDeviceMemory kept;
+    pthread_mutex_lock(&lock);
+    for (uint32_t i = 0; !kept && i < g_mem_props.memoryTypeCount; i++) {
+        if (!(g_mem_props.memoryTypes[i].propertyFlags & cached)) continue;
+        VkResult r = alloc(dev, &(VkMemoryAllocateInfo){VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, 65536, i}, NULL, &kept);
+        LOGI("memory of type %u, so that the graphics chip's cache is emptied: %d", i, (int)r);
+        if (r != VK_SUCCESS) kept = VK_NULL_HANDLE;
+    }
+    int ok = kept != VK_NULL_HANDLE;
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
 static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
     chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
+    int cache = for_gpu_cache((VkDevice)(uintptr_t)SYSV_ARG0(c), (PFN_vkAllocateMemory)ctx, in);
+    if (cache) plat_vk_gpu_cached(1);
     VkResult r = ((PFN_vkAllocateMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), in, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c),
                                              (VkDeviceMemory *)(uintptr_t)SYSV_ARG3(c));
+    if (cache) plat_vk_gpu_cached(0);
     static uint64_t taken[VK_MAX_MEMORY_TYPES], total, reported;
     if (r < 0) LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
     else __atomic_fetch_add(&taken[in->memoryTypeIndex], in->allocationSize, __ATOMIC_RELAXED);
@@ -4518,6 +4598,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         } else if (st == 0 && frames >= 30 && t_end >= g_prof_next_ns) {
             g_prof_next_ns = t_end + 10000000000ULL;
             g_prof_reset_qp(g_prof_dev, g_prof_pool, 0, PROF_MAX_SLOTS);
+            if (g_prof_counts) g_prof_reset_qp(g_prof_dev, g_prof_counts, 0, PROF_MAX_RECS);
             __atomic_store_n(&g_prof_slot, 0, __ATOMIC_RELAXED);
             __atomic_store_n(&g_prof_rec_cnt, 0, __ATOMIC_RELAXED);
             __atomic_store_n(&g_pf_rp, 0, __ATOMIC_RELAXED);

@@ -14,6 +14,8 @@
 
 **Success targets (handheld unless noted):**
 
+**Decision (Zak, 2026-12-24):** the target for now is a *locked* 30 fps in handheld mode. Upscaling is allowed, and may be used heavily there.
+
 | Scene | Target | Stretch |
 |---|---|---|
 | Act 1 (Druid Grove, Blighted Village) | Locked 30 fps | 40 fps mode (120 Hz panel) |

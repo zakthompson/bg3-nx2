@@ -24,15 +24,21 @@ whatever the surface offers, and the console offers only R8G8B8A8 (`vk_custom_Cr
 - "Quit Game" hung: `exit` ended only the thread that called it (`bg3_exit`, `os_exit`).
 - It started with keyboard and mouse: the game asks Steam whether this is a Steam Deck (`stubs_shim.c`).
 
-What to do now, two starts of about 3 minutes each:
+The fifth (log 5): colours, controller interface and buttons are right; quitting closes the program and shows the HOME menu.
+Per pass, what is slow is triangles, not pixels: 1.2 million of them in a 128x128 shadow map take 14 ms, about 85 million per
+second, while passes over the whole screen take 0.2 to 2 ms. The driver maps all memory that the CPU can write to as not cached
+by the graphics chip, and the game keeps its models there. `platform/switch2/gpu_cache.c` changes that. The largest texture
+(701 MiB, never written by the CPU) goes into the graphics chip's own type of memory.
 
-1. A normal start. The interface should be the controller's from the start, and the colours right. At "Press A to continue"
-   wait half a minute, press A, wait half a minute in the menu, then **Quit Game**. It should end by itself.
-2. The same **holding ZL** from choosing the program until the screen changes (`settings-zl.txt`: the largest textures go into
-   memory that only the graphics chip reaches).
+The sixth, with ZL, didn't start: the system had put something at 0x158080000, which the game's code needs. That is chance, and
+stays so until the homebrew menu is closed and opened again. The program says so now, and logs which region it was.
 
-The log now has the time of every pass every 10 s, the gaps between them (`VKPROF`), and the types of memory in use.
-`tools/console.py logs <folder>` fetches the logs and a picture of the screen every 20 s.
+What to do now, one start of about 3 minutes: wait half a minute at "Press A to continue", press A, wait a minute in the menu,
+Quit Game. If the picture is broken or it hangs, start once more **holding ZL** from choosing the program until the screen
+changes: that is without the new caching (`settings-zl.txt`).
+
+The log has the time of every pass every 10 s, with its triangles, runs of vertex and pixel shaders, and the gaps (`VKPROF`).
+`tools/console.py logs <folder>` fetches all logs (each into its number below the folder) and a picture every 20 s.
 
 # Done
 

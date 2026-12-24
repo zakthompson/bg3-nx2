@@ -25,6 +25,25 @@ static Result map_image(void *to, void *from, size_t size, u32 permission) {
     armDCacheFlush(from, size);
     return kaihenMapJitImage(to, from, size, &all, 1);
 }
+// The system places its regions at random, a few times in a hundred over the addresses that the game's code needs.
+static int g_taken;
+int switch2_address_taken(void) { return g_taken; }
+static void print_regions(uint64_t at) {
+    static const struct { const char *name; InfoType at, size; } region[] = {
+        {"alias", InfoType_AliasRegionAddress, InfoType_AliasRegionSize}, {"heap", InfoType_HeapRegionAddress, InfoType_HeapRegionSize},
+        {"stack", InfoType_StackRegionAddress, InfoType_StackRegionSize}, {"all", InfoType_AslrRegionAddress, InfoType_AslrRegionSize}};
+    for (int i = 0; i < 4; i++) {
+        u64 from = 0, size = 0;
+        svcGetInfo(&from, region[i].at, CUR_PROCESS_HANDLE, 0);
+        svcGetInfo(&size, region[i].size, CUR_PROCESS_HANDLE, 0);
+        fprintf(stderr, "[mem] %s region: 0x%lx, %lu MiB%s\n", region[i].name, from, size >> 20, i < 3 && at - from < size ? "  <- the address is in it" : "");
+        if (i < 3 && at - from < size) g_taken = 1;
+    }
+    MemoryInfo m;
+    u32 page;
+    if (R_SUCCEEDED(svcQueryMemory(&m, &page, at)))
+        fprintf(stderr, "[mem] at the address: 0x%lx, %lu MiB, type 0x%x, attributes 0x%x\n", m.addr, m.size >> 20, m.type, m.attr);
+}
 void *os_map_fixed(uint64_t at, size_t size) {
     size = (size + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     size_t lead = at & (BLOCK - 1); // the same place within a large block on both sides
@@ -39,6 +58,10 @@ void *os_map_fixed(uint64_t at, size_t size) {
     virtmemUnlock();
     if (R_SUCCEEDED(rc)) return (void *)at;
     fprintf(stderr, "[mem] couldn't map %zu MiB at 0x%llx: 0x%x\n", size >> 20, (unsigned long long)at, rc);
+    print_regions(at);
+    rc = svcMapMemory((void *)at, from + lead, size); // this one is for the stack region
+    fprintf(stderr, "[mem] as a stack: 0x%x\n", rc);
+    if (R_SUCCEEDED(rc)) return (void *)at;
     blocks_free(from, lead + size);
     return NULL;
 }
