@@ -14,6 +14,11 @@ has no `/dev/urandom`, and because our `strerror_r` returned nothing for the err
 now refuses system folders as the console does. The crash handler didn't run, as the loader is attached as a debugger
 (`__nx_exception_ignoredebug`). From now on a crash should be in the log with its place.
 
+The fourth start showed the logo films and compiled the shaders up to 100%, then kept showing the title picture at a low
+frame rate for a long time (cause open until its log is here). Red and blue were swapped: the game makes its views of the
+screen in B8G8R8A8 whatever the surface offers, and the console offers only R8G8B8A8. `vk_custom_CreateImageView` corrects
+them.
+
 - Expected at best: the NVIDIA logo, then the loading screen with "Generating shader cache" and a percentage. It has never
   run on the console, so a black screen or a crash is just as useful.
 - Making the shader cache can take long the first time. If the percentage still rises, leave it. It is saved about 20 s

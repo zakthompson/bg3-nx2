@@ -3983,6 +3983,23 @@ static int32_t vk_custom_GetPhysicalDeviceSurfaceFormats2KHR(SeCpu *c, void *ctx
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+#ifndef __ANDROID__
+/* The game takes the swapchain in the format the surface offers, but makes its views of it in B8G8R8A8 whatever that is.
+ * The console's only format is R8G8B8A8, where such views swap red and blue. */
+static struct { VkImage images[8]; uint32_t n; VkFormat format; } g_screen;
+static int32_t vk_custom_CreateImageView(SeCpu *c, void *ctx) {
+    VkImageViewCreateInfo ci = *(const VkImageViewCreateInfo *)(uintptr_t)SYSV_ARG1(c);
+    for (uint32_t i = 0; i < g_screen.n; i++)
+        if (ci.image == g_screen.images[i] && ci.format != g_screen.format) {
+            LOGI("a view of the screen in format %d: made in %d instead", ci.format, g_screen.format);
+            ci.format = g_screen.format;
+        }
+    VkResult r = ((PFN_vkCreateImageView)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), &ci, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c),
+                                              (VkImageView *)(uintptr_t)SYSV_ARG3(c));
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+#endif
+
 /* Sanitize Android swapchain parameters (compositeAlpha, preTransform, minImageCount). */
 static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     PFN_vkCreateSwapchainKHR fn = (PFN_vkCreateSwapchainKHR)ctx;
@@ -4067,6 +4084,12 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         vk_swaprb_init(dev, *out_sc, ci.imageFormat, ci.imageExtent.width, ci.imageExtent.height);
     }
 #ifndef __ANDROID__
+    if (r == VK_SUCCESS) {
+        PFN_vkGetSwapchainImagesKHR images = (PFN_vkGetSwapchainImagesKHR)g_vk_gdpa(dev, "vkGetSwapchainImagesKHR");
+        g_screen.n = sizeof g_screen.images / sizeof *g_screen.images;
+        g_screen.format = ci.imageFormat;
+        if (!images || images(dev, *out_sc, &g_screen.n, g_screen.images) < 0) g_screen.n = 0;
+    }
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
 #endif
@@ -4554,6 +4577,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_create, host_fn);
     } else if (strcmp(name, "vkDestroyPipelineCache") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_destroy, host_fn);
+#endif
+#ifndef __ANDROID__
+    } else if (strcmp(name, "vkCreateImageView") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImageView, host_fn);
 #endif
     } else if (strcmp(name, "vkCreateImage") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImage, host_fn);
