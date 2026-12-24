@@ -29,6 +29,7 @@
 #define SURFACE_EXT "VK_KHR_android_surface"
 #else
 #include "../../platform/os/linux_names.h"
+#include "../../platform/os/os.h"
 #include "../../platform/os/vulkan.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -4084,6 +4085,9 @@ static int32_t vk_custom_AcquireNextImage2KHR(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+#ifndef __ANDROID__
+static uint64_t vk_read_mem_available_mb(void) { return os_free_memory() >> 20; }
+#else
 /* Read cached /proc/meminfo MemAvailable in MiB (refreshed at most every 500 ms). */
 static uint64_t vk_read_mem_available_mb(void) {
     static uint64_t last_ns = 0;
@@ -4106,6 +4110,7 @@ static uint64_t vk_read_mem_available_mb(void) {
     fclose(f);
     return cached_mb;
 }
+#endif
 
 static void vk_get_vram_caps(VkDeviceSize *out_heap, VkDeviceSize *out_budget) {
     uint64_t phys_mb = bg3_phys_ram_mb();

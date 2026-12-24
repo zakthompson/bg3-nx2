@@ -49,6 +49,12 @@ for `libBink2`.
   handler. Each handler is an extra way into its function. A call that comes back with "go to handler H" checks
   whether H belongs to its own function; if not, it returns to its caller with the same message.
 
+### The original x86 code isn't loaded
+
+Nothing in the game reads its own code, so the loader leaves that part of each image out (86 MB for `bg3`). On the Mac it is
+inaccessible memory instead, so a mistake there shows up as a crash. Crash reports, which look at the bytes before a return
+address, read them from the file (`bg3_elf_read_code`).
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore

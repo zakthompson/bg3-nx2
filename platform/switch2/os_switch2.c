@@ -25,21 +25,31 @@ static Result map_image(void *to, void *from, size_t size, u32 permission) {
     armDCacheFlush(from, size);
     return kaihenMapJitImage(to, from, size, &all, 1);
 }
-void *os_map_fixed(uint64_t at, size_t size) {
-    size = (size + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
-    void *from = memalign(BLOCK, size);
+static int map_fixed(uint64_t at, size_t size) {
+    size_t lead = at & (BLOCK - 1); // the same place within a large block on both sides
+    uint8_t *from = memalign(BLOCK, lead + size);
     if (!from) {
         fprintf(stderr, "[mem] no memory for %zu MiB at 0x%llx\n", size >> 20, (unsigned long long)at);
-        return NULL;
+        return -1;
     }
-    memset(from, 0, size);
-    virtmemLock();
-    Result rc = map_image((void *)at, from, size, Perm_Rw);
-    virtmemUnlock();
-    if (R_SUCCEEDED(rc)) return (void *)at;
+    memset(from, 0, lead + size);
+    Result rc = map_image((void *)at, from + lead, size, Perm_Rw);
+    if (R_SUCCEEDED(rc)) return 0;
     fprintf(stderr, "[mem] couldn't map %zu MiB at 0x%llx: 0x%x\n", size >> 20, (unsigned long long)at, rc);
     free(from);
-    return NULL;
+    return -1;
+}
+// If it fails half way, the first half stays: the program is about to end.
+void *os_map_fixed(uint64_t at, size_t size, uint64_t hole_at, size_t hole) {
+    size = (size + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
+    if (!hole) hole_at = at + size;
+    uint64_t after = hole_at + hole, end = at + size;
+    virtmemLock();
+    int bad = hole_at > at && map_fixed(at, hole_at - at);
+    if (!bad && end > after) bad = map_fixed(after, end - after);
+    if (!bad && hole) virtmemAddReservation((void *)hole_at, hole); // nothing else should be there either
+    virtmemUnlock();
+    return bad ? NULL : (void *)at;
 }
 
 int os_code_alloc(OsCode *c, size_t size) {

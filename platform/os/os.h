@@ -6,8 +6,9 @@
 #include <stdint.h>
 
 // ---- Memory
-// Zeroed, readable and writable memory at exactly `at`, or NULL if something else is there.
-void *os_map_fixed(uint64_t at, size_t size);
+// Zeroed, readable and writable memory at exactly `at`, or NULL if something else is there. Nothing will touch the
+// `hole` bytes from `hole_at`, so they need no memory. All in units of 4 KiB.
+void *os_map_fixed(uint64_t at, size_t size, uint64_t hole_at, size_t hole);
 
 // Memory for translated code: write to `rw`, using `exec` as its address, then seal it. After that `rw` is gone.
 typedef struct { uint8_t *rw; uint64_t exec; size_t size; void *priv; } OsCode;

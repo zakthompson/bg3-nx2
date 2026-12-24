@@ -225,11 +225,16 @@ typedef struct Bg3ElfImage {
     const void *dynsym;
     const char *dynstr;
     size_t dynsym_count;
+    /* The x86 code, which stays in the file; see bg3_elf_read_code. */
+    int code_fd;
+    uint64_t code_va, code_size, code_off;
 } Bg3ElfImage;
 
 int bg3_elf_load_all(const char *bin_dir, const char *cache_dir);
 int bg3_elf_run_main(const char *game_dir, const char *user_dir, int argc, char **argv);
 const Bg3ElfImage *bg3_elf_get_image(int index);
+/* Reads the original x86 code at `va`, for diagnostics. Returns 0 if there is none. */
+int bg3_elf_read_code(uint64_t va, uint8_t *to, size_t n);
 int bg3_elf_get_image_count(void);
 uint64_t bg3_elf_find_export(const char *sym_name);
 uint64_t bg3_elf_find_export_in(const Bg3ElfImage *img, const char *sym_name);

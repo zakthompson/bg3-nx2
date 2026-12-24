@@ -80,18 +80,32 @@ static size_t align_up_sz(size_t v, size_t a) {
 }
 
 #ifndef __linux__
-/* The whole image goes into ordinary memory at the one address its translated code was made for. */
+/* The image goes into ordinary memory at the one address its translated code was made for, without the x86 code: that is
+ * translated already, and nothing else reads it. */
 #define open(path, flags) lx_open(path, 0, 0)
 #define pread(fd, buf, n, off) lx_pread(fd, buf, n, off)
 #define close(fd) lx_close(fd)
 static void *load_segments(int fd, const char *path, const Elf64_Phdr *ph, int n, uint64_t min_va, size_t span, uint64_t at) {
-    uint8_t *mem = os_map_fixed(at, span);
+    uint64_t hole = 0, hole_end = 0;
+    for (int i = 0; i < n; i++) {
+        if (ph[i].p_type != PT_LOAD || !(ph[i].p_flags & PF_X)) continue;
+        hole = ph[i].p_vaddr & ~0xFFFULL;
+        hole_end = align_up_sz(ph[i].p_vaddr + ph[i].p_memsz, 4096);
+    }
+    for (int i = 0; i < n; i++) { /* pages shared with something else have to stay */
+        if (ph[i].p_type != PT_LOAD || (ph[i].p_flags & PF_X)) continue;
+        uint64_t lo = ph[i].p_vaddr & ~0xFFFULL, hi = align_up_sz(ph[i].p_vaddr + ph[i].p_memsz, 4096);
+        if (lo < hole && hi > hole) hole = hi;
+        if (lo >= hole && lo < hole_end) hole_end = lo;
+    }
+    if (hole_end < hole) hole_end = hole;
+    uint8_t *mem = os_map_fixed(at, span, at + (hole - min_va), (size_t)(hole_end - hole));
     if (!mem) {
         LOGE("%s: the memory at 0x%llx is taken", path, (unsigned long long)at);
         return NULL;
     }
     for (int i = 0; i < n; i++) {
-        if (ph[i].p_type != PT_LOAD) continue;
+        if (ph[i].p_type != PT_LOAD || (ph[i].p_flags & PF_X)) continue;
         for (uint64_t done = 0; done < ph[i].p_filesz;) {
             uint64_t left = ph[i].p_filesz - done;
             ssize_t r = pread(fd, mem + (ph[i].p_vaddr - min_va) + done, left < (8u << 20) ? left : 8u << 20,
@@ -106,6 +120,15 @@ static void *load_segments(int fd, const char *path, const Elf64_Phdr *ph, int n
     return mem;
 }
 #endif
+
+int bg3_elf_read_code(uint64_t va, uint8_t *to, size_t n) {
+    for (int i = 0; i < g_image_count; i++) {
+        const Bg3ElfImage *g = &g_images[i];
+        if (va < g->code_va || va - g->code_va + n > g->code_size) continue;
+        return pread(g->code_fd, to, n, (int64_t)(g->code_off + (va - g->code_va))) == (ssize_t)n;
+    }
+    return 0;
+}
 
 static int load_one_elf(const char *path, const char *soname, uint64_t pref_base,
                         Bg3ElfImage *out, const char *cache_dir, int is_main) {
@@ -271,6 +294,11 @@ static int load_one_elf(const char *path, const char *soname, uint64_t pref_base
 
     Elf64_Dyn *dyn = NULL;
     for (int i = 0; i < eh.e_phnum; i++) {
+        if (phdrs[i].p_type == PT_LOAD && (phdrs[i].p_flags & PF_X)) {
+            out->code_va = base + phdrs[i].p_vaddr;
+            out->code_size = phdrs[i].p_filesz;
+            out->code_off = phdrs[i].p_offset;
+        }
         if (phdrs[i].p_type == PT_DYNAMIC) {
             dyn = (Elf64_Dyn *)(uintptr_t)(base + phdrs[i].p_vaddr);
         } else if (phdrs[i].p_type == PT_PHDR) {
@@ -346,7 +374,7 @@ static int load_one_elf(const char *path, const char *soname, uint64_t pref_base
     out->dynsym_count = nsyms;
 
     free(phdrs);
-    close(fd);
+    out->code_fd = fd; /* stays open */
 
     LOGI("Loaded %-16s base=0x%llx (fixed=%d) span=%zu MiB entry=0x%llx dynsyms=%zu tls=%zu/%zu init_arr=%zu",
          soname, (unsigned long long)base, got_fixed, span >> 20,

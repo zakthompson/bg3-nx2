@@ -60,15 +60,14 @@ static void release(Thread *t) {
 
 // Return addresses on a thread's stack, as far as they can be told from other numbers.
 void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp) {
-    const Bg3ElfImage *img = bg3_elf_get_image(0);
     const uint64_t low = (uint64_t)(uintptr_t)ts->stack_mem, end = low + ts->stack_size;
-    if (!img || sp < low || sp >= end) return;
+    if (sp < low || sp >= end) return;
     fprintf(stderr, "    stack:");
     for (int found = 0; sp < end && found < 24; sp += 8) {
         uint64_t v = *(const uint64_t *)(uintptr_t)sp;
-        if (v < img->base + 8 || v >= img->base + img->map_size) continue;
-        const uint8_t *p = (const uint8_t *)(uintptr_t)v;
-        if (p[-5] != 0xe8 && p[-2] != 0xff && p[-3] != 0xff && p[-6] != 0xff) continue; // not after a call
+        uint8_t p[6];
+        if (!bg3_elf_read_code(v - 6, p, 6)) continue;
+        if (p[1] != 0xe8 && p[4] != 0xff && p[3] != 0xff && p[0] != 0xff) continue; // not after a call
         fprintf(stderr, " %llx", (unsigned long long)v);
         found++;
     }

@@ -36,6 +36,8 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
         const char *import = bg3_tramp_name(ts->cpu.rip);
         fprintf(stderr, "[crash] in host code (lr 0x%lx); last import %s\n", d->lr.x, import ? import : "unknown");
     }
+    fflush(stderr);
+    fsync(STDERR_FILENO); // the next part reads a file, and could wait for ever if this thread was doing that
     if (ts) bg3_print_stack(ts, fn ? d->cpu_gprs[4].x : ts->cpu.r[R_RSP]);
     fflush(stderr);
     fsync(STDERR_FILENO);
