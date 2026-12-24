@@ -12,6 +12,7 @@ pub mod div_mul;
 pub mod lower;
 pub mod lower_ext;
 pub mod memory;
+pub mod nxi;
 pub mod sha256;
 pub mod trampolines;
 pub mod x87_env;

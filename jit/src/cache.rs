@@ -70,9 +70,9 @@ impl Drop for MmapReadOnly {
     }
 }
 
-const CACHE_MAGIC: &[u8; 8] = b"BG3JIT01";
-const CACHE_VERSION: u32 = 16; // 16: the lookup table size, which translated code has built in, doubled
-const RECORD_MAGIC: u32 = 0x5245_4332; // "REC2"
+pub const CACHE_MAGIC: &[u8; 8] = b"BG3JIT01";
+pub const CACHE_VERSION: u32 = 16; // 16: the lookup table size, which translated code has built in, doubled
+pub const RECORD_MAGIC: u32 = 0x5245_4332; // "REC2"
 
 pub const FLAG_EH: u32 = 4;
 pub const FLAG_DYNAREC: u32 = 8;

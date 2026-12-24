@@ -1,0 +1,21 @@
+[package]
+name = "bg3-rt"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Runs code that bg3-aot and bg3-link made in advance. No translator, no standard library."
+
+[lib]
+name = "bg3rt"
+crate-type = ["staticlib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]
