@@ -57,21 +57,21 @@ Direkter End-to-End-Hardware-Vergleich zwischen einem **High-End-24-GB-Flaggschi
 
 | Launcher (DE / EN) | Hauptmenü (Controller-UI) |
 |---|---|
-| ![Launcher](docs/shot_launcher.png) | ![Hauptmenü](docs/shot_menu.png) |
+| ![Launcher](shot_launcher.png) | ![Hauptmenü](shot_menu.png) |
 
 | Nautiloide 3D-Gameplay (Touch / Hotbar) | Nautiloide 3D-Gameplay (Controller-Kreismenü) |
 |---|---|
-| ![Nautiloide Gameplay](docs/shot_nautiloid.png) | ![Kreismenü](docs/shot_radial.png) |
+| ![Nautiloide Gameplay](shot_nautiloid.png) | ![Kreismenü](shot_radial.png) |
 
 ### Screenshots — Einstiegsklasse 8 GB (Samsung Galaxy Tab S8 Ultra · Adreno 730 · Auto-Turnip `v26.0.0-R8`)
 
 | 3D-Hauptmenü Stadtansicht (`15,5–16,5 FPS`, 0 schwarze Kacheln) | 3D-Hauptmenü Bhaal-Tempel (`16,0–16,6 FPS`) |
 |---|---|
-| ![Tab S8 Ultra Stadtansicht](docs/shot_tabs8_menu.jpg) | ![Tab S8 Ultra Bhaal-Tempel](docs/shot_tabs8_bhaal.jpg) |
+| ![Tab S8 Ultra Stadtansicht](shot_tabs8_menu.jpg) | ![Tab S8 Ultra Bhaal-Tempel](shot_tabs8_bhaal.jpg) |
 
 | Akt 1 Nautiloide Live-3D-Gameplay (`15–17 FPS`, `4,67 GiB` PSS, `1,29 GiB` frei) |
 |---|
-| ![Tab S8 Ultra Nautiloide Gameplay](docs/shot_tabs8_nautiloid.jpg) |
+| ![Tab S8 Ultra Nautiloide Gameplay](shot_tabs8_nautiloid.jpg) |
 
 ---
 
@@ -131,4 +131,4 @@ Für signierte Release-Builds `BG3_KEYSTORE`, `BG3_KEYSTORE_PASSWORD`, `BG3_KEY_
 python3 scripts/audit-clean-tree.py
 ```
 
-Siehe [README.md](README.md) für die englische Version, [CHANGELOG.md](CHANGELOG.md) für die Versionshistorie und [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) für Lizenzhinweise.
+Siehe [README.md](README.md) für die englische Version, [CHANGELOG.md](CHANGELOG.md) für die Versionshistorie und [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) für Lizenzhinweise.

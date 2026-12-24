@@ -17,3 +17,8 @@ No copyrighted game binaries, shaders, scripts, textures, audio, or other game a
 
 - **libadrenotools** (`https://github.com/bylaws/libadrenotools`) — BSD-2-Clause License (optional custom Vulkan driver loader with automatic fallback to System Vulkan).
 - **Mesa Turnip (`libvulkan_turnip.so`, v26.0.0-R8)** (`https://gitlab.freedesktop.org/mesa/mesa`, packaged via `https://github.com/K11MCH1/AdrenoToolsDrivers`) — MIT License (bundled Adreno 6xx/7xx Vulkan 1.4 driver, auto-selected on Adreno 6xx and legacy Vulkan <1.3 Adreno 7xx with automatic fallback to System Vulkan).
+
+## Switch 2
+
+- **`baldurs-gate-3-android`** by zwaetschge — MIT. This project is a fork of it.
+- Console programs link **libounce**, **OunceVK / Mesa NVK** and **libkaihen** from the ounce-devkit. They are not included in this repository.
