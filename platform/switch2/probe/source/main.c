@@ -9,23 +9,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <switch.h>
 #include <kaihen.h>
+#include <switch2/memory/heap.h>
+#define VK_USE_PLATFORM_VI_NN 1
 #include <vulkan/vulkan.h>
 
 #define MB ((size_t)1 << 20)
 static FILE *g_log;
 static PadState g_pad;
+static bool g_console; // Vulkan runs before the text console opens, so those lines go to the log only
 
 static void out(const char *fmt, ...) {
     va_list ap;
-    va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n");
+    if (g_console) { va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n"); }
     if (g_log) {
         va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap); fputc('\n', g_log);
         fflush(g_log); fsync(fileno(g_log));
     }
-    consoleUpdate(NULL);
+    if (g_console) consoleUpdate(NULL);
 }
 static double ms(u64 t0) { return armTicksToNs(armGetSystemTick() - t0) / 1e6; }
 
@@ -58,11 +62,16 @@ static void info(void) {
         envHasHeapOverride() ? (u64)envGetHeapOverrideSize() >> 20 : 0);
 }
 
+// malloc alone proves nothing (probe 1 "got" 12 GB of a 9 GB process), so every page is written.
 static void heap_max(void) {
-    out("step: largest single malloc");
-    size_t lo = 0, hi = 12288;
-    while (lo + 16 < hi) { size_t m = (lo + hi) / 2; void *p = malloc(m * MB); if (p) { free(p); lo = m; } else hi = m; }
-    out("heap: largest malloc about %zu MB", lo);
+    enum { MAX = 64 }; static void *p[MAX]; int n = 0;
+    out("heap: %" PRIu64 " MB free by the allocator's count", (u64)heapGetFreeSize() >> 20);
+    out("step: fill memory in 256 MB blocks, leaving 512 MB");
+    const u64 t = armGetSystemTick();
+    while (n < MAX && heapGetFreeSize() > 768 * MB && (p[n] = malloc(256 * MB))) { memset(p[n], 0xA5, 256 * MB); n++; }
+    out("heap: wrote %d MB in %.0f ms, %" PRIu64 " MB still free", n * 256, ms(t), (u64)heapGetFreeSize() >> 20);
+    while (n) free(p[--n]);
+    out("heap: %" PRIu64 " MB free after release", (u64)heapGetFreeSize() >> 20);
 }
 
 // ---- Vulkan
@@ -73,15 +82,32 @@ static const char *const k_ext[] = { // named in the game's executable; optional
     "VK_EXT_shader_stencil_export", "VK_EXT_memory_budget", "VK_EXT_memory_priority", "VK_EXT_hdr_metadata",
     "VK_AMD_device_coherent_memory"};
 
+static VKAPI_ATTR VkBool32 VKAPI_CALL on_vk(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
+                                            const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
+    (void)type; (void)user; out("driver [%x]: %s", sev, d->pMessage); return VK_FALSE;
+}
+
 static void vulkan(void) {
+    u32 ni = 0; vkEnumerateInstanceExtensionProperties(NULL, &ni, NULL);
+    VkExtensionProperties *ie = calloc(ni ? ni : 1, sizeof *ie); bool dbg = false;
+    if (ie) { vkEnumerateInstanceExtensionProperties(NULL, &ni, ie); for (u32 i = 0; i < ni; i++) { out("instance ext: %s", ie[i].extensionName); dbg |= !strcmp(ie[i].extensionName, "VK_EXT_debug_utils"); } free(ie); }
+    const char *want[3] = {"VK_KHR_surface", "VK_NN_vi_surface", "VK_EXT_debug_utils"};
+    VkDebugUtilsMessengerCreateInfoEXT dci = {.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+        .messageSeverity = 0x1111, .messageType = 7, .pfnUserCallback = on_vk};
     out("step: vkCreateInstance");
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_3};
-    VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
+    VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
+        .pNext = dbg ? &dci : NULL, .enabledExtensionCount = dbg ? 3 : 2, .ppEnabledExtensionNames = want};
     VkInstance inst; VkResult r = vkCreateInstance(&ci, NULL, &inst);
     if (r) { out("vulkan: vkCreateInstance FAILED %d", r); return; }
+    VkDebugUtilsMessengerEXT msg = VK_NULL_HANDLE;
+    PFN_vkCreateDebugUtilsMessengerEXT mk = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(inst, "vkCreateDebugUtilsMessengerEXT");
+    PFN_vkDestroyDebugUtilsMessengerEXT rm = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(inst, "vkDestroyDebugUtilsMessengerEXT");
+    if (dbg && mk) mk(inst, &dci, NULL, &msg);
+    out("step: vkEnumeratePhysicalDevices");
     u32 n = 1; VkPhysicalDevice pd = VK_NULL_HANDLE;
     r = vkEnumeratePhysicalDevices(inst, &n, &pd);
-    if ((r && r != VK_INCOMPLETE) || !n) { out("vulkan: no device (%d)", r); vkDestroyInstance(inst, NULL); return; }
+    if ((r && r != VK_INCOMPLETE) || !n) { out("vulkan: no device (%d)", r); { if (msg && rm) rm(inst, msg, NULL); vkDestroyInstance(inst, NULL); }; return; }
 
     VkPhysicalDeviceSubgroupProperties sg = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
     VkPhysicalDeviceProperties2 p = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &sg};
@@ -117,12 +143,14 @@ static void vulkan(void) {
     VkPhysicalDeviceMemoryProperties m; vkGetPhysicalDeviceMemoryProperties(pd, &m);
     for (u32 i = 0; i < m.memoryHeapCount; i++) out("vulkan heap %u: %" PRIu64 " MB flags 0x%x", i, (u64)m.memoryHeaps[i].size >> 20, m.memoryHeaps[i].flags);
     for (u32 i = 0; i < m.memoryTypeCount; i++) out("vulkan memory type %u: heap %u flags 0x%x", i, m.memoryTypes[i].heapIndex, m.memoryTypes[i].propertyFlags);
-    vkDestroyInstance(inst, NULL);
+    { if (msg && rm) rm(inst, msg, NULL); vkDestroyInstance(inst, NULL); };
 }
 
 // ---- SD card: a 256 MB scratch file, written, read back and removed.
 static void sd(void) {
     const char *path = "sdmc:/bg3-nx2/probe.tmp"; const size_t block = 4 * MB; const int blocks = 64;
+    struct statvfs v;
+    if (!statvfs("sdmc:/", &v)) out("sd: %.1f GB free of %.1f GB", (double)v.f_bavail * v.f_frsize / 1e9, (double)v.f_blocks * v.f_frsize / 1e9);
     out("step: SD write/read, 256 MB");
     u8 *b = memalign(0x1000, block); if (!b) { out("sd: no buffer"); return; }
     memset(b, 0x5A, block);
@@ -192,15 +220,19 @@ static void image(size_t size) {
 }
 
 int main(void) {
-    consoleInit(NULL); padConfigureInput(1, HidNpadStyleSet_NpadStandard); padInitializeDefault(&g_pad);
     mkdir("sdmc:/bg3-nx2", 0777); mkdir("sdmc:/bg3-nx2/logs", 0777);
-    g_log = fopen("sdmc:/bg3-nx2/logs/probe.txt", "w");
-    out("BG3 NX2 probe 1 (%s %s)%s", __DATE__, __TIME__, g_log ? "" : "  NO LOG FILE");
+    g_log = fopen("sdmc:/bg3-nx2/logs/probe2.txt", "w");
+    if (g_log) dup2(fileno(g_log), STDERR_FILENO); // Mesa's own messages
+    out("BG3 NX2 probe 2 (%s %s)", __DATE__, __TIME__);
     out("applet type %d (0 = title takeover)", appletGetAppletType());
-    info(); heap_max(); vulkan(); sd();
-    jit(1 * MB); jit(64 * MB); image(32 * MB); image(512 * MB); image(1024 * MB);
+    vulkan(); // first, in a clean process: the screen is black until it ends
+    consoleInit(NULL); g_console = true;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard); padInitializeDefault(&g_pad);
+    out("Vulkan step done%s", g_log ? "" : "  NO LOG FILE");
+    info(); heap_max(); sd();
+    jit(1 * MB); image(1024 * MB);
     out("step: clocks. All other tests are done.");
-    out("Leave it 10 s in each: docked, handheld charging, handheld on battery. Then press +.");
+    out("No need to wait: press + when you see this.");
     Result psm = psmInitialize(); u64 last = 0;
     while (appletMainLoop()) {
         padUpdate(&g_pad); if (padGetButtonsDown(&g_pad) & HidNpadButton_Plus) break;

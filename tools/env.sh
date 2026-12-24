@@ -3,5 +3,7 @@
 _here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$_here/env.local.sh" ] && . "$_here/env.local.sh"
 : "${BG3NX_STORE:?set BG3NX_STORE in tools/env.local.sh}"
-export BG3NX_STORE DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
+# Compiler output and tools: many small reads, so on the internal SSD. The store is a USB hard disk.
+BG3NX_FAST="${BG3NX_FAST:-$HOME/.local/share/bg3-nx2}"
+export BG3NX_STORE BG3NX_FAST DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 . "$_here/caps.sh"

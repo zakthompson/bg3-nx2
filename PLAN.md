@@ -43,7 +43,7 @@ Sources: the user's own kaiHEN console, and the reference projects in §2.3.
 ### 2.2 Constraints learned from prior art
 
 - **Syscall allowlist (critical).** kaiHEN lets a homebrew program call only the SVCs its loader hints. aw-nx2 lists 0x01–0x29, 0x2C–0x2D, 0x32–0x36 and 0x80 on its kaiHEN version. **Any other SVC ends the process silently, with no exception and no crash report.** The code-memory and process-mapping SVCs are not on that list. Consequences:
-  - **Update 2026-12-24:** kaiHEN's RO service can map code for homebrew, so JIT is probably available. See `docs/feasibility.md`; the console probe decides. The next line is the original assumption.
+  - **Update 2026-12-24:** kaiHEN's RO service can map code for homebrew, so JIT is available: confirmed on the console up to 512 MB of code. See `docs/feasibility.md`. The next line is the original assumption.
   - **No JIT.** Treat this as settled: the port is **100% AOT**. Replace upstream's lazy-JIT fallback with an **x86-64 interpreter fallback**, the pattern bloodborne-ounce uses (`bbcpu`).
   - **No fixed-address or double mapping.** Guest memory must live inside the normal heap. aw-nx2 allocates its whole 4 GB guest space as one heap block. **[VERIFY]** whether `bin/bg3` and its `.so` files are position-independent (PIE/PIC). If any segment needs a fixed address, the loader has to relocate it.
   - The Linux-userland shim must never issue a non-allowlisted SVC. Wrap every SVC in one module and check it against the allowlist in CI.

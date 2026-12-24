@@ -15,14 +15,16 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
   describe 96.56% of `.text`; 3.33% is padding and 0.12% (108 KB) is unexplained so far.
 
 ## Changed from the plan
-- **JIT is probably available.** The plan calls "no JIT" settled. The SVC limit is real, but kaiHEN's RO service makes
-  the mapping calls for homebrew: libounce's `jitCreate` with `-lkaihen`, and `kaihenMapJitImage` for one image of
-  code and data (`libkaihen/JIT.md`). RO's source sets no size limit for an image. **Unproven here** until the probe
-  runs. If it passes:
-  - translated code can be a file on the SD card, mapped at start, not linked into the NRO;
-  - upstream's lazy JIT can be ported as the fallback, so an interpreter is not needed first.
-  AOT stays the main path: published JIT code needs a second staging copy in memory.
-
+- **Executable memory works (Q-1, on the console).** The plan calls "no JIT" settled; that was wrong. `jitCreate` with
+  `-lkaihen` ran and republished code, about 0.3 ms per small publish. `kaihenMapJitImage` mapped 512 MB of code with
+  512 MB of data in 28 ms, and code at both ends of it ran. So translated code can be a file on the SD card, and
+  upstream's lazy JIT can be ported as the fallback.
+- **The CPU does not slow down on battery (Q-1).** 1101 MHz in handheld on battery and on the charger, 995 MHz docked,
+  measured with a counted instruction loop on an otherwise idle console at 81% battery. The GPU is not measured yet.
+- **SD card (Q-1):** 757 MB/s sequential read, 0.33 ms per random 64 KB read, on a fresh 256 MB file.
+- **Mac and Linux data differ.** 11 files (26.6 GB) are identical by SHA-1. The other 46 (128.4 GB) differ in content:
+  sampled Mac data matched none of the Linux chunks. The Linux depot needs its own download
+  (`tools/fetch_linux_data.sh`, `tools/compare_depots.py`).
 - **Relaxed memory ordering is already in upstream.** PLAN.md §6 Tier 1 #1 expects a large gain from it. Upstream orders
   ordinary loads and stores only in functions with `PAUSE`, a memory `XCHG`, or a short body around a `LOCK` operation
   (`jit/src/lower.rs`, `strict_arm_tso_enabled` for the full mode). Its published frame rates include that gain, so little
@@ -30,6 +32,8 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 - **The console's kaiHEN is new enough for the JIT calls:** 20261208.1; image mapping arrived on 2026-11-14.
 
 ## Open
-- Vulkan coverage, clocks on battery, usable heap, SD speed: `platform/switch2/probe` (console queue, Q-1).
-- Which data files differ between the Mac and Linux builds: needs the Linux file list (`tools/fetch_linux_manifest.sh`).
-- CPU cost of translated code at Switch 2 clocks (PLAN.md Gate A). The largest risk to the project.
+- **Vulkan:** probe 1 got `VK_ERROR_INITIALIZATION_FAILED` when listing devices. ff7-recomp-nx runs on the same driver, so
+  the probe's own order (text console and a huge malloc first) is the suspect. Q-2 tests it.
+- **Usable heap:** the loader hands over 8992 MB. Probe 1's "12276 MB" is meaningless (malloc without touching). Q-2.
+- CPU cost of translated code at 1.1 GHz (PLAN.md Gate A). The largest risk to the project.
+- GPU clock on battery.
