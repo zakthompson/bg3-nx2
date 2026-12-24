@@ -10,7 +10,7 @@ const RET: u64 = 0xDEAD_C0DE_0000_0001;
 const SLOT: usize = 64;
 
 /// Translated snippets, one per 64-byte slot, each followed by `ret`.
-struct Code { mem: Vec<u8>, n: usize, stack: Vec<u64> }
+struct Code { mem: Vec<u8>, n: usize, stack: Vec<u64>, cranelift: bool }
 impl Code {
     fn new(snippets: &[Vec<u8>]) -> Self {
         let mut mem = vec![0x90u8; 0x1000 + (snippets.len() + 1) * SLOT];
@@ -22,7 +22,7 @@ impl Code {
         }
         let base = mem.as_ptr() as u64;
         unsafe { w64_jit_init(base, mem.as_ptr(), mem.len(), core::ptr::null()); }
-        Self { mem, n: snippets.len(), stack: vec![0; 512] }
+        Self { mem, n: snippets.len(), stack: vec![0; 512], cranelift: false }
     }
     fn run(&mut self, i: usize, cpu: &mut SeCpu) {
         assert_eq!(self.result(i, cpu), SE_OK, "snippet {i}");
@@ -33,7 +33,7 @@ impl Code {
         let va = self.mem.as_ptr() as u64 + 0x1000 + (i * SLOT) as u64;
         let pe = unsafe { decoder::MappedPe::from_memory(self.mem.as_ptr() as u64, self.mem.as_ptr(), self.mem.len()) };
         let d = decoder::decode_function(&pe, va, 0).unwrap();
-        assert!(arm64_dynarec::try_compile_dynarec(Some(&pe), &d, false).unwrap().is_some(), "snippet {i} is not handled by the dynarec");
+        assert!(self.cranelift || arm64_dynarec::try_compile_dynarec(Some(&pe), &d, false).unwrap().is_some(), "snippet {i} is not handled by the dynarec");
         let sp = (self.stack.as_mut_ptr() as u64 + 2048) & !15;
         unsafe { *(sp as *mut u64) = RET; }
         cpu.r[4] = sp;
@@ -561,6 +561,34 @@ fn float_to_integer() {
             s.xmm[2] = bytes(&[two(63) as f32, 0.0, 0.0, 0.0]);
             c.run(n + 3, &mut s);
             assert_eq!(s.r[2], f as u64, "{f} to u64");
+        }
+    }
+}
+
+#[test]
+fn x87_as_the_game_uses_it() {
+    let _g = LOCK.lock().unwrap();
+    let (load_a, load_b, store): (&[u8], &[u8], &[u8]) = (&[0xDD, 0x07], &[0xDD, 0x06], &[0xDD, 0x1A]); // [rdi], [rsi], [rdx]
+    let cases: [(&[&[u8]], fn(f64, f64) -> f64); 5] = [
+        (&[load_a, load_b, &[0xDD, 0xD8], store], |a, _| a),                     // fstp st(0)
+        (&[load_a, load_b, &[0xDD, 0xD9], store], |_, b| b),                     // fstp st(1)
+        (&[load_a, &[0xD9, 0xC0], &[0xDD, 0xD8], store], |a, _| a),              // fld st(0)
+        (&[load_a, &[0xD9, 0xEE], &[0xDD, 0xD8], store], |a, _| a),              // fldz
+        (&[load_a, &[0xDB, 0x3A], &[0xDB, 0x2A], store], |a, _| a),              // fstp / fld 80 bits [rdx]
+    ];
+    let mut c = Code::new(&cases.iter().map(|c| c.0.concat()).collect::<Vec<_>>());
+    c.cranelift = true;
+    for (i, case) in cases.iter().enumerate() {
+        for (a, b) in [(1.5f64, -2.25f64), (-0.0, 7.0), (1e300, 1e-310), (5e-324, f64::INFINITY)] {
+            let out = [0f64; 2];
+            let mut s = cpu();
+            (s.r[7], s.r[6], s.r[2]) = (&a as *const _ as u64, &b as *const _ as u64, out.as_ptr() as u64);
+            c.run(i, &mut s);
+            let got = unsafe { std::ptr::read_volatile(out.as_ptr()) };
+            let want = (case.1)(a, b);
+            // 80-bit numbers too small for a normal double become 0 when they are read back.
+            let want = if i == 4 && want.is_subnormal() { 0.0 } else { want };
+            assert_eq!(got.to_bits(), want.to_bits(), "case {i}: {a} {b}");
         }
     }
 }

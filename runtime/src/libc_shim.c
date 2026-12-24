@@ -838,18 +838,27 @@ static int32_t shim___xpg_strerror_r(SeCpu *c) {
     return sysv_ret(c, 0);
 }
 static int32_t shim_strsignal(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)strsignal((int)SYSV_ARG0(c))); }
-static int32_t shim_strtol(SeCpu *c) { return sysv_ret(c, (uint64_t)strtol((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
-static int32_t shim_strtoul(SeCpu *c) { return sysv_ret(c, (uint64_t)strtoul((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
-static int32_t shim_strtoll(SeCpu *c) { return sysv_ret(c, (uint64_t)strtoll((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
-static int32_t shim_strtoull(SeCpu *c) { return sysv_ret(c, (uint64_t)strtoull((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
+/* The guest has its own errno, and C++'s stoi, stof and stream input look there for ERANGE.
+ * macOS also sets EINVAL when there is no number, which Linux doesn't. */
+#define NUMBER(type, expr) ({ errno = 0; type v_ = (expr); if (errno == ERANGE) sync_errno(); v_; })
+#define TEXT_ARGS (const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c)
+static int32_t shim_strtol(SeCpu *c) { return sysv_ret(c, (uint64_t)NUMBER(long, strtol(TEXT_ARGS, (int)SYSV_ARG2(c)))); }
+static int32_t shim_strtoul(SeCpu *c) { return sysv_ret(c, NUMBER(unsigned long, strtoul(TEXT_ARGS, (int)SYSV_ARG2(c)))); }
+static int32_t shim_strtoll(SeCpu *c) { return sysv_ret(c, (uint64_t)NUMBER(long long, strtoll(TEXT_ARGS, (int)SYSV_ARG2(c)))); }
+static int32_t shim_strtoull(SeCpu *c) { return sysv_ret(c, NUMBER(unsigned long long, strtoull(TEXT_ARGS, (int)SYSV_ARG2(c)))); }
 static int32_t shim_strtod(SeCpu *c) {
-    double v = strtod((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c));
-    sysv_fret_d(c, v);
+    sysv_fret_d(c, NUMBER(double, strtod(TEXT_ARGS)));
     return sysv_ret_void(c);
 }
 static int32_t shim_strtof(SeCpu *c) {
-    float v = strtof((const char *)(uintptr_t)SYSV_ARG0(c), (char **)(uintptr_t)SYSV_ARG1(c));
-    sysv_fret_f(c, v);
+    sysv_fret_f(c, NUMBER(float, strtof(TEXT_ARGS)));
+    return sysv_ret_void(c);
+}
+/* `long double` is returned on the x87 stack. The translator keeps those registers as double. */
+int32_t se_jit_x87_op(SeCpu *c, uint32_t op, uint64_t addr_or_reg, uint32_t identity);
+static int32_t shim_strtold(SeCpu *c) {
+    double v = NUMBER(double, strtod(TEXT_ARGS));
+    se_jit_x87_op(c, 2 /* fld m64 */, (uint64_t)(uintptr_t)&v, 1);
     return sysv_ret_void(c);
 }
 
@@ -1099,7 +1108,8 @@ static int32_t shim_fwrite(SeCpu *c) {
     return sysv_ret(c, (uint64_t)fwrite(ptr, sz, n, f));
 }
 static int32_t shim_fflush(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)fflush((FILE *)(uintptr_t)SYSV_ARG0(c))); }
-static int32_t shim_fseek(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)fseeko((FILE *)(uintptr_t)SYSV_ARG0(c), (off_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
+static int32_t ret_errno(SeCpu *c, int64_t r) { if (r < 0) sync_errno(); return sysv_ret(c, (uint64_t)r); }
+static int32_t shim_fseek(SeCpu *c) { return ret_errno(c, fseeko((FILE *)(uintptr_t)SYSV_ARG0(c), (off_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
 static int32_t shim_ftell(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)ftello((FILE *)(uintptr_t)SYSV_ARG0(c))); }
 static int32_t shim_rewind(SeCpu *c) { rewind((FILE *)(uintptr_t)SYSV_ARG0(c)); return sysv_ret_void(c); }
 static int32_t shim_feof(SeCpu *c) { return sysv_ret(c, (uint64_t)feof((FILE *)(uintptr_t)SYSV_ARG0(c))); }
@@ -1561,17 +1571,17 @@ static int32_t shim_eventfd_read(SeCpu *c) {
     eventfd_t val = 0;
     int r = (read((int)SYSV_ARG0(c), &val, sizeof(val)) == sizeof(val)) ? 0 : -1;
     if (r == 0 && SYSV_ARG1(c)) *(uint64_t *)(uintptr_t)SYSV_ARG1(c) = val;
-    return sysv_ret(c, (uint64_t)(int64_t)r);
+    return ret_errno(c, r);
 }
 static int32_t shim_eventfd_write(SeCpu *c) {
     eventfd_t val = SYSV_ARG1(c);
     int r = (write((int)SYSV_ARG0(c), &val, sizeof(val)) == sizeof(val)) ? 0 : -1;
-    return sysv_ret(c, (uint64_t)(int64_t)r);
+    return ret_errno(c, r);
 }
 static int32_t shim_timerfd_create(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)timerfd_create((int)SYSV_ARG0(c), (int)SYSV_ARG1(c))); }
 static int32_t shim_timerfd_settime(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)timerfd_settime((int)SYSV_ARG0(c), (int)SYSV_ARG1(c), (const struct itimerspec *)(uintptr_t)SYSV_ARG2(c), (struct itimerspec *)(uintptr_t)SYSV_ARG3(c))); }
-static int32_t shim_epoll_create(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)epoll_create((int)SYSV_ARG0(c))); }
-static int32_t shim_epoll_create1(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)epoll_create1((int)SYSV_ARG0(c))); }
+static int32_t shim_epoll_create(SeCpu *c) { return ret_errno(c, epoll_create((int)SYSV_ARG0(c))); }
+static int32_t shim_epoll_create1(SeCpu *c) { return ret_errno(c, epoll_create1((int)SYSV_ARG0(c))); }
 static int32_t shim_epoll_ctl(SeCpu *c) {
     /* x86-64 struct epoll_event is PACKED (12 bytes: u32 events, u64 data)!
      * On ARM64 Linux struct epoll_event is 16 bytes (4 bytes pad). Convert cleanly! */
@@ -1960,8 +1970,9 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("strtoull_l", shim_strtoull);
     bg3_register_trampoline("strtod", shim_strtod);
     bg3_register_trampoline("strtod_l", shim_strtod);
-    bg3_register_trampoline("strtold_l", shim_strtod);
+    bg3_register_trampoline("strtold_l", shim_strtold);
     bg3_register_trampoline("strtof", shim_strtof);
+    bg3_register_trampoline("strtof_l", shim_strtof);
     bg3_register_trampoline("qsort", shim_qsort);
     bg3_register_trampoline("__xpg_basename", shim___xpg_basename);
 

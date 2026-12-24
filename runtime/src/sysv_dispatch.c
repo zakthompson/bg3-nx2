@@ -327,6 +327,8 @@ void bg3_sync_trampolines_to_jit(void) {
         } else if (g_tramps[i].fn != NULL) {
             w64_jit_register_direct(tramp_va_for_idx(i), (const void *)g_tramps[i].fn);
             count++;
+        } else if (g_tramps[i].fn_ctx == unimplemented_stub && getenv("BG3_LIST_MISSING")) {
+            LOGI("missing import: %s", g_tramps[i].name);
         }
     }
     pthread_mutex_unlock(&g_tramp_lock);

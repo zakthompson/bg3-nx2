@@ -1049,7 +1049,7 @@ pub unsafe extern "C" fn se_jit_x87_op(c: *mut SeCpu, op: u32, addr_or_reg: u64,
             11 => { let v = s.pop() as f32; store_u(c, addr_or_reg, v.to_bits() as u64, 4); }
             12 => { let v = s.st[s.idx(0)]; store_u(c, addr_or_reg, v.to_bits(), 8); }
             13 => { let v = s.pop(); store_u(c, addr_or_reg, v.to_bits(), 8); }
-            14 => { let v = s.pop(); let ti = s.idx(i.saturating_sub(1)); s.st[ti] = v; }
+            14 => { let ti = s.idx(i); s.st[ti] = s.st[s.top]; s.pop(); } // st(0): just drops it
             61 => {
                 // FLD m80fp (80-bit x87 extended -> f64)
                 let mant = if id { core::ptr::read_unaligned(addr_or_reg as *const u64) } else { se_jit_load_u64(c, addr_or_reg, 8) };
