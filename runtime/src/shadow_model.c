@@ -3,6 +3,8 @@
 // the result uses the game's own vertices. Several edges collapse in one pass over the model, each vertex at most once.
 //
 // Only the position matters in a shadow map, so vertices at the same place count as one. That also closes the seams.
+// Where a texture cuts holes its coordinates matter, too (`look`): then only vertices that also agree in these count as one, so that seams of
+// the texture are borders, and nothing may move by which the texture would shift further than the surface may.
 // An open border stays exactly as it is: another model may continue there, and light would come through a gap.
 #include "shadow_model.h"
 #include <math.h>
@@ -13,7 +15,8 @@ typedef struct { double xx, yy, zz, xy, xz, yz, x, y, z, c, w; } Quadric; // the
 typedef struct { uint32_t from, to; float cost; } Edge;
 struct ShadowModel {
     uint32_t vertices, count;
-    float (*p)[3];
+    float (*p)[3], (*look)[4]; // look: NULL if only the position matters
+    float *moved; // with it: how far the texture has shifted around each vertex, at the most
     uint32_t *index, *first, *of, *to; // the triangles of vertex v are of[first[v]..first[v + 1]]; where v goes in this pass
     Quadric *q;
     uint8_t *border, *busy;
@@ -23,7 +26,7 @@ struct ShadowModel {
 
 void bg3_shadow_model_free(ShadowModel *m) {
     if (!m) return;
-    free(m->p), free(m->index), free(m->first), free(m->of), free(m->to), free(m->q), free(m->border), free(m->busy), free(m->edge), free(m->sorted), free(m);
+    free(m->p), free(m->look), free(m->moved), free(m->index), free(m->first), free(m->of), free(m->to), free(m->q), free(m->border), free(m->busy), free(m->edge), free(m->sorted), free(m);
 }
 const uint32_t *bg3_shadow_model_index(const ShadowModel *m) { return m->index; }
 
@@ -65,10 +68,16 @@ static int join(ShadowModel *m) { // vertices at the same place; m->to gets whic
             m->p[v][k] += 0.f; // -0 becomes 0
             if (!isfinite(m->p[v][k])) ok = 0;
         }
-        uint32_t bits[3];
+        for (int k = 0; k < 4 && m->look; k++) {
+            m->look[v][k] += 0.f;
+            if (!isfinite(m->look[v][k])) ok = 0;
+        }
+        uint32_t bits[3], uv[2] = {0};
         memcpy(bits, m->p[v], 12);
+        if (m->look) memcpy(uv, m->look[v], 8);
+        bits[0] ^= uv[0] * 0x9e3779b1u, bits[1] ^= uv[1] * 0x85ebca77u;
         uint32_t h = hash_position(bits) & (size - 1);
-        while (table[h] != UINT32_MAX && memcmp(m->p[table[h]], m->p[v], 12)) h = (h + 1) & (size - 1);
+        while (table[h] != UINT32_MAX && (memcmp(m->p[table[h]], m->p[v], 12) || (m->look && memcmp(m->look[table[h]], m->look[v], 8)))) h = (h + 1) & (size - 1);
         if (table[h] == UINT32_MAX) table[h] = v;
         m->to[v] = table[h];
     }
@@ -84,14 +93,17 @@ static void drop_flat(ShadowModel *m) { // follows m->to, and leaves out triangl
     }
     m->count = n;
 }
-ShadowModel *bg3_shadow_model(const float *position, uint32_t vertices, const uint32_t *index, uint32_t count) {
+ShadowModel *bg3_shadow_model(const float *position, const float *look, uint32_t vertices, const uint32_t *index, uint32_t count) {
     ShadowModel *m = calloc(1, sizeof *m);
     if (!m) return NULL;
     m->vertices = vertices, m->count = count - count % 3;
     m->p = malloc((size_t)vertices * sizeof *m->p), m->index = malloc((size_t)count * 4 + 4), m->first = malloc(((size_t)vertices + 2) * 4);
     m->of = malloc((size_t)count * 4 + 4), m->to = malloc((size_t)vertices * 4 + 4), m->q = calloc(vertices, sizeof *m->q);
     m->border = calloc(vertices, 1), m->busy = calloc(vertices, 1), m->edge = malloc((size_t)count * sizeof(Edge)), m->sorted = malloc((size_t)count * sizeof(Edge));
-    if (!m->p || !m->index || !m->first || !m->of || !m->to || !m->q || !m->border || !m->busy || !m->edge || !m->sorted) return bg3_shadow_model_free(m), NULL;
+    m->look = look ? malloc((size_t)vertices * sizeof *m->look) : NULL;
+    m->moved = look ? calloc(vertices, sizeof *m->moved) : NULL;
+    if (!m->p || (look && (!m->look || !m->moved)) || !m->index || !m->first || !m->of || !m->to || !m->q || !m->border || !m->busy || !m->edge || !m->sorted) return bg3_shadow_model_free(m), NULL;
+    if (look) memcpy(m->look, look, (size_t)vertices * sizeof *m->look);
     memcpy(m->p, position, (size_t)vertices * sizeof *m->p), memcpy(m->index, index, (size_t)m->count * 4);
     for (uint32_t i = 0; i < m->count; i++) if (index[i] >= vertices) return bg3_shadow_model_free(m), NULL;
     if (!join(m)) return bg3_shadow_model_free(m), NULL;
@@ -168,18 +180,50 @@ static double distance(const float *at, const float *pa, const float *pb, const 
     }
     return best;
 }
+// How far a triangle's texture would be from where it was at `from`. INFINITY if the weights differ by more than a quarter.
+static double shift(const ShadowModel *m, uint32_t from, const uint32_t *v) {
+    if (!m->look) return 0;
+    double p[3][3], n[3], w[3], sum = 0, per = 0;
+    for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) p[j][k] = (double)m->p[v[j]][k] - m->p[from][k];
+    normal(m->p[v[0]], m->p[v[1]], m->p[v[2]], n);
+    for (int j = 0; j < 3; j++) { // how much of each corner there is at the origin
+        const double *b = p[(j + 1) % 3], *c = p[(j + 2) % 3], x[3] = {b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]};
+        const double a = dot(n, x);
+        sum += w[j] = a > 0 ? a : 0;
+    }
+    if (!(sum > 0)) return INFINITY;
+    double at[4] = {0};
+    for (int j = 0; j < 3; j++) {
+        const float *a = m->look[v[j]], *b = m->look[v[(j + 1) % 3]];
+        const double e[3] = {p[j][0] - p[(j + 1) % 3][0], p[j][1] - p[(j + 1) % 3][1], p[j][2] - p[(j + 1) % 3][2]}, l = dot(e, e);
+        const double t = ((double)a[0] - b[0]) * ((double)a[0] - b[0]) + ((double)a[1] - b[1]) * ((double)a[1] - b[1]);
+        if (l > 0 && t / l > per) per = t / l; // the square of what the texture moves on by in a unit of length
+        for (int k = 0; k < 4; k++) at[k] += w[j] / sum * a[k];
+    }
+    const float *was = m->look[from];
+    if (fabs(at[2] - was[2]) > .25 || fabs(at[3] - was[3]) > .25) return INFINITY;
+    const double off = (at[0] - was[0]) * (at[0] - was[0]) + (at[1] - was[1]) * (at[1] - was[1]);
+    return off <= 1e-12 ? 0 : sqrt(off / per);
+}
 // Whether the surface around `to` would still come close to where `from` was. The planes don't tell: those of a thin tip run
 // along it, so that it could be cut off for nothing.
-static int stays(const ShadowModel *m, uint32_t from, uint32_t to, double most) {
+// The same for the texture, with all that it has shifted before.
+static int stays(ShadowModel *m, uint32_t from, uint32_t to, double most) {
+    double least = INFINITY;
     const uint32_t around[2] = {from, to};
     for (int k = 0; k < 2; k++)
         for (uint32_t i = m->first[around[k]]; i < m->first[around[k] + 1]; i++) {
             const uint32_t *t = m->index + (size_t)m->of[i] * 3;
             uint32_t v[3];
             for (int j = 0; j < 3; j++) v[j] = m->to[t[j]] == from ? to : m->to[t[j]];
-            if (v[0] != v[1] && v[1] != v[2] && v[2] != v[0] && distance(m->p[from], m->p[v[0]], m->p[v[1]], m->p[v[2]]) <= most) return 1;
+            if (v[0] != v[1] && v[1] != v[2] && v[2] != v[0] && distance(m->p[from], m->p[v[0]], m->p[v[1]], m->p[v[2]]) <= most) {
+                if (!m->look) return 1;
+                least = fmin(least, shift(m, from, v));
+            }
         }
-    return 0;
+    if (!m->look || (least += m->moved[from]) > sqrt(most)) return 0;
+    if (least > m->moved[to]) m->moved[to] = (float)least;
+    return 1;
 }
 static uint32_t key(float cost) {
     uint32_t bits;

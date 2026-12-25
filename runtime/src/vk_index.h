@@ -5,7 +5,7 @@
 // nothing with BG3_INDEX_ORDER=0.
 typedef struct { // of a command buffer
     struct Indices *of;
-    uint32_t pipeline;            // what bg3_vk_index_about says of it
+    uint64_t pipeline;            // what bg3_vk_index_about says of it
     uint8_t bytes, ours, shadow;  // shadow: this pass draws a shadow map
     struct { uint64_t buffer, at; } vertices[8];
 } IndexState;
@@ -14,9 +14,10 @@ void bg3_vk_index_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr
 void bg3_vk_index_made(VkBuffer b, const VkBufferCreateInfo *info);
 void bg3_vk_index_gone(VkBuffer b); // before it is destroyed
 void bg3_vk_index_placed(VkBuffer b, VkDeviceMemory m, VkDeviceSize at);
-void bg3_vk_index_mapped(VkDeviceMemory m, void *start_of_memory); // NULL before it is unmapped or freed
+void bg3_vk_index_mapped(VkDeviceMemory m, void *start_of_memory); // NULL before it is freed
+void *bg3_vk_index_start(VkDeviceMemory m); // of mapped memory; NULL: not known
 void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *info);
-uint32_t bg3_vk_index_about(VkPipeline p); // whether the order of the triangles doesn't matter with it, and where it finds positions
+uint64_t bg3_vk_index_about(VkPipeline p); // whether the order of the triangles doesn't matter with it, and where it finds positions
 void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType type);
 void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at);
 // Before a draw; returns how many indices to draw.

@@ -3565,16 +3565,23 @@ static int32_t vk_index_BindBufferMemory2(SeCpu *c, void *ctx) {
     for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++) bg3_vk_index_placed(in[i].buffer, in[i].memory, in[i].memoryOffset);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
+/* Memory that the game maps is mapped as a whole and stays so until it is freed. The game unmaps it when it has written its models,
+ * and then vk_index.c couldn't check them any more and gave up on them. */
 static int32_t vk_index_MapMemory(SeCpu *c, void *ctx) {
+    const VkDeviceMemory m = (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c);
     const VkDeviceSize at = (VkDeviceSize)SYSV_ARG2(c);
-    void **out = (void **)(uintptr_t)SYSV_ARG5(c);
-    VkResult r = ((PFN_vkMapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), at, (VkDeviceSize)SYSV_ARG3(c), (VkMemoryMapFlags)SYSV_ARG4(c), out);
-    /* Only when all of it is there: a part would have to be compared with each buffer. */
-    if (r == VK_SUCCESS && !at && SYSV_ARG3(c) == VK_WHOLE_SIZE) bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), *out);
-    return sysv_ret(c, (uint64_t)(int64_t)r);
+    uint8_t **out = (uint8_t **)(uintptr_t)SYSV_ARG5(c);
+    void *start = bg3_vk_index_start(m);
+    if (!start) {
+        VkResult r = ((PFN_vkMapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), m, 0, VK_WHOLE_SIZE, (VkMemoryMapFlags)SYSV_ARG4(c), &start);
+        if (r != VK_SUCCESS) return sysv_ret(c, (uint64_t)(int64_t)r);
+        bg3_vk_index_mapped(m, start);
+    }
+    *out = (uint8_t *)start + at;
+    return sysv_ret(c, (uint64_t)(int64_t)VK_SUCCESS);
 }
 static int32_t vk_index_UnmapMemory(SeCpu *c, void *ctx) {
-    bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), NULL);
+    if (bg3_vk_index_start((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c))) return sysv_ret_void(c);
     ((PFN_vkUnmapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c));
     return sysv_ret_void(c);
 }

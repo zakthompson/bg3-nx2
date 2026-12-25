@@ -13,8 +13,10 @@
 //
 // Shadow maps get models with fewer triangles (shadow_model.c): half of a frame's triangles went into them, over a million into
 // maps of 256 pixels. That is for pipelines that take nothing but the position from a vertex and are used in a pass that
-// draws a shadow map. Those that cut holes with a texture read its coordinates, too, so they keep their models, and so do
-// characters, whose positions the graphics chip computes. The vertex buffer is watched like the index buffer.
+// draws a shadow map. Those that cut holes with a texture read its coordinates, too, and sometimes a color that blends textures; they
+// get models on which the texture stays in its place (BG3_SHADOW_HOLES=0: they keep their own). Act 3 draws most of its walls that way.
+// Characters keep their models, as the graphics chip computes their positions. The vertex buffer is watched like the index buffer.
+// BG3_INDEX_STATS=1: how many of the triangles in shadow maps are drawn with which model, and why not with a simpler one.
 // BG3_SHADOW_MODELS=<mm> is how far the surface may move, on average around a vertex; 0 leaves the shadows as they are.
 #include "vk_index.h"
 #include "index_order.h"
@@ -35,12 +37,13 @@ typedef struct Indices {
     uint64_t buffer, memory, at, size, hash;
     uint32_t count, serial, first_frame, sorted_frame, before, after;
     uint64_t drawn; // indices, to begin with what matters most
-    int state, block;
+    int state, block, why; // why: a reason, if the shadow is left as it is
     uint32_t place; // in the block, in bytes
     uint8_t bytes;
     struct Shadow {
         int state, block;
-        uint32_t place, count, about, sorted_frame, before, after;
+        uint32_t place, count, sorted_frame, before, after;
+        uint64_t about;
         int32_t vertex; // is added to each index
         float scale; // the largest seen
         uint64_t buffer, at, hash, drawn; // the vertices
@@ -56,7 +59,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER; // everything here bu
 static struct { uint64_t memory; const uint8_t *start; } g_memory[MEMORIES];
 static struct { VkBuffer buffer; uint8_t *start; uint8_t used[BLOCK / UNIT]; } g_block[BLOCKS];
 static uint64_t g_pipe[PIPES];
-static uint32_t g_about[PIPES]; // of the pipeline at the same place
+static uint64_t g_about[PIPES]; // of the pipeline at the same place
 static uint32_t g_frame, g_serial;
 static VkDevice g_dev;
 static PFN_vkGetDeviceProcAddr g_gdpa;
@@ -67,6 +70,39 @@ int bg3_vk_index_on(void) {
     static int on = -1;
     if (on < 0) on = !getenv("BG3_INDEX_ORDER") || atoi(getenv("BG3_INDEX_ORDER"));
     return on;
+}
+static int holes_too(void) {
+    static int on = -1;
+    if (on < 0) on = !getenv("BG3_SHADOW_HOLES") || atoi(getenv("BG3_SHADOW_HOLES"));
+    return on;
+}
+// ---- What shadow maps are drawn with (BG3_INDEX_STATS)
+enum { SIMPLER, WAITS, CHANGED, NO_GAIN, NO_ROOM, UNREAD, OTHER_VERTICES, OTHER_PART, SMALL, HOLES, NOT_KNOWN, REASONS };
+static const char *const g_reason[REASONS] = {"simpler", "not yet", "changed", "no gain", "no room", "unreadable", "other vertices", "a part", "small", "not only positions", "unknown buffer"};
+static uint64_t g_stat[REASONS], g_stat_draws[REASONS], g_stat_saved;
+static int stats_on(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("BG3_INDEX_STATS") && atoi(getenv("BG3_INDEX_STATS"));
+    return on;
+}
+static void stat(int why, uint64_t indices, uint64_t saved) {
+    __atomic_fetch_add(&g_stat[why], indices, __ATOMIC_RELAXED), __atomic_fetch_add(&g_stat_draws[why], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_stat_saved, saved, __ATOMIC_RELAXED);
+}
+static void tell_stats(void) {
+    static uint64_t told;
+    static uint32_t since;
+    const uint64_t now = os_monotonic_ns();
+    const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), frames = frame - since;
+    if (!stats_on() || now - told < 10000000000ull || !frames) return;
+    char text[700];
+    int n = snprintf(text, sizeof text, "[index] shadow maps, thousands of triangles (draws) per frame: %.0f saved", (double)__atomic_exchange_n(&g_stat_saved, 0, __ATOMIC_RELAXED) / 3e3 / frames);
+    for (int i = 0; i < REASONS && n < (int)sizeof text; i++) {
+        const double k = (double)__atomic_exchange_n(&g_stat[i], 0, __ATOMIC_RELAXED) / 3e3 / frames, d = (double)__atomic_exchange_n(&g_stat_draws[i], 0, __ATOMIC_RELAXED) / frames;
+        if (d > 0) n += snprintf(text + n, sizeof text - (size_t)n, ", %s %.0f (%.0f)", g_reason[i], k, d);
+    }
+    if (told) fprintf(stderr, "%s\n", text);
+    told = now, since = frame;
 }
 static float shadow_error(void) { // in metres, the game's unit
     static int mm = -1;
@@ -109,6 +145,7 @@ static void drop_copies(Indices *x) {
         }
     for (Indices *u = x->users, *next; u; u = next) {
         next = u->shadow.next, u->shadow.next = NULL, u->shadow.serial = 0;
+        u->why = CHANGED;
         __atomic_store_n(&u->shadow.state, LEAVE, __ATOMIC_RELEASE);
     }
     x->users = NULL;
@@ -142,20 +179,33 @@ static const uint8_t *start_of(uint64_t memory) {
     for (int i = 0; memory && i < MEMORIES; i++) if (g_memory[i].memory == memory) return g_memory[i].start;
     return NULL;
 }
+void *bg3_vk_index_start(VkDeviceMemory m) {
+    pthread_mutex_lock(&g_lock);
+    const uint8_t *start = start_of((uint64_t)m);
+    pthread_mutex_unlock(&g_lock);
+    return (void *)(uintptr_t)start;
+}
 
 // ---- Pipelines
 // Where a pipeline that needs nothing else from a vertex finds its position, and where the matrix of the instance is.
 enum { ANY_ORDER = 1, POSITIONS = 2 };
 #define ABOUT(binding, instance_binding, stride, offset, instance_stride) \
     (POSITIONS | (binding) << 2 | (instance_binding) << 5 | (stride) << 8 | (offset) << 16 | (uint32_t)(instance_stride) << 24)
-static uint32_t binding_of(uint32_t about) { return about >> 2 & 7; }
-static uint32_t instance_binding_of(uint32_t about) { return about >> 5 & 7; }
-static uint32_t stride_of(uint32_t about) { return about >> 8 & 255; }
-static uint32_t offset_of(uint32_t about) { return about >> 16 & 255; }
-static uint32_t instance_stride_of(uint32_t about) { return about >> 24; }
-static uint32_t positions(const VkGraphicsPipelineCreateInfo *in) {
+// Also: that it reads texture coordinates (two halves) and perhaps a color (four bytes) from the same vertex, and where.
+#define TEXTURE (1ull << 32)
+#define COLOR (1ull << 33)
+#define ALL_OF_IT (TEXTURE | COLOR | 0xffffull << 40)
+static uint32_t texture_of(uint64_t about) { return about >> 40 & 255; }
+static uint32_t color_of(uint64_t about) { return about >> 48 & 255; }
+static uint32_t binding_of(uint64_t about) { return about >> 2 & 7; }
+static uint32_t instance_binding_of(uint64_t about) { return about >> 5 & 7; }
+static uint32_t stride_of(uint64_t about) { return about >> 8 & 255; }
+static uint32_t offset_of(uint64_t about) { return about >> 16 & 255; }
+static uint32_t instance_stride_of(uint64_t about) { return about >> 24 & 255; }
+static uint64_t positions(const VkGraphicsPipelineCreateInfo *in) {
     const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
-    const VkVertexInputAttributeDescription *position = NULL, *row[3] = {0};
+    const VkVertexInputAttributeDescription *position = NULL, *texture = NULL, *color = NULL, *row[3] = {0};
+    int others = 0;
     if (!v || (in->pColorBlendState && in->pColorBlendState->attachmentCount)) return 0;
     const VkVertexInputBindingDescription *of[8] = {0};
     for (uint32_t i = 0; i < v->vertexBindingDescriptionCount; i++) {
@@ -167,13 +217,23 @@ static uint32_t positions(const VkGraphicsPipelineCreateInfo *in) {
         const VkVertexInputAttributeDescription *a = &v->pVertexAttributeDescriptions[i];
         if (a->binding >= 8 || !of[a->binding]) return 0;
         if (of[a->binding]->inputRate == VK_VERTEX_INPUT_RATE_VERTEX) {
-            if (position || a->format != VK_FORMAT_R32G32B32_SFLOAT) return 0; // texture coordinates, or a packed position
-            position = a;
+            if (a->format == VK_FORMAT_R32G32B32_SFLOAT && !position) position = a;
+            else if (a->format == VK_FORMAT_R16G16_SFLOAT && !texture) texture = a;
+            else if (a->format == VK_FORMAT_R8G8B8A8_UNORM && !color) color = a;
+            else if (a->format == VK_FORMAT_R16G16B16A16_SNORM) others = 1; // the normal, which only chooses between textures
+            else return 0; // a packed position, or a character
         } else if (a->format == VK_FORMAT_R32G32B32A32_SFLOAT && a->offset % 16 == 0 && a->offset < 48) row[a->offset / 16] = a;
     }
     if (!position || !row[0] || !row[1] || !row[2] || row[1]->binding != row[0]->binding || row[2]->binding != row[0]->binding) return 0;
     if (position->offset > 255 || of[position->binding]->stride < position->offset + 12) return 0;
-    return ABOUT(position->binding, row[0]->binding, of[position->binding]->stride, position->offset, of[row[0]->binding]->stride);
+    if ((others || color) && !texture) return 0;
+    uint64_t more = 0;
+    if (texture) {
+        const uint32_t stride = of[position->binding]->stride;
+        if (!holes_too() || texture->binding != position->binding || texture->offset + 4 > stride || (color && (color->binding != position->binding || color->offset + 4 > stride))) return 0;
+        more = TEXTURE | (uint64_t)texture->offset << 40 | (color ? COLOR | (uint64_t)color->offset << 48 : 0);
+    }
+    return more | ABOUT(position->binding, row[0]->binding, of[position->binding]->stride, position->offset, of[row[0]->binding]->stride);
 }
 void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in) {
     if (!bg3_vk_index_on() || !p) return;
@@ -189,7 +249,7 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
               d != VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
     }
     const uint64_t h = (uint64_t)p;
-    const uint32_t about = any ? ANY_ORDER | positions(in) : 0;
+    const uint64_t about = any ? ANY_ORDER | positions(in) : 0;
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0, k = hash_of(h); i < 64; i++) {
         uint64_t *e = &g_pipe[(k + i) % PIPES];
@@ -200,7 +260,7 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
     }
     pthread_mutex_unlock(&g_lock);
 }
-uint32_t bg3_vk_index_about(VkPipeline p) {
+uint64_t bg3_vk_index_about(VkPipeline p) {
     const uint64_t h = (uint64_t)p;
     for (uint32_t i = 0, k = hash_of(h); i < 64; i++) {
         const uint64_t e = __atomic_load_n(&g_pipe[(k + i) % PIPES], __ATOMIC_ACQUIRE);
@@ -223,7 +283,7 @@ void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const 
 }
 // How much larger an instance is than its model. The game has written the matrix by the time of the draw.
 static float scale_of(const IndexState *s, uint32_t first_instance) { // with the lock
-    const uint32_t about = s->pipeline;
+    const uint64_t about = s->pipeline;
     const Indices *b = find(s->vertices[instance_binding_of(about)].buffer);
     const uint8_t *start = b ? start_of(b->memory) : NULL;
     const uint64_t at = s->vertices[instance_binding_of(about)].at + (uint64_t)first_instance * instance_stride_of(about);
@@ -239,7 +299,8 @@ static float scale_of(const IndexState *s, uint32_t first_instance) { // with th
 }
 static int same_vertices(const IndexState *s, const struct Shadow *h, int32_t vertex) {
     const uint32_t b = binding_of(s->pipeline);
-    return h->buffer == s->vertices[b].buffer && h->at == s->vertices[b].at && h->vertex == vertex && ((h->about ^ s->pipeline) & 0xffff00) == 0;
+    return h->buffer == s->vertices[b].buffer && h->at == s->vertices[b].at && h->vertex == vertex && ((h->about ^ s->pipeline) & 0xffff00) == 0 &&
+           (!(s->pipeline & TEXTURE) || ((h->about ^ s->pipeline) & ALL_OF_IT) == 0); // one that keeps a texture is good for all
 }
 static void want_shadow(IndexState *s, Indices *x, uint32_t instances, int32_t vertex, uint32_t first_instance) {
     struct Shadow *h = &x->shadow;
@@ -251,7 +312,7 @@ static void want_shadow(IndexState *s, Indices *x, uint32_t instances, int32_t v
         if (v) {
             h->buffer = v->buffer, h->at = s->vertices[b].at, h->serial = v->serial, h->vertex = vertex, h->about = s->pipeline;
             h->next = v->users, v->users = x, h->state = WANTED;
-        } else h->state = LEAVE;
+        } else x->why = UNREAD, h->state = LEAVE;
     }
     if (h->state == WANTED && same_vertices(s, h, vertex)) {
         if (scale > h->scale) h->scale = scale;
@@ -262,6 +323,7 @@ static void want_shadow(IndexState *s, Indices *x, uint32_t instances, int32_t v
 // With a count of 0: the game's own indices, for draws that aren't seen here.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance) {
     Indices *x = s->of;
+    if (count && s->shadow && !x && stats_on()) stat(count < SMALLEST ? SMALL : NOT_KNOWN, (uint64_t)count * instances, 0);
     if (!x) return count;
     enum { THEIRS, ORDERED, SHADOW };
     int want = THEIRS;
@@ -281,6 +343,11 @@ uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, ui
             if (shadow == READY) want = same_vertices(s, &x->shadow, vertex) ? SHADOW : want;
             else if (shadow == NEW || shadow == WANTED) want_shadow(s, x, instances, vertex, first_instance);
         }
+    }
+    if (count && s->shadow && stats_on()) {
+        const int state = __atomic_load_n(&x->shadow.state, __ATOMIC_ACQUIRE);
+        const int why = want == SHADOW ? SIMPLER : count < SMALLEST ? SMALL : !(s->pipeline & POSITIONS) ? HOLES : first || count != x->count ? OTHER_PART : state == LEAVE ? x->why : state == READY ? OTHER_VERTICES : WAITS;
+        stat(why, (uint64_t)(want == SHADOW ? x->shadow.count : count) * instances, want == SHADOW ? (uint64_t)(count - x->shadow.count) * instances : 0);
     }
     if (want != s->ours) {
         s->ours = (uint8_t)want;
@@ -324,8 +391,14 @@ static int read_game(const Job *j, uint8_t *to, uint64_t *hash) {
     *hash = h;
     return 1;
 }
-// The positions of the vertices low to high, in the same way.
-static int read_positions(const Indices *x, uint32_t serial, uint32_t low, uint32_t high, float *to, uint64_t *hash) {
+static float half(uint16_t h) {
+    const int e = h >> 10 & 31;
+    const float m = (float)(h & 1023), v = e == 31 ? NAN : e ? ldexpf(m + 1024, e - 25) : ldexpf(m, -24);
+    return h & 0x8000 ? -v : v;
+}
+// The positions of the vertices low to high, in the same way, and if `look` isn't NULL also their texture coordinates and the first
+// two parts of the color, which the shaders blend with (shadow_model.h).
+static int read_positions(const Indices *x, uint32_t serial, uint32_t low, uint32_t high, float *to, float (*look)[4], uint64_t *hash) {
     const struct Shadow *h = &x->shadow;
     const uint32_t stride = stride_of(h->about), step = PIECE / stride;
     uint64_t sum = 1469598103934665603ull;
@@ -334,13 +407,27 @@ static int read_positions(const Indices *x, uint32_t serial, uint32_t low, uint3
         pthread_mutex_lock(&g_lock);
         const Indices *b = x->serial == serial && h->serial ? find(h->buffer) : NULL;
         const uint64_t at = h->at + offset_of(h->about) + ((uint64_t)v + (uint32_t)h->vertex) * stride;
-        const uint8_t *start = b && b->serial == h->serial && at + (uint64_t)(n - 1) * stride + 12 <= b->size ? start_of(b->memory) : NULL;
+        const uint64_t row = h->at + ((uint64_t)v + (uint32_t)h->vertex) * stride;
+        const uint8_t *start = b && b->serial == h->serial && at + (uint64_t)(n - 1) * stride + 12 <= b->size && (!look || row + (uint64_t)n * stride <= b->size) ? start_of(b->memory) : NULL;
+        for (uint32_t i = 0; start && look && i < n; i++) {
+            const uint8_t *from = start + b->at + row + (size_t)i * stride;
+            float *l = look[v - low + i];
+            uint16_t uv[2];
+            memcpy(uv, from + texture_of(h->about), 4);
+            l[0] = half(uv[0]), l[1] = half(uv[1]), l[2] = l[3] = 0;
+            if (h->about & COLOR) for (int k = 0; k < 2; k++) l[2 + k] = (float)from[color_of(h->about) + (uint32_t)k] / 255;
+        }
         for (uint32_t i = 0; start && i < n; i++) memcpy(to + (size_t)(v - low + i) * 3, start + b->at + at + (size_t)i * stride, 12);
         pthread_mutex_unlock(&g_lock);
         if (!start) return 0;
         for (uint32_t i = 0; i < n * 3; i++) {
             uint32_t w;
             memcpy(&w, to + (size_t)(v - low) * 3 + i, 4);
+            sum = (sum ^ w) * 1099511628211ull, sum ^= sum >> 29;
+        }
+        for (uint32_t i = 0; look && i < n * 4; i++) {
+            uint32_t w;
+            memcpy(&w, &look[v - low][i], 4);
             sum = (sum ^ w) * 1099511628211ull, sum ^= sum >> 29;
         }
         v += n;
@@ -403,11 +490,11 @@ static void leave(Indices *x, uint32_t serial, int *state) {
     if (x->serial == serial) __atomic_store_n(state, LEAVE, __ATOMIC_RELEASE); // its copy stays until the buffer goes: it may be in use
     pthread_mutex_unlock(&g_lock);
 }
-enum { ORDER = 1, SHADOW = 2 };
+enum { ORDER = 1, SHADOW = 2, TEXTURED = 3 };
 static OrderKey key_of(const Job *j, int what, uint64_t hash, uint64_t vertices, float error) {
     uint32_t bits;
     memcpy(&bits, &error, 4);
-    return (OrderKey){hash ^ (vertices * 0x9e3779b97f4a7c15ull + bits) * (what == SHADOW), (uint64_t)what << 40 | (uint64_t)j->bytes << 32 | j->count};
+    return (OrderKey){hash ^ (vertices * 0x9e3779b97f4a7c15ull + bits) * (what != ORDER), (uint64_t)what << 40 | (uint64_t)j->bytes << 32 | j->count};
 }
 static int order_of(const Job *j, const uint8_t *in, uint8_t *out, uint64_t hash, uint32_t *before, uint32_t *after) {
     const OrderKey key = key_of(j, ORDER, hash, 0, 0);
@@ -463,17 +550,19 @@ static uint32_t shadow_of(const Job *j, uint8_t *in, uint8_t *out, uint64_t *ind
     if (high - low >= count * 4) return 0;
     const uint32_t vertices = high - low + 1;
     float *position = malloc((size_t)vertices * 12), least[3] = {INFINITY, INFINITY, INFINITY}, most[3] = {-INFINITY, -INFINITY, -INFINITY};
+    float (*look)[4] = x->shadow.about & TEXTURE ? malloc((size_t)vertices * sizeof *look) : NULL;
+    const int textured = look != NULL, enough = textured || !(x->shadow.about & TEXTURE);
     uint32_t *index = malloc((size_t)count * 4);
     ShadowModel *m = NULL;
     const float error = shadow_error() / scale;
-    const int read = position && index && read_positions(x, j->serial, low, high, position, hash);
+    const int read = position && index && enough && read_positions(x, j->serial, low, high, position, look, hash);
     OrderKey key = {0};
     if (read) {
-        key = key_of(j, SHADOW, *indices, *hash, error);
+        key = key_of(j, textured ? TEXTURED : SHADOW, *indices, *hash, error);
         uint32_t size;
         const int known = bg3_order_cache_get(key, out, count * (uint32_t)j->bytes, &size, before, after);
         if (known) {
-            free(position), free(index);
+            free(position), free(look), free(index);
             return known == ORDER_CACHE_FOUND ? size / (uint32_t)j->bytes : 0;
         }
         for (uint32_t i = 0; i < count; i++) {
@@ -481,9 +570,9 @@ static uint32_t shadow_of(const Job *j, uint8_t *in, uint8_t *out, uint64_t *ind
             for (int k = 0; k < 3; k++) least[k] = fminf(least[k], position[index[i] * 3 + k]), most[k] = fmaxf(most[k], position[index[i] * 3 + k]);
         }
         *before = bg3_index_runs(index, count, vertices);
-        m = bg3_shadow_model(position, vertices, index, count);
+        m = bg3_shadow_model(position, (const float *)look, vertices, index, count);
     }
-    free(position);
+    free(position), free(look);
     if (m) {
         // Small things keep their shape: no more than a hundredth of their size.
         const float size = sqrtf((most[0] - least[0]) * (most[0] - least[0]) + (most[1] - least[1]) * (most[1] - least[1]) + (most[2] - least[2]) * (most[2] - least[2]));
@@ -520,25 +609,32 @@ static void shadow_one(Indices *x, uint32_t serial, uint8_t *in, uint8_t *out) {
         __atomic_store_n(&h->state, SORTED, __ATOMIC_RELEASE);
     } else {
         if (room) give_back(block, place, n * (uint32_t)j.bytes);
-        if (x->serial == serial) __atomic_store_n(&h->state, LEAVE, __ATOMIC_RELEASE);
+        if (x->serial == serial) x->why = n ? NO_ROOM : hash ? NO_GAIN : UNREAD, __atomic_store_n(&h->state, LEAVE, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&g_lock);
 }
 // Whether the vertices and the indices are still what it was made of. Returns 1 if they have changed.
 static int check_shadow(Indices *x, uint32_t serial, uint8_t *in) {
     struct Shadow *h = &x->shadow;
-    uint64_t indices, hash = 0;
+    uint64_t indices = 0, hash = 0;
     uint32_t low, high;
     Job j;
     int ok = job_of(x, serial, &j) && read_game(&j, in, &indices) && indices == h->indices;
     if (ok) {
         range_of(in, j.count, j.bytes, &low, &high);
         float *position = high - low < j.count * 4 ? malloc(((size_t)high - low + 1) * 12) : NULL;
-        ok = position && read_positions(x, serial, low, high, position, &hash);
-        free(position);
+        float (*look)[4] = position && x->shadow.about & TEXTURE ? malloc(((size_t)high - low + 1) * sizeof *look) : NULL;
+        ok = position && (look || !(x->shadow.about & TEXTURE)) && read_positions(x, serial, low, high, position, look, &hash);
+        free(position), free(look);
     }
     pthread_mutex_lock(&g_lock);
     const int here = x->serial == serial && (h->state == SORTED || h->state == READY), same = ok && hash == h->hash;
+    if (here && !same) {
+        x->why = CHANGED;
+        static int told;
+        if (stats_on() && told < 40) told++, fprintf(stderr, "[index] a shadow model of %u indices, %u frames old: %s\n", x->count, __atomic_load_n(&g_frame, __ATOMIC_RELAXED) - h->sorted_frame,
+                                                     !j.count || !hash ? "can't be read" : indices != h->indices ? "other indices" : "other positions");
+    }
     if (here) __atomic_store_n(&h->state, same ? READY : LEAVE, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_lock);
     return here && !same;
@@ -610,6 +706,7 @@ static void worker(void *unused) {
                 pthread_mutex_unlock(&g_lock);
             }
         } else if (!again) sweep = 0;
+        tell_stats();
         if (!best && !shadow && !made) bg3_order_cache_flush();
         // Half of the time is for the game.
         const uint64_t took = os_monotonic_ns() - now;

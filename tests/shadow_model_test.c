@@ -28,7 +28,7 @@ static uint32_t borders(const float *p, uint32_t vertices, const uint32_t *x, ui
     return left;
 }
 static uint32_t check(const char *name, const float *p, uint32_t vertices, const uint32_t *x, uint32_t n, float error) {
-    ShadowModel *m = bg3_shadow_model(p, vertices, x, n);
+    ShadowModel *m = bg3_shadow_model(p, NULL, vertices, x, n);
     assert(m);
     const uint32_t k = bg3_shadow_model_to(m, error), *y = bg3_shadow_model_index(m);
     assert(k <= n && k % 3 == 0);
@@ -93,12 +93,65 @@ int main(void) {
     n = grid(one, 1, n);
     check("plate", p[0], one * 2, x, n, .02f);
 
+    // With a texture on it. Laid flat it costs nothing; where it is squeezed together in the middle, or a seam runs, more must stay.
+    static float look[(N + 1) * (N + 1) * 2][4];
+    n = grid(0, 0, 0);
+    uint32_t left[4];
+    for (int how = 0; how < 4; how++) {
+        EACH {
+            const double u = (double)i / N, v = (double)j / N;
+            float *l = look[i * (N + 1) + j];
+            AT(0)[0] = (float)u, AT(0)[1] = 0, AT(0)[2] = (float)v;
+            l[0] = (float)(3 * u + (how == 1 ? .3 * sin(6 * pi * u) : 0)), l[1] = (float)(3 * v), l[2] = how == 3 && i > N / 2 ? 1 : 0, l[3] = 0;
+        }
+        ShadowModel *t = bg3_shadow_model(p[0], look[0], one, x, n);
+        assert(t);
+        left[how] = bg3_shadow_model_to(t, .01f) / 3;
+        const uint32_t *y = bg3_shadow_model_index(t);
+        double most = 0;
+        for (uint32_t v = 0; v < one; v++) { // where the texture is now, at each old vertex, in the plane of the grid
+            double near = INFINITY;
+            for (uint32_t i = 0; i < left[how] * 3; i += 3) {
+                const float *a = p[y[i]], *b = p[y[i + 1]], *c = p[y[i + 2]];
+                const double d = ((double)b[0] - a[0]) * ((double)c[2] - a[2]) - ((double)c[0] - a[0]) * ((double)b[2] - a[2]);
+                const double wb = (((double)p[v][0] - a[0]) * ((double)c[2] - a[2]) - ((double)c[0] - a[0]) * ((double)p[v][2] - a[2])) / d;
+                const double wc = (((double)b[0] - a[0]) * ((double)p[v][2] - a[2]) - ((double)p[v][0] - a[0]) * ((double)b[2] - a[2])) / d;
+                if (wb < -1e-6 || wc < -1e-6 || wb + wc > 1 + 1e-6) continue;
+                double e = 0;
+                for (int k = 0; k < 2; k++) e += pow(look[y[i]][k] * (1 - wb - wc) + look[y[i + 1]][k] * wb + look[y[i + 2]][k] * wc - look[v][k], 2);
+                near = fmin(near, sqrt(e));
+            }
+            most = fmax(most, near);
+        }
+        printf("texture %d: %u triangles, moved by at most %.3f\n", how, left[how], most);
+        assert(most < .2); // in its own units, of which the surface has up to 9 to the unit of length
+        bg3_shadow_model_free(t);
+    }
+    assert(left[0] < N * N * 2 / 8 && left[1] > left[0] && left[3] > left[0] && left[1] < N * N);
+    { // a seam: two halves with coordinates of their own, at the same places in the middle. It stays, vertex by vertex
+        EACH {
+            const int half = i > N / 2;
+            AT(0)[0] = (float)(half ? i - 1 : i) / N, AT(0)[1] = 0, AT(0)[2] = (float)j / N;
+            look[i * (N + 1) + j][0] = (float)(half ? i + 7 : i) / N, look[i * (N + 1) + j][1] = (float)j / N, look[i * (N + 1) + j][2] = 0;
+        }
+        ShadowModel *t = bg3_shadow_model(p[0], look[0], one, x, n);
+        assert(t);
+        const uint32_t k = bg3_shadow_model_to(t, .01f), *y = bg3_shadow_model_index(t);
+        int kept[2] = {0};
+        for (int j = 0; j <= N; j++)
+            for (int half = 0; half < 2; half++)
+                for (uint32_t i = 0; i < k; i++)
+                    if (y[i] == (uint32_t)((N / 2 + half) * (N + 1) + j)) { kept[half]++; break; }
+        printf("seam: %u triangles, %d and %d of %d vertices on it\n", k / 3, kept[0], kept[1], N + 1);
+        assert(kept[0] == N + 1 && kept[1] == N + 1 && k / 3 < N * N);
+        bg3_shadow_model_free(t);
+    }
     p[7][1] = NAN; // and what can't be used
-    assert(!bg3_shadow_model(p[0], one * 2, x, n));
+    assert(!bg3_shadow_model(p[0], NULL, one * 2, x, n));
     p[7][1] = 0, x[5] = one * 2;
-    assert(!bg3_shadow_model(p[0], one * 2, x, n));
+    assert(!bg3_shadow_model(p[0], NULL, one * 2, x, n));
     const uint32_t none[3] = {4, 4, 4};
-    ShadowModel *m = bg3_shadow_model(p[0], one, none, 3);
+    ShadowModel *m = bg3_shadow_model(p[0], NULL, one, none, 3);
     assert(m && bg3_shadow_model_to(m, 1) == 0);
     bg3_shadow_model_free(m);
     puts("ok");
