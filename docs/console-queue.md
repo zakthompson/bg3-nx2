@@ -207,7 +207,23 @@ used up. `tests/console_heap_test.c` failed the same way before (82 MiB left) an
 - The thread that simplifies models worked for 54 s in each Act 3 run, about half a core while it lasts. 284 models were given up in log 40; fixed since.
 - The shader cache can't be saved in Act 3: that takes 119 MiB in one piece, which aren't there.
 
-What to do now, all in handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
+**What Zak saw in those starts:** 13 to 16 frames per second in 1 and 2; people far in the distance are still drawn, and some pop-in would be
+fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't active, see above). Merged uploads are dropped.
+
+**Results of logs 45 to 48 (2026-12-25, docked: CPU 998, GPU 1007, memory 3200 MHz; driven from the Mac with `mlpad`):**
+
+- Act 3, start 1: 24 to 25 frames per second standing after loading, 16 to 17 at the slowest while walking. Not comparable with the handheld runs: other
+  clocks, a newer build, and a fuller `models.bin`. The processor's clock is lower than in handheld mode, the memory's is higher.
+- Without dynamic crowds (start 9): 26 to 27 standing, 1 to 3 more nearly everywhere on the way. One run each.
+- Crowds in turns in one run, standing still (start 10, four turns of 30 s each): 39.0 ms without and 40.7 ms with them on average; 6% and 12% of the frames
+  over 45 ms. The people gather again only slowly after each switch, so this is the least it can be. Not a default yet: it takes all
+  passers-by away, not only the distant ones.
+- Memory (start 11): 4096 lines spread over 16 MiB take 27 to 30 ns each, over 256 MiB 28 to 32, close together 16 to 21. So looking up pages costs
+  next to nothing, and the large pages work, also for the code. An access that misses all caches takes 205 ns.
+
+Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
+
+The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
 turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
 
 1. **1. Act 3**: how many frames per second now, and does it stay up? Close the message about avatars, then walk around for two minutes.
