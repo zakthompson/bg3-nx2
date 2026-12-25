@@ -1,4 +1,5 @@
 // Reads the linked image (`bg3-link` makes it) and gives the engine (rt/) what it needs from C.
+#include "profile.h"
 #include "bg3_cpu.h"
 #include "../../platform/os/linux_api.h"
 #include "../../platform/os/os.h"
@@ -62,6 +63,7 @@ int32_t w64_jit_open_cache(const char *unused) {
             LOG("moved %u + %u + %u addresses in the code, left %u numbers alone, %u unclear, %llu ms", c.literals, c.pairs, c.others, c.left, c.lost, (unsigned long long)(os_monotonic_ns() - t1) / 1000000);
         }
         n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size, g_bg3_moved);
+        bg3_profile_code((uint64_t)code.exec, h.code_size);
         if (n < 0) LOG("the engine refused the image: %d (-2: made by another version, -3: for another version of the game)", n);
         else if (os_code_seal(&code)) {
             LOG("couldn't make the code executable");

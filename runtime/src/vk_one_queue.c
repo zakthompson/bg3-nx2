@@ -1,7 +1,7 @@
-// On the console the game takes three queues: one for the picture and two for what it loads. There a small upload isn't done
-// before the graphics chip has nothing left to draw, up to 68 ms later. The driver has eight places for submissions, for all
-// queues together, and frees them only in the order in which they came. So the upload also held up the picture: 171 of 190
-// long frames had one (logs 21 and 22). With a single queue all is done in order. BG3_ONE_QUEUE=0 leaves the queues as they are.
+// On the console the game takes three queues: one for the picture and two for what it loads. With this it sees only one, so
+// that all is done in order. It was meant to end the long frames, but didn't: 2.4% of the frames took over 45 ms with it (log
+// 23), against 0.9% without (log 24). Uploads do go together with long frames, but for another reason: see vk_wait.c. It stays
+// for merging uploads (vk_queue.c), which handles the first queue only. BG3_ONE_QUEUE=0 leaves the queues as they are.
 #include "vk_one_queue.h"
 #include <stdio.h>
 #include <stdlib.h>

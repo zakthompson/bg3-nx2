@@ -206,6 +206,7 @@ typedef struct Started {
     void *arg;
     struct Started *next;
     char name[16];
+    uint64_t sample_ticks; // the same for os_sample_threads
     uint64_t ticks, frame_ticks; // what it had used when switch2_busy_threads and os_thread_times last looked
     struct Started *newer, *older; // among the running ones
 } Started;
@@ -249,6 +250,33 @@ static void running(Started *s, int is) {
         *(s->newer ? &s->newer->older : &g_running) = s->older;
     }
     mutexUnlock(&g_threads);
+}
+extern const char __start__[];
+uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)__start__; }
+// A thread is held for as long as it takes to read its registers. Nothing may be called in between that could wait for it.
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to) {
+    static uint64_t main_ticks;
+    enum { MOST = 64 };
+    struct { char name[16]; uint64_t pc; } seen[MOST];
+    int n = 0;
+    mutexLock(&g_threads);
+    for (Started *s = g_running; n < MOST; s = s->older) {
+        const Handle h = s ? s->t.handle : envGetMainThreadHandle();
+        uint64_t *before = s ? &s->sample_ticks : &main_ticks;
+        u64 all = 0;
+        if (s != t_started && R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1)) && all != *before) {
+            *before = all;
+            ThreadContext c;
+            if (R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
+                const Result rc = svcGetThreadContext3(&c, h);
+                svcSetThreadActivity(h, ThreadActivity_Runnable);
+                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n++].pc = c.pc.x;
+            }
+        }
+        if (!s) break;
+    }
+    mutexUnlock(&g_threads);
+    for (int i = 0; i < n; i++) got(to, seen[i].name, seen[i].pc);
 }
 // The threads that computed most since the last call, in milliseconds for each of `frames`.
 void switch2_busy_threads(char *text, size_t size, double frames) {

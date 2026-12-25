@@ -1,13 +1,19 @@
 // Draws the frame rate and the longest recent frame in the top left corner of what the game presents (BG3_SHOW_FPS=1), as
 // "29.8 FPS  MAX 41 MS": frames per second over the last second, and the longest time between two frames in the last three.
+// A frame counts when the graphics chip is done with it. When the game hands it over says little: with several frames under way
+// it may hand over two at once and then wait for twice as long, while on the screen they are evenly spaced.
 // The letters are rectangles filled by vkCmdClearAttachments, so this needs no shaders, textures or memory.
+#include "vk_ab.h"
+#include "vk_queue.h"
 #include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+extern volatile uint64_t bg3_world_frames;
 enum { IMAGES = 8, RECTS = 512, TIMES = 512 };
 static struct {
     VkDevice dev;
@@ -23,6 +29,7 @@ static struct {
         VkFence fence;
         int busy;
         unsigned drawn; // the version of the text in cb
+        int recorded;
     } image[IMAGES];
     PFN_vkBeginCommandBuffer begin;
     PFN_vkEndCommandBuffer end;
@@ -32,6 +39,7 @@ static struct {
     PFN_vkQueueSubmit submit;
     PFN_vkWaitForFences wait;
     PFN_vkResetFences reset;
+    PFN_vkGetFenceStatus status;
 } g;
 
 static int wanted(void) {
@@ -44,14 +52,33 @@ static int wanted(void) {
 }
 
 // ---- The text
-static char g_text[32];
+static char g_text[32] = "0.0 FPS"; // until the first frames are done
 static unsigned g_version;
+// Frames that the chip isn't done with yet, the oldest first. The lock also guards their fences and the times.
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t g_under_way[IMAGES], g_under_way_n;
+static uint64_t g_at[TIMES]; // when the last frames were done
+static unsigned g_done_n;
 
-static void count_frame(void) {
-    static uint64_t at[TIMES], next; // when the last frames came
-    static unsigned n;
-    uint64_t now = os_monotonic_ns();
-    at[n++ % TIMES] = now;
+static void done(uint64_t now) { // with the lock: the oldest is
+    memmove(g_under_way, g_under_way + 1, --g_under_way_n * sizeof *g_under_way);
+    if (g_done_n) bg3_ab_frame((double)(now - g_at[(g_done_n - 1) % TIMES]) / 1e6, bg3_world_frames);
+    g_at[g_done_n++ % TIMES] = now;
+}
+static void watch(void *unused) {
+    (void)unused;
+    os_thread_name("frames");
+    for (;;) {
+        pthread_mutex_lock(&g_lock);
+        while (g_under_way_n && g.status(g.dev, g.image[*g_under_way].fence) == VK_SUCCESS) done(os_monotonic_ns());
+        pthread_mutex_unlock(&g_lock);
+        os_sleep_ns(400000);
+    }
+}
+static void count_frames(void) { // with the lock
+    static uint64_t next;
+    const unsigned n = g_done_n;
+    const uint64_t *at = g_at, now = n ? at[(n - 1) % TIMES] : 0;
     if (now < next || n < 3) return;
     next = now + 500000000;
     uint64_t longest = 0, later = now, second = 0;
@@ -109,7 +136,7 @@ static int record(uint32_t i) {
     if (n) g.clear(cb, 1, &white, n, rect);
     g.end_pass(cb);
     if (g.end(cb)) return 0;
-    g.image[i].drawn = g_version;
+    g.image[i].drawn = g_version, g.image[i].recorded = 1;
     return 1;
 }
 
@@ -117,6 +144,9 @@ static int record(uint32_t i) {
 void bg3_fps_destroy_swapchain(PFN_vkGetDeviceProcAddr gdpa, VkDevice dev, VkSwapchainKHR sc) {
     if (!g.pool || g.dev != dev || g.sc != sc) return;
     ((PFN_vkDeviceWaitIdle)gdpa(dev, "vkDeviceWaitIdle"))(dev);
+    pthread_mutex_lock(&g_lock);
+    g_under_way_n = 0;
+    pthread_mutex_unlock(&g_lock);
     for (uint32_t i = 0; i < g.images_n; i++) {
         ((PFN_vkDestroyFramebuffer)gdpa(dev, "vkDestroyFramebuffer"))(dev, g.image[i].fb, NULL);
         ((PFN_vkDestroyImageView)gdpa(dev, "vkDestroyImageView"))(dev, g.image[i].view, NULL);
@@ -140,6 +170,7 @@ static int create(PFN_vkGetDeviceProcAddr gdpa, uint32_t queue_family, const VkS
     g.submit = (PFN_vkQueueSubmit)bg3_vk_slow_function("vkQueueSubmit", gdpa(dev, "vkQueueSubmit"));
     g.wait = (PFN_vkWaitForFences)bg3_vk_slow_function("vkWaitForFences", gdpa(dev, "vkWaitForFences"));
     g.reset = (PFN_vkResetFences)gdpa(dev, "vkResetFences");
+    g.status = (PFN_vkGetFenceStatus)bg3_vk_slow_function("vkGetFenceStatus", gdpa(dev, "vkGetFenceStatus"));
     VkImage images[IMAGES];
     uint32_t n = IMAGES;
     if (vkGetSwapchainImagesKHR(dev, g.sc, &n, images)) return 0;
@@ -191,22 +222,39 @@ void bg3_fps_swapchain(PFN_vkGetDeviceProcAddr gdpa, VkDevice dev, uint32_t queu
 
 const VkSemaphore *bg3_fps_present(VkQueue queue, const VkPresentInfoKHR *pi) {
     if (!wanted()) return NULL;
-    count_frame();
-    if (!g_version || !g.sc || !pi || pi->swapchainCount != 1 || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8) return NULL;
+    static int watched;
+    if (!watched) watched = 1, os_thread_start(watch, NULL, 0x10000);
+    pthread_mutex_lock(&g_lock);
+    count_frames();
+    pthread_mutex_unlock(&g_lock);
+    if (!g.sc || !pi || pi->swapchainCount != 1 || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8) return NULL;
     uint32_t i = pi->pImageIndices[0];
     if (i >= g.images_n) return NULL;
     if (g.image[i].busy) {
         if (g.wait(g.dev, 1, &g.image[i].fence, VK_TRUE, 2000000000)) return NULL;
+        pthread_mutex_lock(&g_lock);
+        for (uint32_t k = 0; k < g_under_way_n; k++)
+            if (g_under_way[k] == i) { // the other thread hasn't noticed yet
+                for (const uint64_t now = os_monotonic_ns(); k + 1; k--) done(now);
+                break;
+            }
         g.reset(g.dev, 1, &g.image[i].fence);
+        pthread_mutex_unlock(&g_lock);
         g.image[i].busy = 0;
     }
-    if (g.image[i].drawn != g_version && !record(i)) return NULL;
+    if ((!g.image[i].recorded || g.image[i].drawn != g_version) && !record(i)) return NULL;
     VkPipelineStageFlags stages[8];
     for (int s = 0; s < 8; s++) stages[s] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = pi->waitSemaphoreCount, .pWaitSemaphores = pi->pWaitSemaphores,
                        .pWaitDstStageMask = stages, .commandBufferCount = 1, .pCommandBuffers = &g.image[i].cb, .signalSemaphoreCount = 1,
                        .pSignalSemaphores = &g.image[i].done};
-    if (g.submit(queue, 1, &si, g.image[i].fence)) return NULL;
+    bg3_vk_queue_lock();
+    const VkResult sent = g.submit(queue, 1, &si, g.image[i].fence);
+    bg3_vk_queue_unlock();
+    if (sent) return NULL;
     g.image[i].busy = 1;
+    pthread_mutex_lock(&g_lock);
+    g_under_way[g_under_way_n++] = i; // there is room: each image is in it at most once
+    pthread_mutex_unlock(&g_lock);
     return &g.image[i].done;
 }

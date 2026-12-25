@@ -34,6 +34,9 @@ void *os_thread_self(void); // for the next one; NULL if it can't name other thr
 void os_thread_name_other(void *thread, const char *name); // does nothing if it has ended
 // The threads that computed most since the last call, for a line in the log; with NULL it only starts anew.
 void os_thread_times(char *text, size_t size);
+// Where each thread is that has computed since the last call, for profile.c. `got` is called while no thread is held.
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to);
+uint64_t os_program_start(void);
 void os_driver_times(char *text, size_t size); // the same for the graphics driver; without a text it only starts again from zero
 void os_yield(void);
 void os_sleep_ns(uint64_t ns);

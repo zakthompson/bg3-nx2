@@ -115,21 +115,35 @@ Results of logs 17 to 20 (2026-12-25, handheld):
 - Our own screenshots, every 20 s, cost a frame of about 70 ms each. The first two starts don't take any now.
 
 Results of logs 21 and 22 (2026-12-25, handheld): no faults in shadows or elsewhere in any test so far (Zak), so the simplified
-models stay. The long frames are explained by the console's three queues, which the Mac doesn't have:
+models stay. What the logs show about the long frames:
 
 - 171 of 190 long frames have an upload on another queue, but only 4 of 27 usual ones.
 - An upload there waits 33 ms in the middle and up to 68 ms, though it is small. In 97 of 110 cases the picture's thread, stuck in
-  `vkQueueSubmit`, goes on within 1 ms of the upload's end: the driver frees its eight places only in order.
+  `vkQueueSubmit`, goes on within 1 ms of the upload's end.
 - The graphics chip's own time for a picture stays the same in these frames.
 
-So the game now sees one queue (`vk_one_queue.c`). Sending uploads along with the picture (branch `merge-uploads`) made no
-difference on the Mac and isn't used.
+From this I concluded that the three queues were the cause, and gave the game a single one (`vk_one_queue.c`). That was wrong.
 
-What to do now, in handheld mode, the same way in each: stand still for ten seconds, then walk around for a minute and turn the camera.
+Results of logs 23 to 25 (2026-12-25, handheld). Zak: no consistent improvement to notice; the lock at 30 mostly holds, but
+dips every time at the pool.
 
-1. **1. Last save**: with one queue. Fewer dips? Does loading take longer, or do textures appear later than before?
-2. **3. Last save, own queues for uploads**: as before, to compare with.
-3. **2. Last save, held at 30 frames**, if there is time: does it hold now?
+| Log | Start | Median | Frames over 45 ms |
+| --- | --- | --- | --- |
+| 23 | 1, one queue | 34.0 fps | 99 of 4106 (2.4%) |
+| 24 | 3, own queues | 34.8 fps | 96 of 10701 (0.9%) |
+| 25 | 2, one queue, held at 30 | 30.0 fps | 27 of 3056 (0.9%) |
+
+The long frames have two causes:
+
+- **Waiting in the driver.** Seen in its machine code: a thread in `vkWaitForFences` collects finished submissions until its own
+  is done, and lets no other thread collect meanwhile. So the picture's thread, which needs one free place of the eight, waits
+  for everything ahead of the upload. In 34 to 43 of about 95 long frames its wait ends together with another thread's wait for a
+  fence. `vk_wait.c` asks with `vkGetFenceStatus` instead, which never holds the others up. Not proven in the game yet: a
+  comparison on the Mac, with a model of the driver, showed no difference.
+- **The processor, at the pool.** 17 frames in a row of 46 to 61 ms in which the picture's thread doesn't wait for the graphics
+  chip (log 25). What the time goes into is not known yet; `BG3_PROFILE` is there to find out.
+
+Nothing to test at the moment; the next build is being put together.
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

@@ -1,6 +1,8 @@
 // BG3_AB=<name>[+<name>…]:<seconds> switches what is named off and on again every few seconds while the game shows its world,
-// and logs the frame times of both. Two starts of the game are never quite alike, and what somebody saw in the first is hard to
-// compare with the second. The turns are on, off, off, on, so that what changes slowly weighs the same for both.
+// and logs the frame times of both: from one frame that the graphics chip is done with to the next (vk_fps.c, so it needs
+// BG3_SHOW_FPS=1). Without BG3_AB it logs those of all frames. Two starts of the game are never quite alike, and what somebody
+// saw in the first is hard to compare with the second. The turns are on, off, off, on, so that what changes slowly weighs the
+// same for both.
 #include "vk_ab.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -13,7 +15,7 @@ typedef struct { unsigned bin[BINS], n, turns; double sum; } Side;
 static Side g_side[2];
 static char g_names[64];
 static double g_turn_ms;
-static int g_off, g_on = -1;
+static int g_off, g_on = -1, g_only; // g_only: nothing to compare, only to count
 
 static int on(void) {
     int v = __atomic_load_n(&g_on, __ATOMIC_ACQUIRE);
@@ -22,7 +24,7 @@ static int on(void) {
     if (s && s - e < (long)sizeof g_names - 2 && atof(s + 1) >= 2) {
         snprintf(g_names, sizeof g_names, "+%.*s+", (int)(s - e), e);
         g_turn_ms = atof(s + 1) * 1000;
-    }
+    } else snprintf(g_names, sizeof g_names, "+frames+"), g_turn_ms = 10000, g_only = 1;
     __atomic_store_n(&g_on, v = g_turn_ms > 0, __ATOMIC_RELEASE);
     return v;
 }
@@ -44,7 +46,7 @@ static void tell(void) {
         unsigned over = 0, far = 0;
         for (int i = 0; i < BINS; i++) over += i >= 140 ? s->bin[i] : 0, far += i >= 180 ? s->bin[i] : 0; // 35 and 45 ms
         fprintf(stderr, "[ab] %.*s %s: %u turns, %u frames, mean %.2f ms, half under %.1f, 95%% under %.1f, 99%% under %.1f; over 35 ms %.2f%%, over 45 ms %.2f%%\n",
-                (int)strlen(g_names) - 2, g_names + 1, off ? "off" : "on ", s->turns, s->n, s->sum / s->n, part(s, 0.5), part(s, 0.95), part(s, 0.99), 100.0 * over / s->n, 100.0 * far / s->n);
+                (int)strlen(g_names) - 2, g_names + 1, g_only ? "all" : off ? "off" : "on ", s->turns, s->n, s->sum / s->n, part(s, 0.5), part(s, 0.95), part(s, 0.99), 100.0 * over / s->n, 100.0 * far / s->n);
     }
 }
 void bg3_ab_frame(double ms, unsigned long long world) {
@@ -64,6 +66,10 @@ void bg3_ab_frame(double ms, unsigned long long world) {
     if (turn < g_turn_ms) return;
     g_side[g_off].turns++, turn = 0;
     const int now = (++turns + 1) / 2 % 2; // 0 1 1 0 0 1 1 0 …
+    if (g_only) {
+        if (turns % 2 == 0) tell();
+        return;
+    }
     if (now != g_off) settled = 0;
     __atomic_store_n(&g_off, now, __ATOMIC_RELAXED);
     if (turns % 2 == 0) tell();

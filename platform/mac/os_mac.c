@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
+#include <mach/mach.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -106,5 +107,28 @@ uint64_t os_monotonic_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 uint64_t os_realtime_ns(void) { return clock_gettime_nsec_np(CLOCK_REALTIME); }
 void os_random(void *out, size_t size) { arc4random_buf(out, size); }
 int os_cpu_count(void) { return 6; } // as many as the console has
+extern const char _mh_execute_header[];
+uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)_mh_execute_header; }
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to) {
+    thread_act_array_t t;
+    mach_msg_type_number_t n;
+    const thread_act_t self = mach_thread_self();
+    if (task_threads(mach_task_self(), &t, &n)) return;
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        thread_basic_info_data_t b;
+        arm_thread_state64_t s;
+        mach_msg_type_number_t size = THREAD_BASIC_INFO_COUNT, state = ARM_THREAD_STATE64_COUNT;
+        char name[64] = "";
+        if (t[i] != self && !thread_info(t[i], THREAD_BASIC_INFO, (thread_info_t)&b, &size) && b.run_state == TH_STATE_RUNNING &&
+            !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state)) {
+            const pthread_t p = pthread_from_mach_thread_np(t[i]);
+            if (p) pthread_getname_np(p, name, sizeof name);
+            got(to, name, arm_thread_state64_get_pc(s));
+        }
+        mach_port_deallocate(mach_task_self(), t[i]);
+    }
+    mach_port_deallocate(mach_task_self(), self);
+    vm_deallocate(mach_task_self(), (vm_address_t)t, n * sizeof *t);
+}
 void os_thread_times(char *text, size_t size) { if (text && size) *text = 0; }
 void os_driver_times(char *text, size_t size) { if (text && size) *text = 0; }

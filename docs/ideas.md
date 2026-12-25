@@ -18,6 +18,18 @@ Graphics chip, 28 to 34 ms per frame:
 Processor, ms per frame: GameThread 12 to 16, ServerWorker 14 to 16, four workers 5 to 11 each, the thread that draws 6 to 7. Six
 cores are 35 to 60% busy at 1100 MHz.
 
+What triangles cost (measured, medians of 138 frames from logs 17 to 25):
+
+| Pass | Million triangles | ms | ms per million |
+|---|---|---|---|
+| Depth of the main picture | 2.10 | 3.6 | 1.7 |
+| G-buffer | 2.11 | 4.2 | 1.9 |
+| Velocity | 0.49 | 1.1 | 2.2 |
+| Sun shadows | 2.34 | 3.4 | 1.5 |
+| Lamp shadows | 1.65 | 2.0 | 1.4 |
+
+The times contain pixels, too, so fewer triangles save less than these numbers say.
+
 So this small room leaves almost nothing over on the graphics chip. In the pool scene the processor is the limit: 17 frames in a
 row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for its load on the processor.
 
@@ -31,7 +43,11 @@ row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for
 | Send uploads along with the picture (branch `merge-uploads`) | the uploads that take one of the driver's 8 places: 32 to 34 of about 95 | to be tried again: the Mac's model lacked the lockout |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
 | One queue for everything (`vk_one_queue.c`) | none: 2.4% of frames over 45 ms, against 0.9 to 1.4% | tried; reconsider with the wait above |
-| Pool scene: find out what the threads wait for | up to 28 ms in 17 frames | open |
+| Pool scene: find out what the threads compute | up to 28 ms in 17 frames | profiler written (`BG3_PROFILE`), not run on the console yet |
+
+These counts are from the times at which the game hands its frames over. It can hand over two at once and then wait for twice as
+long, while the screen shows them evenly. `vk_fps.c` now counts when the chip is done with a frame. On the Mac with the driver's
+model that left no frame over 45 ms, where the old way counted 1 to 3%. How many are left on the console isn't known yet.
 
 ## Processor (what Act 3 needs most)
 
@@ -40,7 +56,7 @@ row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for
 | Better translated code: flags, repeated address calculations, inlined calls | guess: 10 to 20% | open; needs a profile of the console |
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
 | Let the game's server think less often than every frame | guess: up to half of ServerWorker | open; must not change the rules of the game |
-| Fewer or simpler people in the crowds of Act 3 | guess: large there | open; look for the game's own settings first |
+| Fewer or simpler people in the crowds of Act 3 | guess: large there | open; the game has a setting `DynamicCrowds`, effect unknown |
 | Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | unknown | open |
 | A higher clock for the processor | 1523 instead of 1100 MHz would be 38% | only with Zak's consent: heat and battery |
 
@@ -48,6 +64,7 @@ row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for
 
 | Idea | Gain | State |
 |---|---|---|
+| Go below the game's lowest detail: `ModelDetail`, `DetailDistance` and `InstanceDistance` | guess: 1 to 4 ms, and less work for the processor | being looked into: the game cuts the settings off at 2 (low), so the numbers behind them must be changed |
 | Keep shadows of what doesn't move, and draw only the rest anew | guess: 2 to 6 ms, more with many lamps | open; best next step |
 | Far shadows of the sun only every second frame | guess: 1 ms | open |
 | Simplified models in the main picture, too, for what is far away | guess: 2 to 4 ms; the chip is limited by triangles | open; shadows have them already |

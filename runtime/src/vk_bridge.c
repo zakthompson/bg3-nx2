@@ -36,6 +36,8 @@
 #include "vk_index.h"
 #include "vk_one_queue.h"
 #include "vk_ab.h"
+#include "vk_queue.h"
+#include "profile.h"
 #include "vk_slow.h"
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
@@ -295,7 +297,7 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     if (__builtin_expect(ask < 0, 0)) {
         const char *e = getenv("BG3_ASK_FENCES");
         status = (PFN_vkGetFenceStatus)bg3_vk_slow_function("vkGetFenceStatus", g_vk_gdpa((VkDevice)(uintptr_t)SYSV_ARG0(c), "vkGetFenceStatus"));
-        __atomic_store_n(&ask, status && !(e && !atoi(e)), __ATOMIC_RELEASE);
+        __atomic_store_n(&ask, status && !(e && !atoi(e)) && !bg3_vk_queue_on(), __ATOMIC_RELEASE); /* vk_queue.c does it itself */
     }
     uint64_t r = ask > 0 && !bg3_ab_off("fences") ? (uint64_t)(int64_t)bg3_vk_wait(status, (VkDevice)(uintptr_t)SYSV_ARG0(c), (uint32_t)SYSV_ARG1(c), (const VkFence *)(uintptr_t)SYSV_ARG2(c), (VkBool32)SYSV_ARG3(c), SYSV_ARG4(c))
                          : g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));
@@ -4435,6 +4437,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         g_screen.format = ci.imageFormat;
         if (!images || images(dev, *out_sc, &g_screen.n, g_screen.images) < 0) g_screen.n = 0;
     }
+    if (r == VK_SUCCESS) bg3_vk_queue_device(g_vk_gdpa, dev);
     if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
@@ -4776,7 +4779,10 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             si.pCommandBuffers = &g_swaprb.cbs[idx];
             si.signalSemaphoreCount = 1;
             si.pSignalSemaphores = &g_swaprb.sems[idx];
-            if (g_swaprb.queue_submit(queue, 1, &si, g_swaprb.fences[idx]) == VK_SUCCESS) {
+            bg3_vk_queue_lock();
+            const VkResult swapped = g_swaprb.queue_submit(queue, 1, &si, g_swaprb.fences[idx]);
+            bg3_vk_queue_unlock();
+            if (swapped == VK_SUCCESS) {
                 g_swaprb.fence_busy[idx] = 1;
                 pi_mod = *pin;
                 pi_mod.waitSemaphoreCount = 1;
@@ -4801,7 +4807,9 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         puse = &pi_mod;
     }
 #endif
+    bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
+    bg3_vk_queue_unlock();
     uint64_t t_post = vk_now_ns();
     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;
 
@@ -4909,7 +4917,6 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         const uint64_t began_ns = last_ns;
         last_ns = t_end;
         vk_done('P', t_pre, 0, 0, 0, 0);
-        bg3_ab_frame(dt_ms, bg3_world_frames);
         pres_acc_ns += (t_post - t_pre);
         if (vk_prof_enabled()) { /* what a long frame was spent on; the times of other threads can be more than the frame's */
             static uint64_t acq0, fence0;
@@ -4934,6 +4941,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
                      (double)copied / 1048576, (double)texels / 1e6);
                 vk_done_print(frames, began_ns);
             }
+            bg3_profile_frame(dt_ms, (double)submit_ns / 1e6);
             acq0 = acq, fence0 = fence;
         }
         if (win_frames < 128) {
@@ -5019,7 +5027,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
-    host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn));
+    host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn)));
 
     pthread_mutex_lock(&g_vk_lock);
     for (int i = 0; i < g_vk_sym_count; i++) {
