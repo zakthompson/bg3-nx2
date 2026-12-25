@@ -262,6 +262,15 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   (`1423970d0` or `1424e8540`) about 5 ms, `142608e70` 0.6, then one job that records commands for the graphics chip (`142450da0`) 11 to 12 ms on a single
   thread, `1425fc8d0` 0.4. In the game's order that job is ready for about 2 ms before it begins. While walking the section takes 21 to 27 ms.
   What GameThread does by itself before the signal is therefore only about 18 ms (calculated).
+- Several threads for the sun's second shadow map, and index buffers looked up without a lock (log 57, start 7 then: `BG3_SHADOW_PARTS=5`, `BG3_QUICK_BIND=1`,
+  both in turns together; the other savings and the longest job first throughout; normal clocks, standing, four turns of 30 s each): **32.6 ms per frame instead of
+  37.5**, half of them under 31.8 (37.2); the slowest 5% over 39.5 (43.8), the slowest 1% over 44.2 (48.2); over 35 ms 21% instead of 75%. No crash, also not
+  while walking. In the pictures the shadows are the same.
+  The long job that `142450da0` was takes 3.0 ms instead of 11.7, its four other parts 2.0 to 2.2 each. GameThread is held for 13 ms instead of 19.
+  The lookup without a lock helps the other recording threads, too: `142884800` takes 3.7 instead of about 7 ms, `1423aae30` 2.9 instead of 6.6. How much
+  of the gain is due to which of the two wasn't measured apart.
+  The longest way is now culling (about 5), `142608e70` (0.5), `142884800` (3.7), and that one is ready 2.4 ms before it begins, as the order
+  "longest first" of log 56 now puts it behind the shadows.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
