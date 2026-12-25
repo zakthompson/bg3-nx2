@@ -161,7 +161,8 @@ Starts 1 to 5 of that list (logs 26 to 32, 2026-12-25):
 - **The pool's long frames are not computing** (logs 28, 31, 32): in 319 of the 417 frames that the log calls long a thread waited more than
   10 ms in the driver for another thread's submission. A small upload on one of the side queues is stuck for 26 to 32 ms, a whole
   frame of the graphics chip, and the picture's own submission waits behind it. The game's main thread computes only about 15 ms
-  meanwhile. Start 7 is the remedy that exists for this.
+  meanwhile. Two remedies have failed: a single queue alone (logs 23
+  and 24) and `vk_wait.c` (log 31). Holding uploads back until the picture is sent, start 7, has not run on the console yet.
 
 What to do now, all in handheld mode. In starts 4 to 7 an old and a new way take turns every 20 seconds, and the log has both, so
 nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes. Starts 1, 2, 3 and 7
