@@ -255,6 +255,14 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   GameThread's 28 ms and small waits plus those 7, and saving time in either of the two shortens it. That GameThread mostly waits doesn't mean that
   its own work doesn't count.
 
+- The longest drawing job first (log 56, start 7: `BG3_HOLD_FIRST=1` in turns, the other savings on, normal clocks, standing, four turns of 30 s each): 37.4 ms
+  per frame instead of 38.4; over 35 ms 68% instead of 83%, the slowest 5% the same (44.8). No crash, also not while walking.
+- The same log corrects what logs 54 and 55 seemed to say. From GameThread's signal until it goes on, 19 to 20 ms pass, not 7: GameThread sleeps for 7 of them
+  and works on others' jobs for 11 to 13, which counted as its own computing. So half of a frame is this section, and its longest way is: culling
+  (`1423970d0` or `1424e8540`) about 5 ms, `142608e70` 0.6, then one job that records commands for the graphics chip (`142450da0`) 11 to 12 ms on a single
+  thread, `1425fc8d0` 0.4. In the game's order that job is ready for about 2 ms before it begins. While walking the section takes 21 to 27 ms.
+  What GameThread does by itself before the signal is therefore only about 18 ms (calculated).
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
