@@ -114,12 +114,22 @@ Results of logs 17 to 20 (2026-12-25, handheld):
   of up to 59 ms, but fewer than on the console, so it isn't proven to be all of the cause.
 - Our own screenshots, every 20 s, cost a frame of about 70 ms each. The first two starts don't take any now.
 
-What to do now, in handheld mode:
+Results of logs 21 and 22 (2026-12-25, handheld): no faults in shadows or elsewhere in any test so far (Zak), so the simplified
+models stay. The long frames are explained by the console's three queues, which the Mac doesn't have:
 
-1. **3. Last save, measure the dips**: stand still for half a minute, then walk around for a minute and turn the camera. The
-   frame rate may be lower than usual, for this one measures much more. Its log has a timeline of each long frame, the
-   driver's own times, and what the graphics chip did in long frames.
-2. **1. Last save**, if there is time: walk around for a minute. Fewer dips without the screenshots?
+- 171 of 190 long frames have an upload on another queue, but only 4 of 27 usual ones.
+- An upload there waits 33 ms in the middle and up to 68 ms, though it is small. In 97 of 110 cases the picture's thread, stuck in
+  `vkQueueSubmit`, goes on within 1 ms of the upload's end: the driver frees its eight places only in order.
+- The graphics chip's own time for a picture stays the same in these frames.
+
+So the game now sees one queue (`vk_one_queue.c`). Sending uploads along with the picture (branch `merge-uploads`) made no
+difference on the Mac and isn't used.
+
+What to do now, in handheld mode, the same way in each: stand still for ten seconds, then walk around for a minute and turn the camera.
+
+1. **1. Last save**: with one queue. Fewer dips? Does loading take longer, or do textures appear later than before?
+2. **3. Last save, own queues for uploads**: as before, to compare with.
+3. **2. Last save, held at 30 frames**, if there is time: does it hold now?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

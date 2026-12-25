@@ -1,5 +1,5 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
 1. Last save | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
 2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30 | BG3_SHOT_EVERY=0
-3. Last save, measure the dips | BG3_ARGS=-continueGame | BG3_DIPS=1
+3. Last save, own queues for uploads | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_ONE_QUEUE=0
 Main menu

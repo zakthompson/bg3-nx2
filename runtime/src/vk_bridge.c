@@ -34,6 +34,7 @@
 #include "../../platform/os/vulkan.h"
 #include "vk_trace.h"
 #include "vk_index.h"
+#include "vk_one_queue.h"
 #include "vk_slow.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -5007,7 +5008,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
-    host_fn = (void *)bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn);
+    host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn));
 
     pthread_mutex_lock(&g_vk_lock);
     for (int i = 0; i < g_vk_sym_count; i++) {
