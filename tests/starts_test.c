@@ -23,7 +23,7 @@ int main(void) {
     starts_use(&s[13]);
     assert(!strcmp(getenv("BG3_AB"), "people+server+set:30") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=1"));
     starts_use(&s[14]);
-    assert(!strcmp(getenv("BG3_WAITS"), "1") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
+    assert(!strcmp(getenv("BG3_SYSTEMS"), "1") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
     starts_use(&s[2]);
     assert(!strcmp(getenv("BG3_ARGS"), "-continueGame") && !strcmp(getenv("BG3_FPS_CAP"), "30"));
 
