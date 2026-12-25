@@ -194,6 +194,19 @@ menu, and those had to fit into the rest. About 90 MiB were left there while 5.4
 same region. Now requests from 1 MiB on come from the region, 768 MiB stay outside, and small requests get room in the region if that is
 used up. `tests/console_heap_test.c` failed the same way before (82 MiB left) and checks it now.
 
+**Results of logs 40 to 44 (2026-12-25, handheld, starts 1 to 5):**
+
+- **Act 3 runs for minutes and ends normally** in starts 1, 2 and 5. The region of memory works. 50 to 120 MiB are left outside it, 440 to 660 in all.
+- It needs about 60 ms per frame (start 1, 2994 frames: half under 58, 95% under 77), so 16 to 19 frames per second.
+- **The processor is the limit there, not the graphics chip.** The chip's passes take 22 to 25 ms in the frames that were measured, and no frame
+  waits for it. ServerWorker takes 58 to 65 ms per frame, a whole core; it manages 9 ticks per second instead of 30. GameThread
+  takes 44 to 50 ms, and all cores are 75 to 80% busy. Fewer shadows won't make Act 3 faster until that has changed.
+- Held at 30 on the Nautiloid: 12% of the frames over 35 ms without merged uploads (4130 frames), 23% with them (1725 frames). The
+  runs differ in length, so this isn't exact, but nothing speaks for merging.
+- The far shadows weren't recognized once on the console (start 5: 0 drawn, 0 taken over). So its comparison means nothing. Cause open.
+- The thread that simplifies models worked for 54 s in each Act 3 run, about half a core while it lasts. 284 models were given up in log 40; fixed since.
+- The shader cache can't be saved in Act 3: that takes 119 MiB in one piece, which aren't there.
+
 What to do now, all in handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
 turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
 
