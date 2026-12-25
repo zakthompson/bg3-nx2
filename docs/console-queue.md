@@ -274,6 +274,12 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - The longest drawing job first, once the shadow map is split (log 58, start 7: `BG3_AB=first:30`, both changes of log 57 on throughout, otherwise the same): 32.6
   against 33.0 ms, too little to tell from chance. It confirms the 32.6 of log 57. `142884800` begins 2.2 ms later with it and the shadows' parts 2.8 ms
   earlier, and the section takes 13 ms either way: now it is the work altogether that counts, not one long job.
+- Where the processor's time goes with all savings on (logs 59 and 60, start 2, normal clocks, standing, 32.4 ms per frame). Until log 59 the profile
+  counted all of our own code and the driver as "system", because the address of the program was read as 0 on the console; log 60 has it right, and
+  shares in older notes that name "system" mean waiting, driver and our code together. Two thirds of all samples are threads that wait. Of the rest, the
+  game's own code is 84%, and ours, the driver and system calls are 16%: calls to the system's services 3.4, the thread that makes simpler models 2.4,
+  the lookup of index buffers 1.1, `memset` 1.0, all of the graphics driver about 2.5 (added up from its largest functions).
+  By thread: High workers 33%, GameThread 25%, the server 21%, `main` 6.5%. PhysX building its search trees anew is 4.7% of the game's code.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
