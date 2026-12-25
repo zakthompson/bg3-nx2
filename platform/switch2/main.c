@@ -8,11 +8,13 @@
 #include "switch2.h"
 #include "../os/first_settings.h"
 #include "../os/os.h"
+#include "../os/starts.h"
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/iosupport.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <switch.h>
@@ -51,8 +53,8 @@ void abort(void) {
     __builtin_trap(); // to the above
 }
 
-// Lines like BG3_CPUS=8 in settings.txt become environment variables, for experiments without a new build. Holding ZL or
-// ZR during the start reads settings-zl.txt or settings-zr.txt after it.
+// Lines like BG3_CPUS=8 in settings.txt become environment variables, for experiments without a new build. After it come
+// the settings of the start that the player chose.
 static void read_settings(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -68,21 +70,56 @@ static void read_settings(const char *path) {
     }
     fclose(f);
 }
-static u64 held_buttons(void) {
-    PadState pad;
+// Text on the screen, through stdout, until the game draws. Afterwards stdout has to go back to where it was, as what is
+// printed there would be drawn on a screen that is no longer ours.
+const devoptab_t *__nx_get_console_dotab(void);
+static const devoptab_t *g_stdout;
+static void open_text(PadState *pad) {
+    g_stdout = devoptab_list[STD_OUT]; // before consoleInit, which changes it the first time
+    consoleInit(NULL);
+    devoptab_list[STD_OUT] = __nx_get_console_dotab();
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    padInitializeAny(&pad);
-    u64 held = 0;
-    for (int i = 0; i < 20; i++) { // controllers need a moment to report
+    padInitializeAny(pad);
+    padUpdate(pad); // what is held already isn't a choice
+}
+static void close_text(void) {
+    fflush(stdout);
+    devoptab_list[STD_OUT] = g_stdout;
+    consoleExit(NULL);
+}
+// Lets the player choose how to start. A button held while the program starts would be simpler, but the system doesn't
+// report one that was down before the program asked for the controllers. Returns NULL to close the program.
+static const Start *choose(const Start *starts, int n) {
+    PadState pad;
+    open_text(&pad);
+    int at = 0;
+    const Start *chosen = NULL;
+    for (bool draw = true; appletMainLoop(); draw = false) {
         padUpdate(&pad);
-        held |= padGetButtons(&pad);
+        u64 down = padGetButtonsDown(&pad);
+        if (down & HidNpadButton_A) {
+            chosen = &starts[at];
+            break;
+        }
+        if (down & HidNpadButton_Plus) break;
+        if (down & HidNpadButton_AnyDown) at = (at + 1) % n, draw = true;
+        if (down & HidNpadButton_AnyUp) at = (at + n - 1) % n, draw = true;
+        if (draw) {
+            consoleClear();
+            printf("\n  Baldur's Gate 3\n\n\n");
+            for (int i = 0; i < n; i++) printf("  %s %s\n\n", i == at ? ">" : " ", starts[i].title);
+            printf("\n  Up and down: choose    A: start    +: close\n");
+        }
+        consoleUpdate(NULL);
         svcSleepThread(10000000);
     }
-    return held;
+    close_text();
+    return chosen;
 }
 // The game didn't start, so nothing else draws on the screen: say so, or it looks as if nothing happened.
 static void show_failure(const char *log) {
-    consoleInit(NULL);
+    PadState pad;
+    open_text(&pad);
     printf("\n  Baldur's Gate 3 couldn't start.\n\n");
     if (switch2_address_taken()) printf("  The system happened to use the addresses that the game needs. They change with each\n"
                                         "  start of the homebrew menu: close it with HOME, open it again, and try once more.\n\n");
@@ -94,20 +131,22 @@ static void show_failure(const char *log) {
     while (f && fgets(line, sizeof line, f)) printf("  %s", line);
     if (f) fclose(f);
     printf("\n  Press + to close.\n");
-    PadState pad;
-    padInitializeAny(&pad);
     while (appletMainLoop()) {
         padUpdate(&pad);
         if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
         consoleUpdate(NULL);
     }
-    consoleExit(NULL);
+    close_text();
 }
 int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
     mkdir(ROOT "/user", 0777);
+    static Start starts[STARTS_MAX];
+    int offered = starts_read(ROOT "/starts.txt", starts);
+    const Start *start = offered ? choose(starts, offered) : NULL;
+    if (offered && !start) return 0;
     static char logs[64], text[80];
     int n = 1;
     do snprintf(logs, sizeof logs, ROOT "/logs/%d", n);
@@ -116,9 +155,10 @@ int main(void) {
     if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     read_settings(ROOT "/settings.txt");
-    u64 held = held_buttons();
-    if (held & HidNpadButton_ZL) read_settings(ROOT "/settings-zl.txt");
-    if (held & HidNpadButton_ZR) read_settings(ROOT "/settings-zr.txt");
+    if (start) {
+        fprintf(stderr, "[main] chosen: %s\n", start->title);
+        starts_use(start);
+    }
     // The game's allocator. It asks for memory 1 GB at a time, which here is taken at once and in full; so 64 MB (in KB).
     // It also hands back what it doesn't use, which the system can't take in pieces; so not that (-1).
     setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);

@@ -1,2 +1,0 @@
-# Read when ZL is held during the start. Straight into the last save, with the usual settings.
-BG3_ARGS=-continueGame

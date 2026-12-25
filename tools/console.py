@@ -76,8 +76,7 @@ def files(what):
         yield f"{fast}/build/switch2/bg3-nx2.nro", "/switch/bg3-nx2/bg3-nx2.nro"
         for name in ("bg3", "libOsiris.so", "libBink2x64.so"):
             yield f"{store}/bin/{name}", f"{ROOT}/game/bin/{name}"
-        for name in ("settings-zl.txt", "settings-zr.txt"):
-            yield os.path.join(os.path.dirname(__file__), "../platform/switch2/settings", name), f"{ROOT}/{name}"
+        yield os.path.join(os.path.dirname(__file__), "../platform/switch2/settings/starts.txt"), f"{ROOT}/starts.txt"
         yield f"{fast}/aot/bg3.nxi", f"{ROOT}/bg3.nxi"
         return
     found = [os.path.join(d, n) for d, _, names in os.walk(store + "/Data") for n in names]

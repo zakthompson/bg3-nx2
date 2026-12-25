@@ -87,6 +87,8 @@ int os_thread_start(void (*fn)(void *), void *arg, size_t host_stack) {
 void os_thread_exit(void) { pthread_exit(NULL); }
 void os_exit(int code) { _exit(code); }
 void os_thread_name(const char *name) { pthread_setname_np(name); }
+void *os_thread_self(void) { return NULL; }
+void os_thread_name_other(void *thread, const char *name) { (void)thread, (void)name; }
 void os_yield(void) { sched_yield(); }
 void os_sleep_ns(uint64_t ns) {
     struct timespec t = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)};

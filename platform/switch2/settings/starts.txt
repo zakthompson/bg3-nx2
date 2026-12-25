@@ -1,0 +1,4 @@
+# What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
+Last save (FSR 2) | BG3_ARGS=-continueGame
+Last save, drawn at full 720p | BG3_ARGS=-continueGame | BG3_SETTINGS=ResolutionUpscaleType=0
+Main menu

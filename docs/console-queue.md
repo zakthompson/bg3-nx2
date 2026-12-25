@@ -54,12 +54,16 @@ The top left corner now shows the frame rate of the last second and the longest 
 `-stats` draws nothing. Log 7 also showed hitches of our own making: 170 ms for each picture of the screen (every 20 s) and 84 ms
 for each printed profile (every 10 s). Both are now done by threads; on the Mac the pictures' hitch of 79 ms is gone.
 
+The eighth (log 8) was meant to go straight into a save with ZL held, but showed the menu: the system doesn't report a button
+that was already down when a program asks for the controllers. The program has a start screen now (`platform/os/starts.c`; its
+choices are in `sdmc:/bg3-nx2/starts.txt`, and without that file it starts the game at once). With FSR 2 the menu ran at 33
+frames per second, up from 23.5: 31 ms on the graphics chip instead of 43.5. Shadow maps still take 10 ms of it.
+
 What to do now, two starts of about 3 minutes each, in handheld mode:
 
-1. **Hold ZL** from choosing the program until the screen changes. It goes straight into the last save, without the menu. Walk
-   around for two minutes, open the inventory once, then close the game with HOME. Is it smooth? Is the picture too soft?
-   Which FPS and MAX does it show, standing still and walking?
-2. The same with **ZR** held: the same save drawn at the full 1280x720, to compare the picture and the time.
+1. Choose **Last save (FSR 2)** with A. Walk around for two minutes, open the inventory once, then close the game with HOME. Is it
+   smooth? Is the picture too soft? Which FPS and MAX does it show, standing still and walking?
+2. The same with **Last save, drawn at full 720p**, to compare the picture and the time.
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

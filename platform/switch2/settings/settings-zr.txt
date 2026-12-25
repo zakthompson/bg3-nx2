@@ -1,3 +1,0 @@
-# Read when ZR is held during the start. Straight into the last save, drawn at the full size of the screen, to compare.
-BG3_ARGS=-continueGame
-BG3_SETTINGS=ResolutionUpscaleType=0

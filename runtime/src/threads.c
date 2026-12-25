@@ -22,6 +22,7 @@ typedef struct Thread {
     uint32_t done, refs; // refs: the thread itself, and whoever may still join it
     int tid;
     char name[16];
+    void *os; // from os_thread_self
     Bg3ThreadState *ts;
 } Thread;
 
@@ -129,6 +130,8 @@ static void finish(Thread *t, uint64_t result) {
 static void entry(void *p) {
     Thread *t = t_self = p;
     t->tid = os_tid();
+    t->os = os_thread_self();
+    os_thread_name(t->name);
     Bg3ThreadState *ts = bg3_thread_create_state(t->stack);
     if (!ts) {
         LOG("no memory for a thread with a %zu KiB stack", t->stack >> 10);
@@ -198,6 +201,7 @@ static int32_t s_setname(SeCpu *c) {
     if (!t || !name) return sysv_ret(c, L_EINVAL);
     snprintf(t->name, sizeof t->name, "%.15s", name);
     if (t == self()) os_thread_name(t->name);
+    else if (t->os) os_thread_name_other(t->os, t->name);
     if (getenv("BG3_LOG_THREADS")) LOG("%d is %s (stack %zu KiB)", t->tid, name, t->stack >> 10);
     return sysv_ret(c, 0);
 }

@@ -302,12 +302,15 @@ int os_thread_start(void (*fn)(void *), void *arg, size_t host_stack) {
     }
     return 0;
 }
-void os_thread_name(const char *name) {
-    if (!t_started) return;
+void os_thread_name_other(void *thread, const char *name) {
     mutexLock(&g_threads);
-    snprintf(t_started->name, sizeof t_started->name, "%s", name);
+    Started *s = g_running;
+    while (s && s != thread) s = s->older;
+    if (s) snprintf(s->name, sizeof s->name, "%s", name);
     mutexUnlock(&g_threads);
 }
+void os_thread_name(const char *name) { os_thread_name_other(t_started, name); }
+void *os_thread_self(void) { return t_started; }
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 
