@@ -316,8 +316,8 @@ static void running(Started *s, int is) {
     }
     mutexUnlock(&g_threads);
 }
-extern const char __start__[];
-uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)__start__; }
+extern const char _start[]; // the program's first instruction. __start__ is a fixed number in the linker's script: it stays 0 wherever the program is
+uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)_start; }
 // A thread is held for as long as it takes to read its registers. Nothing may be called in between that could wait for it.
 size_t os_read_other(uint64_t from, void *out, size_t size) {
     MemoryInfo m;

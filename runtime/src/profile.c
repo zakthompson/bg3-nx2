@@ -126,7 +126,7 @@ void bg3_profile_frame(double ms, double submit_ms) {
         if (stacks && atoi(stacks)) g_stacks = malloc(STACKS * sizeof *g_stacks);
         if (os_thread_start(sampler, (void *)(uintptr_t)(us * 1000ull), 0x10000)) return;
         state = 1;
-        fprintf(stderr, "[profile] looks at the threads every %d us\n", us);
+        fprintf(stderr, "[profile] looks at the threads every %d us; the program is at %llx, the game's code at %llx\n", us, (unsigned long long)os_program_start(), (unsigned long long)g_code);
     }
     g_last_ms = ms;
     __atomic_store_n(&g_kind, ms < 38 ? 0u : submit_ms > ms / 4 ? 1u : 2u, __ATOMIC_RELAXED);
