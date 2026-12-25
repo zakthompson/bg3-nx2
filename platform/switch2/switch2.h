@@ -8,6 +8,7 @@ int switch2_core_idle(int core, uint64_t *ticks); // how long that core has been
 void switch2_busy_threads(char *text, size_t size, double frames); // which threads compute most, since the last call
 void switch2_start_monitor(void);
 void switch2_memory_test(const char *file); // tells in the log which ways of mapping memory in pieces work; `file` is one to read
+void switch2_page_test(void); // tells in the log how much time looking up pages takes
 void switch2_log_start(void); // from now on a thread writes stderr to its file
 void switch2_log_flush(void);
 #endif

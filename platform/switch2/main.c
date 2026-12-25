@@ -196,6 +196,12 @@ int main(void) {
         const uint64_t size = (all - left) / chunk * chunk - 0x20000;
         fprintf(stderr, "[mem] one region of %llu MiB: %s\n", (unsigned long long)size >> 20, blocks_reserve(size) ? "refused" : "taken");
     }
+    if (getenv("BG3_PAGE_TEST")) {
+        switch2_page_test();
+        switch2_log_flush();
+        show_end(text, "The page test is done. Nothing else runs in this start.");
+        os_exit(0);
+    }
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
