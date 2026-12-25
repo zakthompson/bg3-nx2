@@ -1,6 +1,5 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
-1. Last save | BG3_ARGS=-continueGame
-2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30
-3. Last save, full models in shadows | BG3_ARGS=-continueGame | BG3_SHADOW_MODELS=0
-4. Last save, game code moved in memory | BG3_ARGS=-continueGame | BG3_MOVE=1
+1. Last save | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
+2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30 | BG3_SHOT_EVERY=0
+3. Last save, measure the dips | BG3_ARGS=-continueGame | BG3_DIPS=1
 Main menu

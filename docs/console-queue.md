@@ -102,15 +102,24 @@ The thirteenth to sixteenth (logs 13 to 16): all four starts get into the game, 
 - Zoomed out to the view from above: 23 ms with 4 million triangles, instead of 32 ms with 11.6.
 - Moving still gives frames of 50 to 100 ms. `LONG frame` now also has the wait for the graphics chip and the busiest threads.
 
-Added since: simplified models in shadow maps (`shadow_model.c`), calculated to save about 2.5 ms per frame on the console.
+Results of logs 17 to 20 (2026-12-25, handheld):
 
-What to do now, four starts in handheld mode. In 1 and 3 stand still for the first half minute, for the comparison:
+- The loading mode ends when the world appears; no more 17 fps at the start.
+- Standing at the save, the graphics chip needs 29.4 ms with simplified models in shadow maps and 32.0 ms without.
+- The moved game runs as fast as the usual one (34 fps standing).
+- Moving still has frames of 50 to 100 ms: 133 above 45 ms in start 1, 12 in the start held at 30. In 83 to 89 % of them
+  `vkQueueSubmit` took more than 25 ms. The driver has eight places for submissions that aren't finished and waits inside
+  `vkQueueSubmit` when all are taken (`native_ctx_flush_locked`). The game's four loading threads submit every texture on its
+  own, in a row with the picture. On the Mac with the same limit (`BG3_SLOW_CHIP=8:27`, `vk_slow.c`) that gives single frames
+  of up to 59 ms, but fewer than on the console, so it isn't proven to be all of the cause.
+- Our own screenshots, every 20 s, cost a frame of about 70 ms each. The first two starts don't take any now.
 
-1. **1. Last save**: walk around for two minutes and turn the camera, zoom in on the character, talk to the spawn pool. Do shadows
-   crawl, flicker or have holes? FPS from the first moment on?
-2. **2. Last save, held at 30 frames**: walk around for a minute. How often does it still dip?
-3. **3. Last save, full models in shadows**: only stand still.
-4. **4. Last save, game code moved in memory**: walk around for half a minute. As fast as the first?
+What to do now, in handheld mode:
+
+1. **3. Last save, measure the dips**: stand still for half a minute, then walk around for a minute and turn the camera. The
+   frame rate may be lower than usual, for this one measures much more. Its log has a timeline of each long frame, the
+   driver's own times, and what the graphics chip did in long frames.
+2. **1. Last save**, if there is time: walk around for a minute. Fewer dips without the screenshots?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

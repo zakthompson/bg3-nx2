@@ -34,6 +34,7 @@
 #include "../../platform/os/vulkan.h"
 #include "vk_trace.h"
 #include "vk_index.h"
+#include "vk_slow.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
@@ -186,7 +187,15 @@ DEF_VK_DIR5(vkCmdDraw)
 DEF_VK_DIR5(vkCmdDrawIndirect)
 DEF_VK_DIR5(vkCmdDrawIndexedIndirect)
 DEF_VK_DIR5(vkCmdBindVertexBuffers)
-DEF_VK_DIR5(vkCmdCopyBuffer)
+static uint64_t g_copied_buffer, g_copied_image; /* bytes, and texels */
+static VkFn5 g_vkd_vkCmdCopyBuffer = NULL;
+static int32_t vk_dir_vkCmdCopyBuffer(SeCpu *c) {
+    const VkBufferCopy *r = (const VkBufferCopy *)(uintptr_t)SYSV_ARG4(c);
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < (uint32_t)SYSV_ARG3(c); i++) bytes += r[i].size;
+    __atomic_fetch_add(&g_copied_buffer, bytes, __ATOMIC_RELAXED);
+    return sysv_ret(c, g_vkd_vkCmdCopyBuffer(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c)));
+}
 DEF_VK_DIR5(vkCmdFillBuffer)
 DEF_VK_DIR5(vkCmdUpdateBuffer)
 static uint64_t vk_now_ns(void);
@@ -199,12 +208,47 @@ uint64_t g_bg3_present_sleep_ns = 0;
 uint64_t g_bg3_yield_cnt = 0;
 uint64_t g_bg3_futex_cnt = 0;
 
+/* What the threads had the driver do and waited for lately, to explain a long frame: S submits with a fence, s without, F waits for a fence,
+ * W waits for a semaphore, P presents, Z binds memory to parts of buffers and images. */
+typedef struct { uint64_t at, ns; uint32_t queue, thread, count, waits, signals; char kind; } VkDone;
+static VkDone g_done[128];
+static uint32_t g_done_n;
+static pthread_mutex_t g_done_lock = PTHREAD_MUTEX_INITIALIZER;
+static void vk_done(char kind, uint64_t t0, uint64_t queue, uint32_t count, uint32_t waits, uint32_t signals) {
+    static uint32_t threads;
+    static _Thread_local uint32_t thread;
+    if (!thread) thread = __atomic_add_fetch(&threads, 1, __ATOMIC_RELAXED);
+    const uint64_t ns = vk_now_ns() - t0;
+    if ((kind == 'F' || kind == 'W') && ns < 1000000) return;
+    pthread_mutex_lock(&g_done_lock);
+    g_done[g_done_n++ % 128] = (VkDone){t0, ns, (uint32_t)(queue >> 4 & 0xffff), thread, count, waits, signals, kind};
+    pthread_mutex_unlock(&g_done_lock);
+}
+/* Everything that ended after `from`, in the order in which it ended, with times from there. */
+static void vk_done_print(uint64_t frame, uint64_t from) {
+    static VkDone d[128];
+    char line[1600];
+    pthread_mutex_lock(&g_done_lock);
+    const uint32_t n = g_done_n < 128 ? g_done_n : 128, first = g_done_n - n;
+    for (uint32_t i = 0; i < n; i++) d[i] = g_done[(first + i) % 128];
+    pthread_mutex_unlock(&g_done_lock);
+    int at = 0;
+    for (uint32_t i = 0; i < n && at < (int)sizeof line - 80; i++) {
+        if (d[i].at + d[i].ns < from) continue;
+        at += snprintf(line + at, sizeof line - (size_t)at, " %c%u@%.1f+%.1f", d[i].kind, d[i].thread, ((double)d[i].at - (double)from) / 1e6, (double)d[i].ns / 1e6);
+        if (d[i].kind == 'S' || d[i].kind == 's' || d[i].kind == 'Z') at += snprintf(line + at, sizeof line - (size_t)at, "(q%x c%u w%u s%u)", d[i].queue, d[i].count, d[i].waits, d[i].signals);
+    }
+    line[at] = 0;
+    LOGI("frame %llu, in order:%s", (unsigned long long)frame, line);
+}
+
 DEF_VK_DIR5(vkUpdateDescriptorSets)
 static VkFn3 g_vkd_vkWaitSemaphoresKHR = NULL; /* how the game waits for the graphics chip */
 static int32_t vk_dir_vkWaitSemaphoresKHR(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
     uint64_t r = g_vkd_vkWaitSemaphoresKHR(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c));
     __atomic_fetch_add(&g_semaphore_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    vk_done('W', t0, 0, 0, 0, 0);
     return sysv_ret(c, r);
 }
 static VkFn4 g_vkd_submit[2]; /* vkQueueSubmit and vkQueueSubmit2KHR */
@@ -212,6 +256,30 @@ static int32_t vk_timed_submit(SeCpu *c, int which) {
     uint64_t t0 = vk_now_ns();
     uint64_t r = g_vkd_submit[which](SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c));
     __atomic_fetch_add(&g_submit_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    uint32_t count = 0, waits = 0, signals = 0;
+    for (uint32_t i = 0; i < (uint32_t)SYSV_ARG1(c); i++) {
+        if (which) {
+            const VkSubmitInfo2 *s = (const VkSubmitInfo2 *)(uintptr_t)SYSV_ARG2(c) + i;
+            count += s->commandBufferInfoCount, waits += s->waitSemaphoreInfoCount, signals += s->signalSemaphoreInfoCount;
+        } else {
+            const VkSubmitInfo *s = (const VkSubmitInfo *)(uintptr_t)SYSV_ARG2(c) + i;
+            count += s->commandBufferCount, waits += s->waitSemaphoreCount, signals += s->signalSemaphoreCount;
+        }
+    }
+    vk_done(SYSV_ARG3(c) ? 'S' : 's', t0, SYSV_ARG0(c), count, waits, signals);
+    return sysv_ret(c, r);
+}
+static VkFn4 g_vkd_vkQueueBindSparse = NULL; /* the console's driver waits for all work before it */
+static int32_t vk_dir_vkQueueBindSparse(SeCpu *c) {
+    static uint32_t told;
+    const uint64_t t0 = vk_now_ns();
+    const VkBindSparseInfo *b = (const VkBindSparseInfo *)(uintptr_t)SYSV_ARG2(c);
+    uint32_t buffers = 0, opaque = 0, images = 0;
+    for (uint32_t i = 0; i < (uint32_t)SYSV_ARG1(c); i++) buffers += b[i].bufferBindCount, opaque += b[i].imageOpaqueBindCount, images += b[i].imageBindCount;
+    const uint64_t r = g_vkd_vkQueueBindSparse(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c));
+    vk_done('Z', t0, SYSV_ARG0(c), buffers, opaque, images);
+    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 5)
+        LOGI("sparse binding: %u buffers, %u opaque images, %u images, %.2f ms", buffers, opaque, images, (double)(vk_now_ns() - t0) / 1e6);
     return sysv_ret(c, r);
 }
 static int32_t vk_timed_submit1(SeCpu *c) { return vk_timed_submit(c, 0); }
@@ -222,6 +290,7 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     uint64_t r = g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));
     uint64_t dt = vk_now_ns() - t0;
     if (dt > 50000ULL) __atomic_fetch_add(&g_vk_fence_acc_ns, dt, __ATOMIC_RELAXED);
+    vk_done('F', t0, 0, 0, 0, 0);
     if (__builtin_expect((int32_t)r < 0, 0)) {
         static int logged_err = 0;
         if (logged_err < 5) {
@@ -233,7 +302,15 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
 }
 DEF_VK_DIR6(vkCmdDrawIndexed)
 DEF_VK_DIR6(vkCmdPushConstants)
-DEF_VK_DIR6(vkCmdCopyBufferToImage)
+static VkFn6 g_vkd_vkCmdCopyBufferToImage = NULL;
+static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
+    const VkBufferImageCopy *r = (const VkBufferImageCopy *)(uintptr_t)SYSV_ARG5(c);
+    uint64_t texels = 0;
+    for (uint32_t i = 0; i < (uint32_t)SYSV_ARG4(c); i++)
+        texels += (uint64_t)r[i].imageExtent.width * r[i].imageExtent.height * r[i].imageExtent.depth * r[i].imageSubresource.layerCount;
+    __atomic_fetch_add(&g_copied_image, texels, __ATOMIC_RELAXED);
+    return sysv_ret(c, g_vkd_vkCmdCopyBufferToImage(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c), SYSV_ARG5(c)));
+}
 DEF_VK_DIR6(vkCmdCopyImageToBuffer)
 DEF_VK_DIR8(vkCmdBindDescriptorSets)
 DEF_VK_DIR10(vkCmdPipelineBarrier)
@@ -579,6 +656,13 @@ static PFN_vkGetQueryPoolResults g_prof_get_qpr = NULL;
 static volatile int g_prof_state = 0; /* 0=idle, 1=capturing, 2=wait_readback, 3=being printed */
 static uint64_t g_prof_next_ns = 0;
 static int g_prof_wait_frames = 0;
+static uint64_t g_prof_frame; /* the one that is measured */
+static int g_prof_only_long;  /* it is one of the many that are only printed if they took long (BG3_DIPS=1) */
+static int vk_dips(void) {
+    static int on = -1;
+    if (on < 0) on = getenv("BG3_DIPS") && atoi(getenv("BG3_DIPS"));
+    return on;
+}
 static uint32_t g_prof_slot = 0;
 static uint32_t g_prof_rec_cnt = 0;
 static ProfRec g_prof_recs[PROF_MAX_RECS];
@@ -767,7 +851,7 @@ static void vk_swaprb_init(VkDevice dev, VkSwapchainKHR sc, VkFormat sc_fmt, uin
     PFN_vkCmdDraw cmd_draw = (PFN_vkCmdDraw)g_vk_gdpa(dev, "vkCmdDraw");
     PFN_vkCreateSemaphore create_sem = (PFN_vkCreateSemaphore)g_vk_gdpa(dev, "vkCreateSemaphore");
     PFN_vkCreateFence create_fence = (PFN_vkCreateFence)g_vk_gdpa(dev, "vkCreateFence");
-    PFN_vkQueueSubmit q_submit = (PFN_vkQueueSubmit)g_vk_gdpa(dev, "vkQueueSubmit");
+    PFN_vkQueueSubmit q_submit = (PFN_vkQueueSubmit)bg3_vk_slow_function("vkQueueSubmit", g_vk_gdpa(dev, "vkQueueSubmit"));
     PFN_vkWaitForFences w_fences = (PFN_vkWaitForFences)g_vk_gdpa(dev, "vkWaitForFences");
     PFN_vkResetFences r_fences = (PFN_vkResetFences)g_vk_gdpa(dev, "vkResetFences");
     PFN_vkGetPhysicalDeviceMemoryProperties get_mp =
@@ -2454,16 +2538,21 @@ static int prof_by_start(const void *a, const void *b) {
     const uint64_t *x = a, *y = b;
     return x[0] < y[0] ? -1 : x[0] > y[0];
 }
-static void prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) {
+static int prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) { /* returns whether to print the rest, too */
     static uint64_t span[PROF_MAX_RECS][3]; /* start, end, record */
     uint32_t n = 0;
     for (uint32_t i = 0; i < nrec; i++) {
         uint32_t s = g_prof_recs[i].slot;
         if (s + 1 < nslot && ts[s] && ts[s + 1] >= ts[s]) span[n][0] = ts[s], span[n][1] = ts[s + 1], span[n++][2] = i;
     }
-    if (!n) return;
+    if (!n) return !g_prof_only_long;
     qsort(span, n, sizeof span[0], prof_by_start);
     double unit = (double)g_prof_ts_period / 1e6, idle = 0;
+    if (g_prof_only_long) {
+        uint64_t last_end = 0;
+        for (uint32_t i = 0; i < n; i++) if (span[i][1] > last_end) last_end = span[i][1];
+        if ((double)(last_end - span[0][0]) * unit < 40) return 0;
+    }
     uint64_t end = span[0][1], last = span[0][2]; /* the pass that ended last */
     int listed = 0;
     for (uint32_t i = 1; i < n; i++) {
@@ -2475,7 +2564,8 @@ static void prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) {
         }
         if (span[i][1] > end) end = span[i][1], last = span[i][2];
     }
-    LOGI("VKPROF SPAN %.2fms, of which between passes %.2fms", (double)(end - span[0][0]) * unit, idle);
+    LOGI("VKPROF SPAN %.2fms, of which between passes %.2fms; frame %llu", (double)(end - span[0][0]) * unit, idle, (unsigned long long)g_prof_frame);
+    return 1;
 }
 #endif
 
@@ -2498,7 +2588,7 @@ static void prof_finish_and_dump(void) {
     }
 
 #ifndef __ANDROID__
-    prof_gaps(ts, nrec, nslot);
+    if (!prof_gaps(ts, nrec, nslot)) return;
 #endif
     typedef struct Agg {
         char desc[64];
@@ -4779,8 +4869,10 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
                 __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
 #endif
             }
-        } else if (st == 0 && frames >= 30 && t_end >= g_prof_next_ns) {
-            g_prof_next_ns = t_end + 10000000000ULL;
+        } else if (st == 0 && frames >= 30 && (t_end >= g_prof_next_ns || vk_dips())) {
+            g_prof_only_long = t_end < g_prof_next_ns;
+            if (!g_prof_only_long) g_prof_next_ns = t_end + 10000000000ULL;
+            g_prof_frame = frames + 1;
             g_prof_reset_qp(g_prof_dev, g_prof_pool, 0, PROF_MAX_SLOTS);
             if (g_prof_counts) g_prof_reset_qp(g_prof_dev, g_prof_counts, 0, PROF_MAX_RECS);
             __atomic_store_n(&g_prof_slot, 0, __ATOMIC_RELAXED);
@@ -4803,21 +4895,33 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         last_ns = t_end;
     } else {
         double dt_ms = (double)(t_end - last_ns) / 1e6;
+        const uint64_t began_ns = last_ns;
         last_ns = t_end;
+        vk_done('P', t_pre, 0, 0, 0, 0);
         pres_acc_ns += (t_post - t_pre);
         if (vk_prof_enabled()) { /* what a long frame was spent on; the times of other threads can be more than the frame's */
             static uint64_t acq0, fence0;
+            static double long_ms;
+            if (!long_ms) long_ms = getenv("BG3_LONG_MS") ? atof(getenv("BG3_LONG_MS")) : 45;
             uint64_t acq = __atomic_load_n(&g_vk_acq_acc_ns, __ATOMIC_RELAXED), fence = __atomic_load_n(&g_vk_fence_acc_ns, __ATOMIC_RELAXED);
             uint32_t images = __atomic_exchange_n(&g_made_images, 0, __ATOMIC_RELAXED), pipes = __atomic_exchange_n(&g_made_pipes, 0, __ATOMIC_RELAXED);
             uint32_t memory = __atomic_exchange_n(&g_made_memory, 0, __ATOMIC_RELAXED);
             uint64_t memory_ns = __atomic_exchange_n(&g_memory_ns, 0, __ATOMIC_RELAXED), pipes_ns = __atomic_exchange_n(&g_pipes_ns, 0, __ATOMIC_RELAXED);
             uint64_t semaphore_ns = __atomic_exchange_n(&g_semaphore_ns, 0, __ATOMIC_RELAXED), submit_ns = __atomic_exchange_n(&g_submit_ns, 0, __ATOMIC_RELAXED);
             char threads[200] = "";
-            os_thread_times(dt_ms > 45 ? threads : NULL, sizeof threads);
-            if (dt_ms > 45)
-                LOGI("LONG frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
-                     (unsigned long long)frames, dt_ms, (double)semaphore_ns / 1e6, (double)submit_ns / 1e6, threads, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
+            const int tell = dt_ms > long_ms || frames % 300 == 0; /* now and then any frame, to compare with */
+            os_thread_times(tell ? threads : NULL, sizeof threads);
+            char driver[600] = "";
+            os_driver_times(tell ? driver : NULL, sizeof driver);
+            const uint64_t copied = __atomic_exchange_n(&g_copied_buffer, 0, __ATOMIC_RELAXED), texels = __atomic_exchange_n(&g_copied_image, 0, __ATOMIC_RELAXED);
+            if (tell) {
+                LOGI("%s frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
+                     dt_ms > long_ms ? "LONG" : "USUAL", (unsigned long long)frames, dt_ms, (double)semaphore_ns / 1e6, (double)submit_ns / 1e6, threads, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
                      (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6);
+                LOGI("frame %llu, driver:%s; copies recorded: %.1f MiB to buffers, %.1f million texels to images", (unsigned long long)frames, driver,
+                     (double)copied / 1048576, (double)texels / 1e6);
+                vk_done_print(frames, began_ns);
+            }
             acq0 = acq, fence0 = fence;
         }
         if (win_frames < 128) {
@@ -4903,6 +5007,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
+    host_fn = (void *)bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn);
 
     pthread_mutex_lock(&g_vk_lock);
     for (int i = 0; i < g_vk_sym_count; i++) {
@@ -5101,6 +5206,18 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         g_vkd_vkWaitSemaphoresKHR = (VkFn3)host_fn;
         va = bg3_register_trampoline(tname, vk_dir_vkWaitSemaphoresKHR);
         w64_jit_register_direct(va, (const void *)vk_dir_vkWaitSemaphoresKHR);
+    } else if (strcmp(name, "vkQueueBindSparse") == 0) {
+        g_vkd_vkQueueBindSparse = (VkFn4)host_fn;
+        va = bg3_register_trampoline(tname, vk_dir_vkQueueBindSparse);
+        w64_jit_register_direct(va, (const void *)vk_dir_vkQueueBindSparse);
+    } else if (strcmp(name, "vkCmdCopyBuffer") == 0) {
+        g_vkd_vkCmdCopyBuffer = (VkFn5)host_fn;
+        va = bg3_register_trampoline(tname, vk_dir_vkCmdCopyBuffer);
+        w64_jit_register_direct(va, (const void *)vk_dir_vkCmdCopyBuffer);
+    } else if (strcmp(name, "vkCmdCopyBufferToImage") == 0) {
+        g_vkd_vkCmdCopyBufferToImage = (VkFn6)host_fn;
+        va = bg3_register_trampoline(tname, vk_dir_vkCmdCopyBufferToImage);
+        w64_jit_register_direct(va, (const void *)vk_dir_vkCmdCopyBufferToImage);
     } else if (strcmp(name, "vkQueueSubmit") == 0) {
         g_vkd_submit[0] = (VkFn4)host_fn;
         va = bg3_register_trampoline(tname, vk_timed_submit1);
@@ -5114,14 +5231,12 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     TRY_REG_VK_DIR(5, vkCmdDrawIndirect)
     TRY_REG_VK_DIR(5, vkCmdDrawIndexedIndirect)
     TRY_REG_VK_DIR(5, vkCmdBindVertexBuffers)
-    TRY_REG_VK_DIR(5, vkCmdCopyBuffer)
     TRY_REG_VK_DIR(5, vkCmdFillBuffer)
     TRY_REG_VK_DIR(5, vkCmdUpdateBuffer)
     TRY_REG_VK_DIR(5, vkUpdateDescriptorSets)
     TRY_REG_VK_DIR(5, vkWaitForFences)
     TRY_REG_VK_DIR(6, vkCmdDrawIndexed)
     TRY_REG_VK_DIR(6, vkCmdPushConstants)
-    TRY_REG_VK_DIR(6, vkCmdCopyBufferToImage)
     TRY_REG_VK_DIR(6, vkCmdCopyImageToBuffer)
     TRY_REG_VK_DIR(8, vkCmdBindDescriptorSets)
     TRY_REG_VK_DIR(10, vkCmdPipelineBarrier)

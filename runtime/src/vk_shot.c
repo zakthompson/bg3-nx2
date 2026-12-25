@@ -3,6 +3,7 @@
 //
 // bg3_shot_film() films the next four seconds, to see how something moves: 40 pictures of half the size, side by side in one
 // file, film-N.bmp. They stay in memory until the last one, because the console's card is too slow for them. pad.c calls it.
+#include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
@@ -67,8 +68,8 @@ void bg3_shot_swapchain(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr 
     g.end = (PFN_vkEndCommandBuffer)gdpa(dev, "vkEndCommandBuffer");
     g.barrier = (PFN_vkCmdPipelineBarrier)gdpa(dev, "vkCmdPipelineBarrier");
     g.copy = (PFN_vkCmdCopyImageToBuffer)gdpa(dev, "vkCmdCopyImageToBuffer");
-    g.submit = (PFN_vkQueueSubmit)gdpa(dev, "vkQueueSubmit");
-    g.wait = (PFN_vkWaitForFences)gdpa(dev, "vkWaitForFences");
+    g.submit = (PFN_vkQueueSubmit)bg3_vk_slow_function("vkQueueSubmit", gdpa(dev, "vkQueueSubmit"));
+    g.wait = (PFN_vkWaitForFences)bg3_vk_slow_function("vkWaitForFences", gdpa(dev, "vkWaitForFences"));
     g.reset = (PFN_vkResetFences)gdpa(dev, "vkResetFences");
     g.images_n = 8;
     if (vkGetSwapchainImagesKHR(dev, sc, &g.images_n, g.images) < 0) return;

@@ -1,6 +1,7 @@
 // Draws the frame rate and the longest recent frame in the top left corner of what the game presents (BG3_SHOW_FPS=1), as
 // "29.8 FPS  MAX 41 MS": frames per second over the last second, and the longest time between two frames in the last three.
 // The letters are rectangles filled by vkCmdClearAttachments, so this needs no shaders, textures or memory.
+#include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
@@ -136,8 +137,8 @@ static int create(PFN_vkGetDeviceProcAddr gdpa, uint32_t queue_family, const VkS
     g.begin_pass = (PFN_vkCmdBeginRenderPass)gdpa(dev, "vkCmdBeginRenderPass");
     g.end_pass = (PFN_vkCmdEndRenderPass)gdpa(dev, "vkCmdEndRenderPass");
     g.clear = (PFN_vkCmdClearAttachments)gdpa(dev, "vkCmdClearAttachments");
-    g.submit = (PFN_vkQueueSubmit)gdpa(dev, "vkQueueSubmit");
-    g.wait = (PFN_vkWaitForFences)gdpa(dev, "vkWaitForFences");
+    g.submit = (PFN_vkQueueSubmit)bg3_vk_slow_function("vkQueueSubmit", gdpa(dev, "vkQueueSubmit"));
+    g.wait = (PFN_vkWaitForFences)bg3_vk_slow_function("vkWaitForFences", gdpa(dev, "vkWaitForFences"));
     g.reset = (PFN_vkResetFences)gdpa(dev, "vkResetFences");
     VkImage images[IMAGES];
     uint32_t n = IMAGES;
