@@ -143,7 +143,19 @@ The long frames have two causes:
 - **The processor, at the pool.** 17 frames in a row of 46 to 61 ms in which the picture's thread doesn't wait for the graphics
   chip (log 25). What the time goes into is not known yet; `BG3_PROFILE` is there to find out.
 
-Nothing to test at the moment; the next build is being put together.
+What to do now (uploaded 2026-12-25, 02:48), all in handheld mode. The first two switch between an old and a new way every 20
+seconds by themselves and log both, so nobody has to judge that by eye. Walk around and turn the camera all the time, for about
+two minutes in each, so that both ways get the same.
+
+1. **1. Last save, old and new in turns**: waiting for uploads without holding up the picture, and collecting the scripts' garbage
+   only when there is some. Do dips come and go in a rhythm of 20 or 40 seconds?
+2. **3. Last save, measuring the processor**: play the scene at the pool, twice if possible, then walk around for a minute. This
+   may run a little slower than usual. It answers why the pool is slow.
+3. **2. Last save, other uploads**: like the first, for sending uploads along with the picture.
+4. **4. Last save, held at 30 frames**, if there is time: does it hold better than last time, also at the pool?
+
+The number for the longest frame in the corner now counts when the graphics chip has finished a frame, not when the game hands it
+over. It can be lower than before without anything being faster.
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 
