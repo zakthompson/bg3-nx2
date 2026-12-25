@@ -27,7 +27,7 @@ static char g_go[1024];
 static int g_frames; // left to record
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
-// What each descriptor set holds: images only.
+// What each descriptor set holds: images, and buffers of constants (their buffer in imageView, offset in sampler, size in imageLayout).
 typedef struct { uint32_t binding, element, type; VkDescriptorImageInfo image; } Slot;
 typedef struct { uint64_t set; Slot *slot; uint32_t n, cap; } Set;
 enum { SETS = 1 << 20 };
@@ -46,6 +46,7 @@ static void put(uint64_t set, uint32_t binding, uint32_t element, uint32_t type,
     s->slot[i] = (Slot){binding, element, type, *image};
 }
 static int holds_image(uint32_t type) { return type == 1 || type == 2 || type == 3 || type == 10; }
+static int holds_constants(uint32_t type) { return type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; }
 
 // ---- Saving images
 typedef struct { uint64_t key, value[8]; } Entry; // images: width, height, format; views: image; framebuffers: views
@@ -69,7 +70,13 @@ static struct {
     PFN_vkDeviceWaitIdle idle;
 } g_save;
 enum { SAVE_ROOM = 900 << 20 };
-typedef struct { uint64_t cb, framebuffer, sets[8], drawn[8]; VkRect2D area; } Recording;
+typedef struct {
+    uint64_t cb, framebuffer, sets[8], drawn[8];
+    VkRect2D area;
+    uint32_t dynamic[8][8]; // offsets of the constants, by set
+    struct { uint32_t set, binding, size; uint64_t buffer, at; } constants[16]; // of the first draw of a pass
+    int constants_n, counted;
+} Recording;
 static Recording g_recording[256];
 static Recording *recording(uint64_t cb) {
     for (int i = 0;; i++)
@@ -111,8 +118,14 @@ static void write_depth(void) {
         const uint32_t *p = (const uint32_t *)(const void *)(g_save.bytes + g_save.saved[i].at);
         for (size_t k = 0; k < g_save.saved[i].size / 4; k++) hash = (hash ^ p[k]) * 1099511628211ull, hash ^= hash >> 29, empty &= p[k] == p[0];
         const VkRect2D a = g_save.saved[i].area;
-        fprintf(g_out, "depth %d " X " layer %u mip %u at %d,%d size %ux%u hash %016llx%s\n", g_save.saved[i].frame, H(g_save.saved[i].image), g_save.saved[i].layer, g_save.saved[i].mip,
-                a.offset.x, a.offset.y, a.extent.width, a.extent.height, (unsigned long long)hash, empty ? " empty" : "");
+        // How much of it is different from the last time it was drawn there
+        int last = i - 1;
+        while (last >= 0 && (g_save.saved[last].image != g_save.saved[i].image || g_save.saved[last].layer != g_save.saved[i].layer || memcmp(&g_save.saved[last].area, &a, sizeof a))) last--;
+        size_t other = 0;
+        const size_t texel = g_save.saved[i].size / ((size_t)a.extent.width * a.extent.height), texels = g_save.saved[i].size / texel;
+        for (size_t k = 0; last >= 0 && k < texels; k++) other += memcmp((const uint8_t *)p + k * texel, g_save.bytes + g_save.saved[last].at + k * texel, texel) != 0;
+        fprintf(g_out, "depth %d " X " layer %u mip %u at %d,%d size %ux%u hash %016llx changed %.2f%%%s\n", g_save.saved[i].frame, H(g_save.saved[i].image), g_save.saved[i].layer, g_save.saved[i].mip,
+                a.offset.x, a.offset.y, a.extent.width, a.extent.height, (unsigned long long)hash, last < 0 ? -1.0 : 100.0 * (double)other / (double)texels, empty ? " empty" : "");
     }
     fprintf(stderr, "[vk] trace: %d shadow maps\n", g_save.n);
     g_save.on = 0;
@@ -325,6 +338,21 @@ static void made(int id, const uint64_t *a) {
         break;
     }
 }
+static void submitted(uint64_t queue, uint64_t cb) { // the constants of its passes' first draw, as the graphics chip will find them
+    fprintf(g_out, "submit " X " " X "\n", H(queue), H(cb));
+    const Recording *r = g_save.shadows ? recording(cb) : NULL;
+    for (int i = 0; r && i < r->constants_n; i++) {
+        const uint64_t *b = entry(r->constants[i].buffer), start = b[6] ? entry(b[6])[5] : 0;
+        const uint8_t *p = start ? P(uint8_t, start + b[7] + r->constants[i].at) : NULL;
+        uint64_t hash = 14695981039346656037ull;
+        for (uint32_t k = 0; p && k < r->constants[i].size; k++) hash = (hash ^ p[k]) * 1099511628211ull;
+        const uint64_t *view = entry(entry(r->framebuffer)[0]);
+        fprintf(g_out, "constants %d image " X " layer %u width %u set %u binding %u buffer " X "+%llx size %u hash %016llx", g_frames, view[0], (uint32_t)view[1], r->area.extent.width,
+                r->constants[i].set, r->constants[i].binding, r->constants[i].buffer, (unsigned long long)r->constants[i].at, r->constants[i].size, p ? (unsigned long long)hash : 0ull);
+        for (uint32_t k = 0; p && k < r->constants[i].size / 4 && k < 96; k++) fprintf(g_out, " %.7g", (double)P(float, p)[k]);
+        fputc('\n', g_out);
+    }
+}
 static void called(int id, const uint64_t *a) {
     switch (id) {
     case T_vkDestroyShaderModule: {
@@ -340,6 +368,11 @@ static void called(int id, const uint64_t *a) {
             const VkWriteDescriptorSet *w = P(VkWriteDescriptorSet, a[2]) + i;
             for (uint32_t j = 0; holds_image(w->descriptorType) && j < w->descriptorCount; j++)
                 put(H(w->dstSet), w->dstBinding, w->dstArrayElement + j, w->descriptorType, &w->pImageInfo[j]);
+            for (uint32_t j = 0; holds_constants(w->descriptorType) && j < w->descriptorCount; j++) {
+                const VkDescriptorBufferInfo *b = &w->pBufferInfo[j];
+                put(H(w->dstSet), w->dstBinding, w->dstArrayElement + j, w->descriptorType,
+                    &(VkDescriptorImageInfo){(VkSampler)b->offset, (VkImageView)b->buffer, (VkImageLayout)(b->range > 65536 ? 65536 : b->range)});
+            }
         }
         for (uint32_t i = 0; i < (uint32_t)a[3]; i++) {
             const VkCopyDescriptorSet *w = P(VkCopyDescriptorSet, a[4]) + i;
@@ -357,12 +390,12 @@ static void called(int id, const uint64_t *a) {
     case T_vkQueueSubmit:
         for (uint32_t i = 0; i < (uint32_t)a[1]; i++)
             for (uint32_t j = 0; j < P(VkSubmitInfo, a[2])[i].commandBufferCount; j++)
-                fprintf(g_out, "submit " X " " X "\n", H(a[0]), H(P(VkSubmitInfo, a[2])[i].pCommandBuffers[j]));
+                submitted(a[0], H(P(VkSubmitInfo, a[2])[i].pCommandBuffers[j]));
         break;
     case T_vkQueueSubmit2KHR:
         for (uint32_t i = 0; i < (uint32_t)a[1]; i++)
             for (uint32_t j = 0; j < P(VkSubmitInfo2, a[2])[i].commandBufferInfoCount; j++)
-                fprintf(g_out, "submit " X " " X "\n", H(a[0]), H(P(VkSubmitInfo2, a[2])[i].pCommandBufferInfos[j].commandBuffer));
+                submitted(a[0], H(P(VkSubmitInfo2, a[2])[i].pCommandBufferInfos[j].commandBuffer));
         break;
     case T_vkBeginCommandBuffer: fprintf(g_out, "cb " X " begin\n", H(a[0])); break;
     case T_vkCmdExecuteCommands:
@@ -453,7 +486,34 @@ static void save_written(int id, const uint64_t *a) {
     Recording *r = recording(a[0]);
     if (id == T_vkCmdBeginRenderPass) r->framebuffer = H(P(VkRenderPassBeginInfo, a[1])->framebuffer), r->area = P(VkRenderPassBeginInfo, a[1])->renderArea;
     if (g_save.shadows) {
+        if (id == T_vkCmdBeginRenderPass) r->constants_n = 0, r->counted = 0;
         if (id == T_vkCmdEndRenderPass && r->framebuffer) save_depth(r);
+        if (id == T_vkCmdBindDescriptorSets && a[1] == 0) {
+            uint32_t next = 0;
+            const uint32_t n = (uint32_t)a[6], *offset = P(uint32_t, a[7]);
+            for (uint32_t i = 0; i < (uint32_t)a[4]; i++) {
+                const uint32_t set = ((uint32_t)a[3] + i) & 7;
+                const Set *s = find_set(r->sets[set] = P(uint64_t, a[5])[i]);
+                uint32_t dynamic = 0;
+                for (uint32_t j = 0; j < s->n; j++) dynamic += s->slot[j].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+                for (uint32_t j = 0; j < dynamic && j < 8 && next + j < n; j++) r->dynamic[set][j] = offset[next + j];
+                next += dynamic;
+            }
+        }
+        if (id == T_vkCmdDrawIndexed && r->framebuffer && !r->counted++)
+            for (uint32_t i = 0; i < 8; i++) {
+                const Set *s = r->sets[i] ? find_set(r->sets[i]) : NULL;
+                for (uint32_t j = 0; s && j < s->n && r->constants_n < 16; j++) {
+                    if (!holds_constants(s->slot[j].type)) continue;
+                    uint32_t before = 0; // offsets come in the order of the bindings
+                    for (uint32_t k = 0; k < s->n; k++)
+                        before += s->slot[k].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC && s->slot[k].binding < s->slot[j].binding;
+                    const uint64_t more = s->slot[j].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC && before < 8 ? r->dynamic[i][before] : 0;
+                    r->constants[r->constants_n].set = i, r->constants[r->constants_n].binding = s->slot[j].binding;
+                    r->constants[r->constants_n].size = (uint32_t)s->slot[j].image.imageLayout, r->constants[r->constants_n].buffer = H(s->slot[j].image.imageView);
+                    r->constants[r->constants_n++].at = H(s->slot[j].image.sampler) + more;
+                }
+            }
         return;
     }
     if (id == T_vkCmdBindDescriptorSets && a[1] == 1)

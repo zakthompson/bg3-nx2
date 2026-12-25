@@ -124,7 +124,7 @@ fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would g
 | Idea | Gain | State |
 |---|---|---|
 | Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | built; on a quiet Mac no difference (27.96 and 27.92 ms, no long frames either way), so only the console can tell |
-| Send uploads along with the picture (`BG3_MERGE_UPLOADS`) | none: 32.3 against 30.7 ms on average on the console, as many long frames (log 36, two turns each) | tried, off |
+| Send uploads along with the picture (`BG3_MERGE_UPLOADS`) | none: 32.3 against 30.7 ms on average on the console, as many long frames (log 36, two turns each), but not held at 30. Held at 30, 12 of 31 long frames wait about 20 ms midway behind five or six uploads (log 35) | off; to be compared held at 30 (starts 3 and 4) |
 | Keep the better orders of models in a file (`order_cache.c`) | 10 s of a core after each loading; our thread was among the four busiest in a fifth to a third of the long frames (logs 35, 36) | built |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
 | One queue for everything (`vk_one_queue.c`) | none: 2.4% of frames over 45 ms, against 0.9 to 1.4% | tried; reconsider with the wait above |

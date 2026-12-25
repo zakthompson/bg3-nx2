@@ -176,20 +176,24 @@ Starts 1, 2, 3, 7 and 8 of the next list (logs 33 to 37, 2026-12-25):
   fit after Act 3's requests, instead of 1.
 - **Held at 30** (log 35): 14 of 45 readings under 29.5 fps, the lowest 22 at the pool.
 - **Uploads sent along with the picture** (log 36): no gain. 32.3 ms on average with it and 30.7 without, two turns each;
-  frames over 45 ms 0.75 and 0.78%. Off. Of 100 long frames there, 52 wait more than 15 ms in the driver when submitting.
+  frames over 45 ms 0.75 and 0.78%. But that start wasn't held at 30, where the graphics chip is the limit anyway: the waits come
+  at the end of a frame, when nothing is left to do. Held at 30 (log 35) they come in the middle: 18 of 31 long frames have one, about
+  20 ms, with about 15 ms of the drawing thread's work still to come, and in 12 of them five or six uploads were sent before it in the
+  same frame. So it is to be tried held at 30: start 4.
 - **Our own thread that sorts models** is among the four busiest in a fifth to a third of the long frames. It did all 650 models of a save
   anew after each loading, 10 s of a core. They are kept in `models.bin` now.
 - **The memory test ended at the first fault** (log 37). No crash has ever reached our handler in 37 logs, so the console doesn't seem to
   pass faults on to the program. Memory can't be fetched back unnoticed that way.
 
-What to do now, all in handheld mode. Starts 1 to 3 count; the others only if there is time. In starts 4 to 6 an old and a new way take
+What to do now, all in handheld mode. Starts 1 to 4 count; the others only if there is time. In starts 5 and 6 an old and a new way take
 turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
 
 1. **1. Act 3**: how many frames per second now, and does it stay up? Close the message about avatars, then walk around for two minutes.
 2. **2. Act 3, measuring the processor**: only if 1 runs. Walk around for a minute or more; measuring begins with the first button.
-3. **3. Last save, held at 30 frames**: does it hold better, also at the pool? If you can, load the save a second time in the same
-   run: from then on all models are known.
-4. **4. Last save, waiting for uploads in turns.**
+3. **3. Last save, held at 30 frames**: does it hold better, also at the pool? One loading is enough: `models.bin` from the Mac
+   is on the card.
+4. **4. Last save, held at 30 frames, uploads together with the picture**: the same walk and the same pool scene as in 3. Which of the two
+   is steadier?
 5. **5. Last save, scripts' garbage in turns.**
 6. **6. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
    movement, clicks or people feel different every other 20 seconds?
