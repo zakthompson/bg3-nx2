@@ -1412,8 +1412,27 @@ static inline int vk_ubwc_enabled(void) {
     return g_ubwc_opt;
 }
 
+/* BG3_HIDE_WORLD=1: with a controller, the pages that show the character standing (the inventory) cover the whole screen, but the
+ * game draws the world behind them all the same. While that tall view of the character is drawn in every frame, the world's
+ * triangles are left out. Its shadow maps are not, as the game keeps some of them for later frames. */
+static int vk_hide_world(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BG3_HIDE_WORLD"); on = e && atoi(e); }
+    return on;
+}
+static uint64_t g_preview_frame, g_preview_streak;
+static void preview_drawn(uint64_t frame) {
+    uint64_t last = __atomic_exchange_n(&g_preview_frame, frame, __ATOMIC_RELAXED);
+    if (last == frame) return;
+    if (last + 2 < frame) __atomic_store_n(&g_preview_streak, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_preview_streak, 1, __ATOMIC_RELAXED);
+}
+static int world_hidden(uint64_t frame) {
+    return __atomic_load_n(&g_preview_streak, __ATOMIC_RELAXED) >= 15 && __atomic_load_n(&g_preview_frame, __ATOMIC_RELAXED) + 2 >= frame;
+}
+
 static inline int vk_hooks_active(void) {
-    return vk_prof_enabled() || vk_vrs_mode() > 0 || vk_shad_mode() > 0 ||
+    return vk_hide_world() || vk_prof_enabled() || vk_vrs_mode() > 0 || vk_shad_mode() > 0 ||
            vk_skip_vel_enabled() || vk_no_zpre_enabled() || vk_ubwc_enabled() ||
            vk_cvrs_mode() >= 3;
 }
@@ -2890,6 +2909,14 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     uint32_t f0 = att_cnt > 0 ? rpi->fmts[0] : 0;
     uint32_t df = rpi->depth_idx < att_cnt ? rpi->fmts[rpi->depth_idx] : 0;
     uint64_t fidx = __atomic_load_n(&g_frame_idx, __ATOMIC_RELAXED);
+
+    if (vk_hide_world()) {
+        if (att_cnt == 6 && h > w) preview_drawn(fidx);
+        if (cbi && w > h && w >= 640 && is_main_depth(df) && world_hidden(fidx)) {
+            cbi->skip_draws = 1;
+            return;
+        }
+    }
 
     /* 1. Temporal Shadow Cascade Amortization (mode=1: distant sun cascades k>=2 ONLY, zero flicker!) */
     int sm = vk_shad_mode();

@@ -168,6 +168,7 @@ int main(void) {
     setenv("BG3_SHOT_EVERY", "20", 0);
     setenv("BG3_SHOW_FPS", "1", 0); // while we measure
     setenv("BG3_SUN_CASCADES", "2", 0); // of four: the others cost 1.5 million triangles per frame; see tweaks.c
+    setenv("BG3_HIDE_WORLD", "1", 0);   // the inventory covers the world, which the game draws all the same; see vk_bridge.c
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");

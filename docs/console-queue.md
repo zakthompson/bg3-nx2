@@ -70,7 +70,9 @@ slower in the inventory. At full 720p 13 to 15, MAX 68 to 188. A frame takes the
 
 New since then: two of the sun's four shadow cascades (`tweaks.c`; on the Mac 1.5 million triangles fewer, and no difference to be
 seen on the Nautiloid, but it has to be looked at outdoors), and the virtual textures' shader reads by index instead of comparing
-with 40 numbers (`spv_index.c`). Not measured on the console yet.
+with 40 numbers (`spv_index.c`). The inventory covers the whole world, which the game draws all the same; that is left out now
+(`BG3_HIDE_WORLD`; on the Mac 46 frames per second became 60, its limit). Not measured on the console yet. To look at when the
+game gets there: other pages with a standing character, such as trading. If the world should show behind one, it would be missing.
 
 What to do now, three starts, in handheld mode. In each: when the game is there, turn the camera around the character with the right
 stick for five seconds without a pause, then do what it says here, then close the game with HOME.

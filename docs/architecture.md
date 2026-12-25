@@ -151,6 +151,8 @@ exists, every pipeline's shaders go there. The first fault found with it: Molten
 - `runtime/src/spv_index.c` rewrites shaders that choose between the textures of an array with a branch for each. Only the pass that
   puts together the virtual textures does so: 762 reads in the code become 21. `BG3_INDEX_TEXTURES=0` turns it off. The test
   makes its own shaders (`tests/spv_index`); it needs spirv-tools.
+- `BG3_HIDE_WORLD=1` (set on the console) leaves out the world's triangles while the game draws the tall view of the character, as
+  in the inventory, whose page covers the screen.
 - `BG3_NO_ZPRE=1` leaves out the depth pass for everything that has no holes; the G-buffer pass then writes the depth itself. On the
   Mac a frame takes 17.1 instead of 18.7 ms. Off until it has been tried on the console.
 

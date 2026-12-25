@@ -1,7 +1,8 @@
 // A controller that types what it reads from a file, and sound that no one hears.
 //
 // BG3_PAD_FILE: each line added to it is a tap of that button ("a", "start", "down"), or holds an axis for half a
-// second ("lx+", "ry-"). A number behind it says for how many milliseconds: "y 2000". tools/pad.sh adds them.
+// second ("lx+", "ry-"). A number behind it says for how many milliseconds: "y 2000". "ly- keep" holds it
+// during the next line as well. tools/pad.sh adds them.
 #include "../os/devices.h"
 #include "../os/os.h"
 #include <stdio.h>
@@ -42,7 +43,9 @@ void plat_poll(void) {
     for (int i = 0; i < PAD_AXES; i++)
         if (!strncmp(line, axis[i], 2) && line[2]) pad.axis[i] = line[2] == '-' ? -32767 : 32767, until = now + (ms ? ms : 500) * 1000000;
     fprintf(stderr, "[pad] %s%s\n", line, until ? "" : ": no such button");
-    if (until) pad_update(&pad);
+    if (!until) return;
+    pad_update(&pad);
+    if (hold && !strcmp(hold, "keep")) until = 0, next = now + 300000000;
 }
 
 // ---- Sound: taken at the speed at which it would play
