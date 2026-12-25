@@ -236,6 +236,12 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   in the lists of what is drawn. No crash, also not while walking for half a minute; nothing wrong in the pictures. That walk ran at 15 to 18
   frames per second, with the limit switched on for part of it.
 
+- All three together, fewer server ticks, people up to 30 m, no dynamic crowds (log 53, start 14, normal clocks, standing, four turns of 30 s each): 38.8 ms
+  per frame instead of 41.5; over 35 ms 79% instead of 99.7%. Alone they brought 2.4, 1.0 and 1.7 ms, so they don't add up. The first
+  turn, right after loading, showed no difference; without it, which was decided only after seeing the result, it is 37.7 instead of 41.1.
+  With all three GameThread computes 26 to 28 ms per frame (32 to 33 without) and the cores are 60 to 69% busy (70 to 77%). So for about 10 ms
+  of each frame GameThread waits for something: that is the next thing to find out. No crash, also not in the walk at the end.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
