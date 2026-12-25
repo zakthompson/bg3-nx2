@@ -33,7 +33,28 @@ The times contain pixels, too, so fewer triangles save less than these numbers s
 So this small room leaves almost nothing over on the graphics chip. In the pool scene the processor is the limit: 17 frames in a
 row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for its load on the processor.
 
-**We can't measure Act 3 yet: there is no save from it here.**
+## Act 3 (Lower City, measured on the Mac on 2026-12-25; not run on the console yet)
+
+A save of Zak's from the Steam cloud, in a profile of its own: `BG3NX_PROFILE=mac-act3 tools/run_mac.sh <seconds> -continueGame`.
+`tools/list_saves.py` lists all saves by level. One place near Sorcerous Sundries, walking about; a crowded square is still to come.
+
+| | Nautiloid | Lower City |
+|---|---|---|
+| The game's own code, samples of 1 ms per frame | 7.7 | 19.3 |
+| of these ServerWorker, a single thread | 1.2 | 7.6 |
+| GameThread | 2.0 | 4.2 |
+| Workers (high and low) | 3.2 | 6.3 |
+| Memory of the whole program | 6.15 GB | 9.29 GB |
+
+- **Memory:** the console has 8.9 GB, of which the Nautiloid takes 7.2. So Act 3 is about 1.4 GB too large (calculated).
+  On the Mac, giving back what the game's allocator has freed brings 9.29 GB to 8.56, and low textures with a graphics limit of
+  2 GB to 8.24 (one run each, still growing slowly). The console can't give anything back in pieces yet; the start "Memory test"
+  tells which way works there.
+- **The server's thread** does six times the work, on one core. But it doesn't hold up the picture: it ticks by itself, 30 times per
+  second, and measures how long the last tick is ago. A tick in Act 3 takes about 15 ms on the Mac, so the console will hardly
+  manage 30 of them. `BG3_SERVER_US=66666` makes it 15; on the Mac the picture stays at 60 frames per second either way.
+- **The graphics chip** has less to do than on the Nautiloid: 0.7 to 1.0 million triangles in the main picture instead of 3.4, and 1.4
+  to 2.9 million in the sun's shadows.
 
 How other games were brought to this console is in `research-ports.md`.
 
@@ -58,9 +79,9 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Collect the Lua scripts' garbage only when there is some (`lua_lazy.c`) | measured on the Mac: 17% less time in the game's own code, ServerWorker 28% less | built, on by default; the console is still to be measured |
 | Better translated code: flags, repeated address calculations, inlined calls | guess: 10 to 20% | open; needs a profile of the console |
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
-| Let the game's server think less often than every frame | guess: up to half of ServerWorker | open; must not change the rules of the game |
+| Let the game's server think less often (`server_tick.c`) | up to half of ServerWorker | built: 15 instead of 30 ticks per second; on the console as start 5, not a default |
 | Fewer or simpler people in the crowds of Act 3 | guess: large there | open; the game has a setting `DynamicCrowds`, effect unknown |
-| Animate far people only every second to fourth frame and keep their last pose in between | animation is 13.6% of the game's own code in the first room (measured on the Mac), surely more in a crowd | open; FF VII Rebirth does it on this console. Better than removing people |
+| Animate far people only every second to fourth frame and keep their last pose in between | animation is 13.6% of the game's own code in the first room (measured on the Mac), surely more in a crowd | the game has a number for it, 0, 3 or 6 by the setting `AnimationLODDetail`; 12 together with the next row's 0.05 gained nothing in Act 3 on the Mac (19.0 instead of 19.3 samples). Our own way is still open |
 | Move the distance from which the game itself switches people off (there since its Patch 3) | unknown | open; the threshold is to be found |
 | Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | unknown | open |
 | A higher clock for the processor | 1523 instead of 1100 MHz would be 38% | only with Zak's consent: heat and battery |
@@ -69,7 +90,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 
 | Idea | Gain | State |
 |---|---|---|
-| Go below the game's lowest detail: `ModelDetail`, `DetailDistance` and `InstanceDistance` | guess: 1 to 4 ms, and less work for the processor | being looked into: the game cuts the settings off at 2 (low), so the numbers behind them must be changed |
+| Go below the game's lowest detail: `ModelDetail`, `DetailDistance` and `InstanceDistance` | guess: 1 to 4 ms, and less work for the processor | `DetailDistance` is the smallest size on the screen that is still drawn: 0.016, 0.018, 0.02. No gain for the processor from 0.05 in Act 3; triangles not compared yet. `BG3_SET` changes such numbers while the game runs |
 | Keep shadows of what doesn't move, and draw only the rest anew | guess: 2 to 6 ms, more with many lamps | open; best next step |
 | Throw away triangles that can't be seen in a compute pass, once for depth and G-buffer | Doom Eternal: up to 5 ms; AC Unity: under 10% in the main picture | open; first count on a captured frame how many would go |
 | Depth pass only with large things, the rest straight into the G-buffer | guess: 1 to 2 of 3.6 ms | open; perhaps the cheapest large test. Whatever reads the depth in between must be checked |

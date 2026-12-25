@@ -40,6 +40,7 @@
 #include "profile.h"
 #include "game_set.h"
 #include "lua_lazy.h"
+#include "server_tick.h"
 #include "vk_slow.h"
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
@@ -4870,7 +4871,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
 
     bg3_frames_presented = ++frames;
-    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame();
+    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);

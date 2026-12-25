@@ -20,5 +20,10 @@ int main(void) {
     assert(g.f == 1 && g.b[0] == 2 && behind[2] == 3);
     g_off = 0, bg3_game_set_frame();
     assert(g.f == 0.25f && behind[2] == -5);
+    int32_t *const real = g.p;
+    const int64_t bad[] = {-1, 0, 8, -0x10000, INT64_MIN}; // what a pointer holds before there is an object
+    for (int i = 0; i < 5; i++) memcpy(&g.p, &bad[i], 8), bg3_game_set_frame();
+    g.p = real, behind[2] = 3, bg3_game_set_frame();
+    assert(behind[2] == -5);
     puts("ok");
 }

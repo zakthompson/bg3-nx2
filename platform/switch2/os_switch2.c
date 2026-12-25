@@ -6,12 +6,14 @@
 #include "../os/place.h"
 #include "../os/sync.h"
 #include "switch2.h"
+#include <fcntl.h>
 #include <kaihen.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <switch.h>
 #include <switch2/memory/heap.h>
+#include <unistd.h>
 
 // ---- Memory. Large blocks start on a 2 MiB boundary, so that the kernel can map them with few translation entries.
 enum { BLOCK = 2 << 20, SMALL_PAGE = 0x1000 };
@@ -418,3 +420,79 @@ uint64_t os_realtime_ns(void) {
     return o + os_monotonic_ns();
 }
 void os_random(void *out, size_t size) { randomGet(out, size); }
+
+// ---- BG3_MEMORY_TEST=1: which ways there are to back a range of addresses with memory only where it is used. The game's own
+// allocator reserves 64 MiB at a time and wants them aligned; today all of that is taken from the start.
+static double ms_since(uint64_t t) { return (double)(os_monotonic_ns() - t) / 1e6; }
+static void try_use(const char *how, uint8_t *p, size_t size, const char *file) {
+    memset(p, 0x5a, size);
+    const int fd = open(file, O_RDONLY); // the file service writes straight into it
+    const ssize_t got = fd < 0 ? -1 : read(fd, p + SMALL_PAGE, SMALL_PAGE * 4);
+    if (fd >= 0) close(fd);
+    const uint32_t word = *(uint32_t *)(void *)p;
+    const Result wait = svcWaitForAddress(p, ArbitrationType_WaitIfEqual, (s32)word, 1000), wake = svcSignalToAddress(p, SignalType_Signal, 0, 1);
+    fprintf(stderr, "[memory] %s: written; file: %zd of %d bytes, changed: %s; wait 0x%x (0x%x is right), wake 0x%x\n", how, got, SMALL_PAGE * 4,
+            memcmp(p + SMALL_PAGE, p, 64) ? "yes" : "no", wait, KERNEL_TIMED_OUT, wake);
+}
+void switch2_memory_test(const char *file) {
+    u64 total = 0, used = 0, alias = 0, alias_size = 0;
+    Result rc = svcGetInfo(&total, InfoType_SystemResourceSizeTotal, CUR_PROCESS_HANDLE, 0), rc2 = svcGetInfo(&used, InfoType_SystemResourceSizeUsed, CUR_PROCESS_HANDLE, 0);
+    fprintf(stderr, "[memory] system resource: %lu KiB (0x%x), %lu used (0x%x)\n", total >> 10, rc, used >> 10, rc2);
+
+    // 1: new memory in the alias region. Only some processes may.
+    svcGetInfo(&alias, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0), svcGetInfo(&alias_size, InfoType_AliasRegionSize, CUR_PROCESS_HANDLE, 0);
+    u64 at = (alias + alias_size / 2) & ~(u64)(BLOCK - 1);
+    if (is_free(at, BLOCK)) {
+        rc = svcMapPhysicalMemory((void *)at, BLOCK);
+        fprintf(stderr, "[memory] physical: map 0x%x\n", rc);
+        if (R_SUCCEEDED(rc)) {
+            try_use("physical", (uint8_t *)at, BLOCK, file);
+            fprintf(stderr, "[memory] physical: unmap half 0x%x, the rest 0x%x\n", svcUnmapPhysicalMemory((void *)at, BLOCK / 2), svcUnmapPhysicalMemory((void *)(at + BLOCK / 2), BLOCK / 2));
+        }
+    } else fprintf(stderr, "[memory] physical: the place isn't free\n");
+
+    // 2: pages of the heap at another address, the way the game's image is mapped.
+    static const struct { size_t piece; int count; } plan[] = {{BLOCK, 1500}, {256 << 10, 2000}, {64 << 10, 2000}};
+    enum { MOST = 2000 };
+    static void *from[MOST];
+    for (size_t k = 0; k < sizeof plan / sizeof *plan; k++) {
+        const size_t piece = plan[k].piece, span = piece * (size_t)plan[k].count;
+        virtmemLock();
+        uintptr_t to = (uintptr_t)virtmemFindCodeMemory(span + BLOCK, SMALL_PAGE);
+        to = (to + BLOCK - 1) & ~(uintptr_t)(BLOCK - 1);
+        VirtmemReservation *held = to ? virtmemAddReservation((void *)to, span) : NULL;
+        virtmemUnlock();
+        if (!held) {
+            fprintf(stderr, "[memory] image, %zu KiB: no room\n", piece >> 10);
+            continue;
+        }
+        int n = 0;
+        rc = 0;
+        uint64_t t = os_monotonic_ns();
+        double spent = 0;
+        while (n < plan[k].count && (from[n] = blocks_alloc(piece, piece))) {
+            t = os_monotonic_ns();
+            rc = map_image((void *)(to + (size_t)n * piece), from[n], piece, Perm_Rw);
+            spent += ms_since(t);
+            if (R_FAILED(rc)) { blocks_free(from[n], piece); break; }
+            n++;
+        }
+        fprintf(stderr, "[memory] image, %zu KiB: %d of %d mapped, %.3f ms each, last 0x%x, %llu MiB free\n", piece >> 10, n, plan[k].count, n ? spent / n : 0, rc, (unsigned long long)os_free_memory() >> 20);
+        if (n) try_use("image", (uint8_t *)to, piece, file);
+        if (n > 1) try_use("image, last", (uint8_t *)to + (size_t)(n - 1) * piece, piece, file);
+        int back = 0;
+        Result first = 0;
+        t = os_monotonic_ns();
+        for (int i = n; i-- > 0;) {
+            rc = kaihenUnmapJitImage((void *)(to + (size_t)i * piece), from[i], piece);
+            if (R_SUCCEEDED(rc)) {
+                back++;
+                if (!i) fprintf(stderr, "[memory] image: what was written is %s in the heap again\n", *(uint8_t *)from[i] == 0x5a ? "there" : "not there");
+                blocks_free(from[i], piece);
+            } else if (!first) first = rc;
+        }
+        fprintf(stderr, "[memory] image, %zu KiB: %d of %d unmapped, %.3f ms each, first failure 0x%x\n", piece >> 10, back, n, n ? ms_since(t) / n : 0, first);
+        virtmemLock(), virtmemRemoveReservation(held), virtmemUnlock();
+    }
+    fprintf(stderr, "[memory] end\n");
+}

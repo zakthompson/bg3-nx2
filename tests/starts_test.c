@@ -8,11 +8,13 @@
 
 int main(void) {
     Start s[STARTS_MAX];
-    assert(starts_read("platform/switch2/settings/starts.txt", s) == 5);
-    assert(!strcmp(s[0].title, "1. Last save, old and new in turns") && !strcmp(s[4].title, "Main menu") && !*s[4].settings);
-    starts_use(&s[4]);
+    assert(starts_read("platform/switch2/settings/starts.txt", s) == 8);
+    assert(!strcmp(s[0].title, "1. Memory test, a few seconds") && !strcmp(s[7].title, "Main menu") && !*s[7].settings);
+    starts_use(&s[7]);
     assert(!getenv("BG3_ARGS") && !getenv("BG3_FPS_CAP"));
-    starts_use(&s[3]);
+    starts_use(&s[3]); // the longest: nothing may be cut off
+    assert(!strcmp(getenv("BG3_USER"), "act3") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3"));
+    starts_use(&s[6]);
     assert(!strcmp(getenv("BG3_ARGS"), "-continueGame") && !strcmp(getenv("BG3_FPS_CAP"), "30"));
 
     char path[] = "/tmp/starts_test.XXXXXX";

@@ -115,10 +115,10 @@ static const Start *choose(const Start *starts, int n) {
     return chosen;
 }
 // The game didn't start, so nothing else draws on the screen: say so, or it looks as if nothing happened.
-static void show_failure(const char *log) {
+static void show_end(const char *log, const char *what) {
     PadState pad;
     open_text(&pad);
-    printf("\n  Baldur's Gate 3 couldn't start.\n\n");
+    printf("\n  %s\n\n", what);
     printf("  The end of %s:\n\n", log);
     FILE *f = fopen(log, "r");
     char line[256];
@@ -169,6 +169,12 @@ int main(void) {
     // blocks (gpu_cache.c), so a pass could take 28 ms instead of 2. The default is 2048, of which the budget is four fifths.
     setenv("BG3_VRAM_CAP_MB", "3840", 0);
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
+    if (getenv("BG3_MEMORY_TEST")) {
+        switch2_memory_test(ROOT "/bg3.nxi");
+        switch2_log_flush();
+        show_end(text, "The memory test is done. Nothing else runs in this start.");
+        os_exit(0);
+    }
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
@@ -191,7 +197,7 @@ int main(void) {
     int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", user, count, args);
     fprintf(stderr, "[main] ended with %d\n", r);
     switch2_log_flush();
-    if (failed) show_failure(text);
+    if (failed) show_end(text, "Baldur's Gate 3 couldn't start.");
     os_exit(r);
 }
 

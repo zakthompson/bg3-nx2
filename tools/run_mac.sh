@@ -15,7 +15,7 @@ export BG3_SHOT_DIR="$out" BG3_PAD_FILE="$out/pad.txt"
 : >"$BG3_PAD_FILE" # what tools/pad.sh writes to
 export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}" # errors only
 export MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=1 # it would compile one shader at a time
-export MIMALLOC_ARENA_RESERVE=65536 MIMALLOC_PURGE_DELAY=-1 # as on the console; see platform/switch2/main.c
+export MIMALLOC_ARENA_RESERVE="${MIMALLOC_ARENA_RESERVE:-65536}" MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:--1}" # as on the console; see platform/switch2/main.c
 seconds=$1; shift
 "$BG3NX_FAST/build/mac/bg3-mac" "$BG3NX_STORE/game-linux" "$BG3NX_FAST/aot/bg3.nxi" "$user" --no-crash-reporter -startInControllerMode "$@" >"$out/log.txt" 2>&1 &
 game=$!

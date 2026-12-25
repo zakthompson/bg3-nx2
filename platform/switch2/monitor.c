@@ -1,6 +1,8 @@
 // Says every 15 s how things are: frames, memory, clocks and how busy each core is. If the game stops showing frames, it
 // lists what every thread is doing.
 #include "switch2.h"
+#include "../os/blocks.h"
+#include "../os/pages.h"
 #include "../os/archive_cache.h"
 #include "../os/os.h"
 #include <stdio.h>
@@ -65,6 +67,7 @@ static void monitor(void *unused) {
         fprintf(stderr, "[monitor] %.0f s: %.1f fps, %llu MiB free, cores busy:%s; CPU %u, GPU %u, memory %u MHz; %s\n", (double)now / 1e9,
                 (double)(shown - frames) / seconds, (unsigned long long)os_free_memory() >> 20, busy, mhz(PcvModuleId_CpuBus),
                 mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld");
+        fprintf(stderr, "[monitor] memory for the game: %zu MiB in blocks, %zu MiB in small pages\n", blocks_taken() >> 20, pages_taken() >> 20);
         char files[256];
         archive_report(files, sizeof files);
         fprintf(stderr, "[monitor] %s\n", files);
