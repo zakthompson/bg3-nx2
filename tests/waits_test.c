@@ -95,6 +95,7 @@ static void test_unwind(void) {
 // ---- Times
 static GuestSem g_sem;
 static uint64_t g_posted;
+static int g_rounds; // how often the waiting one has gone on
 static void *poster(void *unused) {
     (void)unused;
     t_name = "poster";
@@ -102,7 +103,7 @@ static void *poster(void *unused) {
         while (!__atomic_load_n(&g_sem.waiters, __ATOMIC_ACQUIRE)) usleep(100);
         usleep(4000);
         gs_post(&g_sem), g_posted++;
-        while (__atomic_load_n(&g_sem.waiters, __ATOMIC_ACQUIRE)) usleep(100);
+        while (__atomic_load_n(&g_rounds, __ATOMIC_ACQUIRE) <= i) usleep(100); // not `waiters`: it may wait again before this looks
     }
     return NULL;
 }
@@ -152,6 +153,7 @@ int main(void) {
     double sleeps = 0, spins = 0;
     for (int i = 0; i < 30; i++) {
         native_stub(wait_for_it);
+        __atomic_fetch_add(&g_rounds, 1, __ATOMIC_RELEASE);
         compute(2000000);
         WAITS_FROM_CPU("sleep", &g_ts.cpu);
         uint64_t t0 = os_monotonic_ns();

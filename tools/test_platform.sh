@@ -20,10 +20,10 @@ console_heap() {
   "$gnu-ld" -T tests/console_heap/link.ld "$dir"/{stand_ins,malloc,heap_pages}.o -o "$dir/heap.elf"
   "$gnu-objcopy" -O binary "$dir/heap.elf" "$dir/heap.bin"
   clang -std=gnu11 -O2 -g -Wall -Wextra tests/console_heap_test.c -o "$out/console_heap_test"
-  # The console's code uses x18, which macOS clears when it switches threads. So a crash (139) may mean nothing: once more.
+  # The console's code uses x18, which macOS clears when it switches threads. So a crash (139) may mean nothing: once more. With much else running it is every other time.
   local code try what
   for what in "" act3; do
-    for try in 1 2 3 4 5; do
+    for try in {1..20}; do
       code=0
       result=$("$out/console_heap_test" "$dir/heap.bin" $what | tail -1) || code=$?
       [[ $code == 139 ]] || break

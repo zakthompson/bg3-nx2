@@ -282,7 +282,7 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   By thread: High workers 33%, GameThread 25%, the server 21%, `main` 6.5%. PhysX building its search trees anew is 4.7% of the game's code.
 - PhysX's search trees built 4 times slower (`BG3_TREE_RATE=4`), in turns with the game's own pace, with all other savings on, docked, normal
   clocks, standing (log 62): 30.6 instead of 33.2 ms per frame (half under 30.2 / 33.0, 95% under 36.0 / 39.0, over 35 ms 7.5% / 24.9%). About 3 instead
-  of 10 trees are done in 300 frames. Log 61 (31.3 / 33.2 ms) had the same setting, but PhysX steered against it, so its numbers don't count.
+  of 10 trees are done in 300 frames. Log 61 (31.3 / 33.2 ms) had the same setting, but PhysX steered against it, so its numbers don't count. 16 times slower (log 63) isn't better: 30.8 instead of 32.8 ms, with 0 to 2 trees done in 300 frames. So 4 stays.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
