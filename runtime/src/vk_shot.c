@@ -1,5 +1,8 @@
 // Saves what the game presents, to see its picture from the test harness and from the console without a capture card.
 // A thread waits for the copy and writes the file, so that a picture doesn't hold up the game. Off unless BG3_SHOT_EVERY is set.
+//
+// bg3_shot_film() films the next four seconds, to see how something moves: 40 pictures of half the size, side by side in one
+// file, film-N.bmp. They stay in memory until the last one, because the console's card is too slow for them. pad.c calls it.
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
@@ -30,6 +33,9 @@ static struct {
     PFN_vkResetFences reset;
 } g;
 static uint32_t g_writing;
+
+enum { FILM = 40, FILM_COLUMNS = 8 };
+static struct { uint32_t wanted, taken, n, w, h; uint32_t *sheet; } film; // only `wanted` is for several threads
 
 static uint64_t every_ns(void) {
     static int64_t v = -1;
@@ -98,42 +104,69 @@ void bg3_shot_swapchain(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr 
 }
 
 // Writing the file takes seconds on the console's card. Until it is done there is no next picture.
-typedef struct { uint8_t head[54 + 2]; uint32_t pixel[]; } Bmp; // the file begins at head + 2
-
-static int write_file(const char *path) {
-    uint32_t n = g.w * g.h, size = n * 4;
-    Bmp *bmp = malloc(sizeof *bmp + size);
-    if (!bmp) return 0;
-    uint8_t *head = memset(bmp->head, 0, sizeof bmp->head) + 2;
+static uint32_t bmp_pixel(uint32_t p) { // BMP wants 0xXXRRGGBB
+    switch (g.format) {
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: p = (p >> 2 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 22 & 255); break;
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32: p = (p >> 22 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 2 & 255); break;
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: p = (p & 255) << 16 | (p & 0xff00) | (p >> 16 & 255); break;
+    default: break;
+    }
+    return p | 0xff000000;
+}
+static int write_bmp(const char *path, const uint32_t *pixels, uint32_t w, uint32_t rows) {
+    uint32_t size = w * rows * 4;
+    uint8_t head[54] = {0};
     const uint32_t file = size + 54, at = 54, info = 40, bits = 1 | 32u << 16;
-    const int32_t h = -(int32_t)g.h; // top row first
-    memcpy(head, "BM", 2), memcpy(head + 2, &file, 4), memcpy(head + 10, &at, 4), memcpy(head + 14, &info, 4), memcpy(head + 18, &g.w, 4);
+    const int32_t h = -(int32_t)rows; // top row first
+    memcpy(head, "BM", 2), memcpy(head + 2, &file, 4), memcpy(head + 10, &at, 4), memcpy(head + 14, &info, 4), memcpy(head + 18, &w, 4);
     memcpy(head + 22, &h, 4), memcpy(head + 26, &bits, 4), memcpy(head + 34, &size, 4);
-    memcpy(bmp->pixel, g.pixels, size);
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t p = bmp->pixel[i];
-        switch (g.format) { // BMP wants 0xXXRRGGBB
-        case VK_FORMAT_A2B10G10R10_UNORM_PACK32: p = (p >> 2 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 22 & 255); break;
-        case VK_FORMAT_A2R10G10B10_UNORM_PACK32: p = (p >> 22 & 255) << 16 | (p >> 12 & 255) << 8 | (p >> 2 & 255); break;
-        case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: p = (p & 255) << 16 | (p & 0xff00) | (p >> 16 & 255); break;
-        default: break;
-        }
-        bmp->pixel[i] = p | 0xff000000;
-    }
     FILE *f = fopen(path, "wb");
-    int ok = 0;
-    if (f) {
-        setvbuf(f, NULL, _IONBF, 0);
-        ok = fwrite(head, 54 + size, 1, f) == 1;
-        ok &= !fclose(f);
-    }
-    free(bmp);
+    if (!f) return 0;
+    setvbuf(f, NULL, _IONBF, 0);
+    int ok = fwrite(head, sizeof head, 1, f) == 1 && fwrite(pixels, size, 1, f) == 1;
+    return !fclose(f) && ok;
+}
+static int write_file(const char *path) {
+    uint32_t n = g.w * g.h, *pixels = malloc((size_t)n * 4);
+    if (!pixels) return 0;
+    memcpy(pixels, g.pixels, (size_t)n * 4);
+    for (uint32_t i = 0; i < n; i++) pixels[i] = bmp_pixel(pixels[i]);
+    int ok = write_bmp(path, pixels, g.w, g.h);
+    free(pixels);
     return ok;
+}
+
+void bg3_shot_film(void) { __atomic_store_n(&film.wanted, 1, __ATOMIC_RELEASE); }
+
+static void film_picture(const char *dir) {
+    if (!film.sheet) {
+        film.w = g.w / 2, film.h = g.h / 2, film.taken = 0;
+        film.sheet = calloc((size_t)film.w * film.h * FILM, 4);
+    }
+    if (film.sheet && film.w == g.w / 2 && film.h == g.h / 2) {
+        const uint32_t *from = (const uint32_t *)g.pixels, across = film.w * FILM_COLUMNS;
+        uint32_t *to = film.sheet + film.taken / FILM_COLUMNS * film.h * across + film.taken % FILM_COLUMNS * film.w;
+        for (uint32_t y = 0; y < film.h; y++)
+            for (uint32_t x = 0; x < film.w; x++) to[y * across + x] = bmp_pixel(from[y * 2 * g.w + x * 2]);
+        if (++film.taken < FILM) return;
+        char path[512];
+        snprintf(path, sizeof path, "%s/film-%u.bmp", dir, film.n++);
+        int ok = write_bmp(path, film.sheet, across, film.h * (FILM / FILM_COLUMNS));
+        fprintf(stderr, "[shot] %s: %d pictures%s\n", path, FILM, ok ? "" : ": couldn't write it");
+    }
+    free(film.sheet);
+    film.sheet = NULL;
+    __atomic_store_n(&film.wanted, 0, __ATOMIC_RELEASE);
 }
 static void save(void *unused) {
     (void)unused;
     const char *dir = getenv("BG3_SHOT_DIR");
     char path[512];
+    if (__atomic_load_n(&film.wanted, __ATOMIC_ACQUIRE)) {
+        if (!g.wait(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX)) film_picture(dir ? dir : ".");
+        __atomic_store_n(&g_writing, 0, __ATOMIC_RELEASE);
+        return;
+    }
     snprintf(path, sizeof path, "%s/shot-%03d.bmp", dir ? dir : ".", g.n++);
     // Without a limit: the chip still uses the buffer until then.
     int ok = !g.wait(g.dev, 1, &g.fence, VK_TRUE, UINT64_MAX) && write_file(path);
@@ -143,9 +176,11 @@ static void save(void *unused) {
 
 const VkSemaphore *bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi) {
     uint64_t now = os_monotonic_ns();
+    int filming = (int)__atomic_load_n(&film.wanted, __ATOMIC_ACQUIRE);
+    if (filming && g.next > now + 100000000) g.next = now; // it was the time of the next single picture
     if (!every_ns() || now < g.next || __atomic_load_n(&g_writing, __ATOMIC_ACQUIRE) || !pi || pi->swapchainCount != 1 || !g.sc || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8 ||
         pi->pImageIndices[0] >= g.images_n) return NULL;
-    g.next = now + every_ns();
+    g.next = now + (filming ? 100000000 : every_ns());
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     if (g.begin(g.cb, &bi)) return NULL;
     VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,

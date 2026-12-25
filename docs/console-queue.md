@@ -59,11 +59,26 @@ that was already down when a program asks for the controllers. The program has a
 choices are in `sdmc:/bg3-nx2/starts.txt`, and without that file it starts the game at once). With FSR 2 the menu ran at 33
 frames per second, up from 23.5: 31 ms on the graphics chip instead of 43.5. Shadow maps still take 10 ms of it.
 
-What to do now, two starts of about 3 minutes each, in handheld mode:
+The ninth and tenth (logs 9 and 10): with FSR 2 about 25 frames per second, MAX 36 to 121 ms, the same standing and walking,
+slower in the inventory. At full 720p 13 to 15, MAX 68 to 188. A frame takes the graphics chip 40.7 ms with FSR 2: sun shadows
+9.7, lamps' shadows 3.6, the pass that puts together the virtual textures 3.3, G-buffer 3.3, depth 2.9, the rest below 3 each. At
+720p it is 64.6 ms, of which the virtual textures take 11.4. Two more things were reported:
 
-1. Choose **Last save (FSR 2)** with A. Walk around for two minutes, open the inventory once, then close the game with HOME. Is it
-   smooth? Is the picture too soft? Which FPS and MAX does it show, standing still and walking?
-2. The same with **Last save, drawn at full 720p**, to compare the picture and the time.
+- The sticks did nothing until a button had been pressed. The game starts with `-startInControllerMode` now.
+- The light seemed to follow only every second or so when the camera turned around the character. It doesn't on the Mac, not at 25
+  frames per second either. Suspect: `gpu_cache.c`. The game films the first long turn of the camera now (`film-0.bmp`).
+
+New since then: two of the sun's four shadow cascades (`tweaks.c`; on the Mac 1.5 million triangles fewer, and no difference to be
+seen on the Nautiloid, but it has to be looked at outdoors), and the virtual textures' shader reads by index instead of comparing
+with 40 numbers (`spv_index.c`). Not measured on the console yet.
+
+What to do now, three starts, in handheld mode. In each: when the game is there, turn the camera around the character with the right
+stick for five seconds without a pause, then do what it says here, then close the game with HOME.
+
+1. **1. Last save**: walk around for two minutes and open the inventory once. Do the sticks work at once? FPS and MAX? Does the
+   light follow the camera? Are shadows missing somewhere?
+2. **2. Last save, without most of the depth pass**: one minute. Is anything wrong in the picture? FPS and MAX?
+3. **3. Last save, light test (slow)**: only the turn of the camera. It will be very slow; does the light follow this time?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

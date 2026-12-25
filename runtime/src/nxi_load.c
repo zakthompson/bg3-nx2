@@ -2,6 +2,7 @@
 #include "bg3_cpu.h"
 #include "../../platform/os/linux_api.h"
 #include "../../platform/os/os.h"
+#include "tweaks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +51,7 @@ int32_t w64_jit_open_cache(const char *unused) {
     if (!meta || os_code_alloc(&code, h.code_size)) LOG("no memory for %llu MiB of code", (unsigned long long)h.code_size >> 20);
     else if (read_all(fd, meta, h.code_offset, 0) || read_all(fd, code.rw, h.code_size, (int64_t)h.code_offset)) LOG("%s is cut short", g_bg3_nxi_path);
     else {
+        bg3_tweak_code(meta, h.fns, code.rw, h.code_size);
         n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size);
         if (n < 0) LOG("the engine refused the image: %d (-2: made by another version, -3: for another version of the game)", n);
         else if (os_code_seal(&code)) {

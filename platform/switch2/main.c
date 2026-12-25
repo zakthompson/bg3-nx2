@@ -167,6 +167,7 @@ int main(void) {
     setenv("BG3_VK_PROFILE", "2", 0); // for as long as the graphics chip is what holds it back
     setenv("BG3_SHOT_EVERY", "20", 0);
     setenv("BG3_SHOW_FPS", "1", 0); // while we measure
+    setenv("BG3_SUN_CASCADES", "2", 0); // of four: the others cost 1.5 million triangles per frame; see tweaks.c
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
@@ -175,8 +176,9 @@ int main(void) {
     bg3_first_settings(ROOT "/user");
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
-    char *args[8] = {exe, no_reporter};
-    int count = 2;
+    static char pad[] = "-startInControllerMode"; // else it ignores the sticks until the first button, when it goes straight into a save
+    char *args[8] = {exe, no_reporter, pad};
+    int count = 3;
     char *more = getenv("BG3_ARGS"); // for the game, with spaces between them
     for (char *a = more ? strtok(more, " ") : NULL; a && count < 7; a = strtok(NULL, " ")) args[count++] = a;
     int failed = bg3_elf_load_all(ROOT "/game/bin", "");

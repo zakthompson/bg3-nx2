@@ -3,6 +3,7 @@
 #include <string.h>
 
 void bg3_sdl_push_event(const void *event);
+void bg3_shot_film(void); // vk_shot.c
 
 static void send(uint32_t type, uint8_t which, int value) {
     struct { uint32_t type, ms; int32_t pad; uint8_t which, state, unused[2]; int16_t value; uint8_t rest[38]; } e = {
@@ -12,6 +13,16 @@ static void send(uint32_t type, uint8_t which, int value) {
     else e.state = (uint8_t)value;
     bg3_sdl_push_event(&e);
 }
+// Films the first time that the camera is turned for a second. No button: the game has a use for all of them, even for both
+// sticks pressed together (its photo mode).
+static void film_a_turn(const Pad *now) {
+    static uint64_t since;
+    static int done;
+    uint64_t t = os_monotonic_ns();
+    if (now->axis[PAD_RX] < 16000 && now->axis[PAD_RX] > -16000) since = 0;
+    else if (!since) since = t;
+    else if (!done && t - since > 1000000000) done = 1, bg3_shot_film();
+}
 void pad_update(const Pad *now) {
     static Pad last;
     for (int i = 0; i < PAD_BUTTONS; i++) {
@@ -20,5 +31,6 @@ void pad_update(const Pad *now) {
     }
     for (int i = 0; i < PAD_AXES; i++)
         if (now->axis[i] != last.axis[i]) send(0x650, (uint8_t)i, now->axis[i]);
+    film_a_turn(now);
     last = *now;
 }

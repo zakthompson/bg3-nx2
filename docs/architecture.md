@@ -145,6 +145,15 @@ large image and volume is also saved after each pass that writes it (`<file>.N.r
 exists, every pipeline's shaders go there. The first fault found with it: MoltenVK 1.4.2 loses the memory dependency of
 `vkCmdWaitEvents2KHR`, so on the Mac those waits become barriers.
 
+### What we change in the game's drawing
+- `runtime/src/tweaks.c` replaces single instructions of the translated game before it starts, for limits that have no setting. An
+  entry applies only if the expected instruction is there. `BG3_SUN_CASCADES=1..4`: the console uses 2, the game would use 4.
+- `runtime/src/spv_index.c` rewrites shaders that choose between the textures of an array with a branch for each. Only the pass that
+  puts together the virtual textures does so: 762 reads in the code become 21. `BG3_INDEX_TEXTURES=0` turns it off. The test
+  makes its own shaders (`tests/spv_index`); it needs spirv-tools.
+- `BG3_NO_ZPRE=1` leaves out the depth pass for everything that has no holes; the G-buffer pass then writes the depth itself. On the
+  Mac a frame takes 17.1 instead of 18.7 ms. Off until it has been tried on the console.
+
 ### Shaders between runs
 
 The game keeps its own shader cache, but saves it only when it ends in an orderly way. `runtime/src/vk_cache.c` therefore

@@ -9,5 +9,6 @@ BG3NX_FAST="${BG3NX_FAST:-$HOME/.local/share/bg3-nx2}"
 BG3_MOLTENVK_DIR="${BG3_MOLTENVK_DIR:-$BG3NX_STORE/tools/moltenvk-1.4.2/MoltenVK/MoltenVK}"
 BG3_MOLTENVK="$BG3_MOLTENVK_DIR/dynamic/dylib/macOS/libMoltenVK.dylib"
 export BG3_MOLTENVK_DIR BG3_MOLTENVK
+[ -n "${BG3NX_CONSOLE:-}" ] && export BG3NX_CONSOLE
 export BG3NX_STORE BG3NX_FAST DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 . "$_here/caps.sh"

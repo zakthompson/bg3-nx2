@@ -8,12 +8,12 @@
 
 int main(void) {
     Start s[STARTS_MAX];
-    assert(starts_read("platform/switch2/settings/starts.txt", s) == 3);
-    assert(!strcmp(s[0].title, "Last save (FSR 2)") && !strcmp(s[2].title, "Main menu") && !*s[2].settings);
-    starts_use(&s[2]);
-    assert(!getenv("BG3_ARGS") && !getenv("BG3_SETTINGS"));
+    assert(starts_read("platform/switch2/settings/starts.txt", s) == 4);
+    assert(!strcmp(s[0].title, "1. Last save") && !strcmp(s[3].title, "Main menu") && !*s[3].settings);
+    starts_use(&s[3]);
+    assert(!getenv("BG3_ARGS") && !getenv("BG3_NO_ZPRE"));
     starts_use(&s[1]);
-    assert(!strcmp(getenv("BG3_ARGS"), "-continueGame") && !strcmp(getenv("BG3_SETTINGS"), "ResolutionUpscaleType=0"));
+    assert(!strcmp(getenv("BG3_ARGS"), "-continueGame") && !strcmp(getenv("BG3_NO_ZPRE"), "1") && !getenv("BG3_GPU_CACHE"));
 
     char path[] = "/tmp/starts_test.XXXXXX";
     FILE *f = fdopen(mkstemp(path), "w");

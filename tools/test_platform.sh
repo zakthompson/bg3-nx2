@@ -23,8 +23,14 @@ console_heap() {
   result=$("$out/console_heap_test" "$dir/heap.bin" | tail -1) || { echo "console_heap_test: failed: $result"; return 1; }
   echo "console_heap_test: $result"
 }
+spv_index() {
+  result=$(tests/spv_index/run.sh "$out" | tail -1) || { echo "spv_index: failed: $result"; return 1; }
+  echo "spv_index: $result"
+}
 console_heap &
 tests=($!)
+spv_index &
+tests+=($!)
 for t in sync_test linux_api_test pages_test blocks_test archive_cache_test events_test first_settings_test starts_test; do
   run $t &
   tests+=($!)

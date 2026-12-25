@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "spv_index.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -1324,6 +1325,8 @@ static inline int vk_half_fog_enabled(void) {
     return g_half_fog;
 }
 
+/* The scene's depth; the game takes the second format where the first doesn't exist, as on the Mac. */
+static inline int is_main_depth(VkFormat f) { return f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_D32_SFLOAT_S8_UINT; }
 static inline int vk_no_zpre_enabled(void) {
     if (g_no_zpre < 0) {
         const char *e = getenv("BG3_NO_ZPRE");
@@ -2068,6 +2071,11 @@ static VkPipeline cvrs3_get_prep_for_layout(VkPipelineLayout layout) {
     return prep;
 }
 
+/* Off while the pass is to be skipped now and then: that finds it by its number of texture reads. */
+static int vk_index_textures(void) {
+    const char *e = getenv("BG3_INDEX_TEXTURES");
+    return (!e || atoi(e)) && !vk_vt_amort_enabled();
+}
 static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     PFN_vkCreateShaderModule fn = (PFN_vkCreateShaderModule)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -2082,6 +2090,22 @@ static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     uint32_t nwords = (uint32_t)(in->codeSize >> 2);
     if (words[0] != 0x07230203u) {
         return sysv_ret(c, (uint64_t)(int64_t)fn(dev, in, al, out));
+    }
+    int places;
+    uint32_t indexed_n, *indexed = vk_index_textures() ? bg3_spv_index_textures(words, nwords, &indexed_n, &places) : NULL;
+    if (indexed) { /* the profile still describes the original */
+        VkShaderModuleCreateInfo ci = *in;
+        ci.pCode = indexed, ci.codeSize = (size_t)indexed_n * 4;
+        VkResult r = fn(dev, &ci, al, out);
+        free(indexed);
+        LOGI("VKOPT %d switches over textures became reads by index: %u -> %u bytes, result %d", places, nwords * 4, indexed_n * 4, (int)r);
+        if (r == VK_SUCCESS) {
+            if (vk_prof_enabled()) {
+                ProfShaderInfo si = {.handle = (uint64_t)(uintptr_t)*out, .exec_model = 5, .bytes = indexed_n * 4};
+                prof_store_shader(&si);
+            }
+            return sysv_ret(c, 0);
+        }
     }
     ProfShaderInfo si;
     memset(&si, 0, sizeof(si));
@@ -2743,7 +2767,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                         break;
                     }
                 }
-                if (rpi.att_cnt == 1 && rpi.fmts[0] == VK_FORMAT_D24_UNORM_S8_UINT && ds->depthTestEnable) {
+                if (rpi.att_cnt == 1 && is_main_depth(rpi.fmts[0]) && ds->depthTestEnable) {
                     if (ds->depthWriteEnable &&
                         (ds->depthCompareOp == VK_COMPARE_OP_LESS ||
                          ds->depthCompareOp == VK_COMPARE_OP_LESS_OR_EQUAL ||
@@ -2765,7 +2789,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                              ds->depthTestEnable, ds->depthWriteEnable, (int)ds->depthCompareOp, (unsigned)cull, has_discard);
                     }
                 } else if (rpi.att_cnt == 6 && rpi.depth_idx < rpi.att_cnt &&
-                           rpi.fmts[rpi.depth_idx] == VK_FORMAT_D24_UNORM_S8_UINT) {
+                           is_main_depth(rpi.fmts[rpi.depth_idx])) {
                     uint32_t lc = __atomic_fetch_add(&g_gbuf_log_cnt, 1, __ATOMIC_RELAXED);
                     if (lc < 8) {
                         LOGI("VKOPT GBUF pipe: test=%u write=%u cmp=%d cull=%u disc=%d",
@@ -2928,9 +2952,9 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
         return;
     }
 
-    /* 2b. Skip opaque Depth Prepass draws on Adreno LRZ (opt-in BG3_NO_ZPRE>=1 only) */
-    if (vk_no_zpre_enabled() && fidx >= 12 && w >= 1280 && h >= 720 &&
-        att_cnt == 1 && f0 == VK_FORMAT_D24_UNORM_S8_UINT &&
+    /* 2b. Skip opaque Depth Prepass draws (opt-in BG3_NO_ZPRE>=1 only). With FSR 2 the scene is 640x360. */
+    if (vk_no_zpre_enabled() && fidx >= 12 && w >= 640 && h >= 360 &&
+        att_cnt == 1 && is_main_depth(f0) &&
         rpi->load_ops[0] == VK_ATTACHMENT_LOAD_OP_LOAD) {
         if (cbi) cbi->in_zpre_rp = 1;
         return;
@@ -4805,7 +4829,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_thunk_CmdSetBlendConstants, host_fn);
     } else if (strcmp(name, "vkCmdSetFragmentShadingRateKHR") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_thunk_CmdSetFragmentShadingRateKHR, host_fn);
-    } else if ((vk_prof_enabled() || vk_no_zpre_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() > 0 || vk_fast_dither_enabled() || vk_fp16_mode() > 0) && strcmp(name, "vkCreateShaderModule") == 0) {
+    } else if (strcmp(name, "vkCreateShaderModule") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateShaderModule, host_fn);
     } else if ((vk_prof_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateComputePipelines") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateComputePipelines, host_fn);

@@ -18,7 +18,10 @@ void plat_poll(void) {
     if (now < next) return;
     next = now + 10000000;
     if (until) {
-        if (now < until) return;
+        if (now < until) {
+            pad_update(&pad);
+            return;
+        }
         until = 0;
         memset(&pad, 0, sizeof pad);
         pad_update(&pad);
