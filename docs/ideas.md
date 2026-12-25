@@ -143,7 +143,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Better translated code: flags, repeated address calculations, inlined calls | flags: under 1%, not worth it. The others: not measured | open |
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
 | Let the game's server think less often (`server_tick.c`) | up to half of ServerWorker | built: 15 instead of 30 ticks per second; on the console as start 7, not a default |
-| Fewer or simpler people in the crowds of Act 3 | guess: large there | open; the game has a setting `DynamicCrowds`, effect unknown |
+| Fewer or simpler people in the crowds of Act 3 | guess: large there | the game's setting `DynamicCrowds=0` takes people who walk about away (seen in a picture on the Mac); what it saves isn't measured yet, start 9 |
 | Animate far people only every second to fourth frame and keep their last pose in between | animation is 13.6% of the game's own code in the first room (measured on the Mac), surely more in a crowd | the game has a number for it, 0, 3 or 6 by the setting `AnimationLODDetail`; 12 together with the next row's 0.05 gained nothing in Act 3 on the Mac (19.0 instead of 19.3 samples). Our own way is still open |
 | Move the distance from which the game itself switches people off (there since its Patch 3) | unknown | open; the threshold is to be found |
 | Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | unknown | open |
