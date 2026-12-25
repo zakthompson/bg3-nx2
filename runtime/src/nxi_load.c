@@ -7,6 +7,7 @@
 #include "server_tick.h"
 #include "people_distance.h"
 #include "shadow_parts.h"
+#include "tree_rate.h"
 #include "turns.h"
 #include "move_code.h"
 #include "tweaks.h"
@@ -71,6 +72,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_server_tick_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_people_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_shadow_parts_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_turns_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size, g_bg3_moved);
         bg3_profile_code((uint64_t)code.exec, h.code_size);
