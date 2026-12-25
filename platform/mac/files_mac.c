@@ -116,7 +116,7 @@ static void start_pieces(void) {
     uint8_t *p = pieces_wanted() ? mmap(NULL, size + PIECES_ALIGN, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
     if (p == MAP_FAILED) return;
     p = (uint8_t *)(((uintptr_t)p + PIECES_ALIGN - 1) & ~(uintptr_t)(PIECES_ALIGN - 1));
-    fprintf(stderr, "[mem] in pieces from %p: %s\n", (void *)p, pieces_start(p, size, (PiecesHow){piece_back, piece_unback}) ? "failed" : "on");
+    fprintf(stderr, "[mem] in pieces from %p: %s\n", (void *)p, pieces_start(p, size, (PiecesHow){.back = piece_back, .unback = piece_unback}) ? "failed" : "on");
 }
 void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;

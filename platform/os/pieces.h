@@ -13,6 +13,7 @@ enum { PIECE = 2 << 20, PIECES_ALIGN = 32 << 20, PIECES_LEAST = 16 << 20 }; // t
 typedef struct {
     int (*back)(void *at, size_t size);
     void (*unback)(void *at, size_t size);
+    int (*is_free)(void *at, size_t size); // whether nobody else has taken any of these addresses. NULL: nobody can
 } PiecesHow;
 int pieces_start(void *range, size_t size, PiecesHow how); // range: free addresses on a PIECES_ALIGN boundary. 0: fine
 int pieces_wanted(void); // BG3_PIECES=1

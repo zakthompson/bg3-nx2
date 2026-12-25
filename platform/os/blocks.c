@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef BG3_BIG_MALLOC // malloc comes here itself for some sizes (platform/switch2/big_malloc.c)
+void *__real_malloc(size_t size);
+void __real_free(void *at);
+#define malloc __real_malloc
+#define free __real_free
+#endif
 
 typedef struct {
     void *raw;      // as malloc gave it
@@ -10,7 +16,7 @@ typedef struct {
     size_t steps, unused;
     uint8_t *used; // one byte per step
 } Region;
-enum { MOST_REGIONS = 256 };
+enum { MOST_REGIONS = 1024 };
 static Region g_region[MOST_REGIONS];
 static int g_count;
 static size_t g_taken;
@@ -53,7 +59,10 @@ static void *cut(size_t size, size_t align) {
     for (int i = 0; i < g_count && !p; i++) p = region_cut(&g_region[i], steps, align);
     if (p) return p;
     size_t least = steps * BLOCKS_STEP + align - BLOCKS_STEP; // enough wherever it starts
-    if (least < BLOCKS_REGION && !region_add(BLOCKS_REGION)) return region_cut(&g_region[g_count - 1], steps, align);
+    // Near the end of memory there is no room for a whole region, but there still are gaps within the allocator's 32 MiB chunks.
+    static const size_t sizes[] = {BLOCKS_REGION, 288 << 20, 127 << 20, 63 << 20, 31 << 20, 15 << 20};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++)
+        if (least < sizes[i] && !region_add(sizes[i])) return region_cut(&g_region[g_count - 1], steps, align);
     return region_add(least) ? NULL : region_cut(&g_region[g_count - 1], steps, align);
 }
 static void give_back(void *at, size_t size) {

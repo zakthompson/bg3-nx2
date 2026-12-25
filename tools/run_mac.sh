@@ -17,8 +17,8 @@ export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}" # errors only
 export MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=1 # it would compile one shader at a time
 [ "${BG3_PIECES:-0}" = 1 ] && export MIMALLOC_ARENA_EAGER_COMMIT=0 MIMALLOC_EAGER_COMMIT=0 MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:-500}"
 export MIMALLOC_ARENA_RESERVE="${MIMALLOC_ARENA_RESERVE:-65536}" MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:--1}" # as on the console; see platform/switch2/main.c
-seconds=$1; shift
-"$BG3NX_FAST/build/mac/bg3-mac" "$BG3NX_STORE/game-linux" "$BG3NX_FAST/aot/bg3.nxi" "$user" --no-crash-reporter -startInControllerMode "$@" >"$out/log.txt" 2>&1 &
+seconds=$1; shift # BG3NX_IMAGE: another translation in aot/, to compare
+"$BG3NX_FAST/build/mac/bg3-mac" "$BG3NX_STORE/game-linux" "$BG3NX_FAST/aot/${BG3NX_IMAGE:-bg3.nxi}" "$user" --no-crash-reporter -startInControllerMode "$@" >"$out/log.txt" 2>&1 &
 game=$!
 end=$((SECONDS + seconds))
 while ((SECONDS < end)) && kill -0 $game 2>/dev/null; do sleep 0.25; done

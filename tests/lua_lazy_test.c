@@ -1,5 +1,6 @@
 // The check in the game's collector: a stand-in for the function, with the same instructions in the same places, tells which way
 // it went.
+#include <stdlib.h>
 #include "../platform/os/os.h"
 #include "../platform/os/pages.h"
 #include "../runtime/src/lua_lazy.c"
@@ -19,6 +20,7 @@ static int went(void *object) { // 1: it collects, 2: it left at once
     return (int)x9;
 }
 int main(void) {
+    setenv("BG3_LUA_LAZY", "1", 1); // off by default
     static uint8_t meta[HEADER + 2 * sizeof(Fn)];
     const Fn f[2] = {{0x140001000, 0, 0}, {ORDER, 0x40, 0}};
     memcpy(meta + HEADER, f, sizeof f);

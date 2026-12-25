@@ -143,24 +143,34 @@ The long frames have two causes:
 - **The processor, at the pool.** 17 frames in a row of 46 to 61 ms in which the picture's thread doesn't wait for the graphics
   chip (log 25). What the time goes into is not known yet; `BG3_PROFILE` is there to find out.
 
-What to do now, all in handheld mode. In starts 4, 7 and 8 an old and a new way take turns every 20 seconds, and the log has both, so
+Starts 1 to 5 of that list (logs 26 to 32, 2026-12-25):
+
+- **The memory test passed** in every point (log 26).
+- **Memory in pieces runs on the Nautiloid** (log 28: 2.5 GB in pieces), but crashed at the first attempt (log 27). The kernel refused
+  one address (0xd401) in the range set aside, though this program had taken it from nobody. The game's allocator can't cope with
+  that: it asked for new segments of 32 MiB, one after the other, until all 32 GiB of addresses were gone. Probably a page that the
+  kernel itself had put there, at random; not proven. Addresses are checked now before the game gets them, and the log says who
+  has them otherwise (`[mem] taken:`).
+- **Act 3 loads, then the graphics driver ran out of memory** with 780 MiB free (logs 29 and 30). It takes its memory in blocks of
+  16 MiB + 64 KiB, and the console's allocator fits only one of those into 32 MiB. Repeated with that allocator on the Mac:
+  it fails with 780 MiB left there, too. `big_malloc.c` serves those requests now, and our own regions are larger. In the same test 51
+  more of the driver's blocks fit instead of 10.
+- **Two new ways are slightly worse here** (log 31, two turns of 20 s each): 28.9 instead of 28.4 ms on average, 2.2% instead of 0.3% of the
+  frames over 35 ms. That was `vk_wait.c` and `lua_lazy.c` together. Both are off now, and starts 4 and 5 try each alone.
+
+What to do now, all in handheld mode. In starts 4 to 7 an old and a new way take turns every 20 seconds, and the log has both, so
 nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes. The first three count
 most.
 
-1. **1. Memory test, a few seconds**: shows a text and ends with +. It tells which ways of giving out memory work here.
-2. **2. Last save, memory in pieces**: the game gets memory only for what it uses. Does it load, and does it run as before? Walk
-   around for a minute, and save once.
-3. **3. Act 3, memory in pieces**: a copy of a save in the Lower City, in a folder of its own. Loading may take some minutes. By
-   calculation it needs about 8.5 of 8.9 GB, so it could work or stop while loading. If it runs: walk around for a minute or two.
-4. **4. Last save, old and new in turns**: waiting for uploads without holding up the picture, and collecting the scripts' garbage
-   only when there is some. Do dips come and go in a rhythm of 20 or 40 seconds?
-5. **5. Last save, measuring the processor**: play the scene at the pool, twice if possible, then walk around for a minute. This
-   may run a little slower than usual. It answers why the pool is slow.
-6. **6. Act 3 without pieces, may not fit**: only if 2 doesn't work. How far it gets is what counts.
-7. **7. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
+1. **1. Act 3**: does it get past loading now? If it runs: walk around for a minute or two.
+2. **2. Act 3, measuring the processor**: only if 1 runs. Walk around for a minute; slightly slower than usual.
+3. **3. Last save, held at 30 frames**: with memory in pieces and slightly faster translated code. Does it hold, also at the pool?
+4. **4. Last save, waiting for uploads in turns.**
+5. **5. Last save, scripts' garbage in turns.**
+6. **6. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
    movement, clicks or people feel different every other 20 seconds?
-8. **8. Last save, other uploads**: like start 4, for sending uploads along with the picture.
-9. **9. Last save, held at 30 frames**, if there is time: does it hold better than last time, also at the pool?
+7. **7. Last save, other uploads in turns**: sends uploads along with the picture.
+8. **8. Last save, memory as before**: only if 3 crashes.
 
 The number for the longest frame in the corner now counts when the graphics chip has finished a frame, not when the game hands it
 over. It can be lower than before without anything being faster.

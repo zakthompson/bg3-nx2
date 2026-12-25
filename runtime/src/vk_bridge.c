@@ -295,12 +295,12 @@ static int32_t vk_timed_submit2(SeCpu *c) { return vk_timed_submit(c, 1); }
 static VkFn5 g_vkd_vkWaitForFences = NULL;
 static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
-    static int ask = -1; /* BG3_ASK_FENCES=0: the driver's own wait */
+    static int ask = -1; /* BG3_ASK_FENCES=1: not the driver's own wait. Slower on the console, together with lua_lazy.c */
     static PFN_vkGetFenceStatus status;
     if (__builtin_expect(ask < 0, 0)) {
         const char *e = getenv("BG3_ASK_FENCES");
         status = (PFN_vkGetFenceStatus)bg3_vk_slow_function("vkGetFenceStatus", g_vk_gdpa((VkDevice)(uintptr_t)SYSV_ARG0(c), "vkGetFenceStatus"));
-        __atomic_store_n(&ask, status && !(e && !atoi(e)) && !bg3_vk_queue_on(), __ATOMIC_RELEASE); /* vk_queue.c does it itself */
+        __atomic_store_n(&ask, status && e && atoi(e) && !bg3_vk_queue_on(), __ATOMIC_RELEASE); /* vk_queue.c does it itself */
     }
     uint64_t r = ask > 0 && !bg3_ab_off("fences") ? (uint64_t)(int64_t)bg3_vk_wait(status, (VkDevice)(uintptr_t)SYSV_ARG0(c), (uint32_t)SYSV_ARG1(c), (const VkFence *)(uintptr_t)SYSV_ARG2(c), (VkBool32)SYSV_ARG3(c), SYSV_ARG4(c))
                          : g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));

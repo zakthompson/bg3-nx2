@@ -51,8 +51,8 @@ A save of Zak's from the Steam cloud, in a profile of its own: `BG3NX_PROFILE=ma
   2 GB to 8.24 (one run each, still growing slowly). The console can't give anything back in pieces yet; the start "Memory test"
   tells which way works there. `platform/os/pieces.c` (`BG3_PIECES=1`) is the layer for it: large ranges of addresses that get
   memory in pieces of 2 MiB when the game's allocator announces their use, and lose it again when it gives them back. On the Mac Act 3
-  loads and runs with it: 4.48 GB in pieces, 98% of that in use, 9.03 GB for the whole program. The console's part is written but
-  has not run there.
+  loads and runs with it: 4.48 GB in pieces, 98% of that in use, 9.03 GB for the whole program. It costs no time (7.12 and 6.75 samples per frame, without it 7.09 and 6.72). On the console the Nautiloid
+  runs with it; Act 3 loaded, then the graphics driver got no memory although 780 MiB were free (`console-queue.md`, logs 27 to 30).
 - **How much it would be on the console** (calculated from the Mac, parts that only the Mac has left out): the game's allocator holds
   4.48 GB in Act 3 in pieces; on the Nautiloid it holds 2.38, for which the console gives 2.77 and about 0.4 in gaps today. The
   other parts are nearly the same, so Act 3 needs 7.2 + 1.3 = about 8.5 GB. The first estimate, 1.4 GB too much, counted MoltenVK's
@@ -62,7 +62,8 @@ A save of Zak's from the Steam cloud, in a profile of its own: `BG3NX_PROFILE=ma
 - **Why it is tight:** the game asks for 8 GB of memory and a graphics card with 4 GB of its own on a PC. Here both share 8.9 GB.
 - **The server's thread** does six times the work, on one core. But it doesn't hold up the picture: it ticks by itself, 30 times per
   second, and measures how long the last tick is ago. A tick in Act 3 takes about 15 ms on the Mac, so the console will hardly
-  manage 30 of them. `BG3_SERVER_US=66666` makes it 15; on the Mac the picture stays at 60 frames per second either way.
+  manage 30 of them. No function takes more than 5% of it: half of it is hundreds of small systems, `142af88a0`
+  (`tools/profile.py --tree-from 142afc770` shows them). `BG3_SERVER_US=66666` makes it 15; on the Mac the picture stays at 60 frames per second either way.
 - **The graphics chip** has less to do than on the Nautiloid: 0.7 to 1.0 million triangles in the main picture instead of 3.4, and 1.4
   to 2.9 million in the sun's shadows.
 
@@ -86,10 +87,11 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 
 | Idea | Gain | State |
 |---|---|---|
-| Collect the Lua scripts' garbage only when there is some (`lua_lazy.c`) | measured on the Mac: 17% less time in the game's own code, ServerWorker 28% less | built, on by default; the console is still to be measured |
-| Better translated code: flags, repeated address calculations, inlined calls | guess: 10 to 20% | open; needs a profile of the console |
+| Collect the Lua scripts' garbage only when there is some (`lua_lazy.c`) | measured on the Mac: 17% less time in the game's own code, ServerWorker 28% less | built, off by default: together with `vk_wait.c` slightly worse on the console (28.9 instead of 28.4 ms); to be measured alone |
+| Better translated code: ordered memory accesses | functions that synchronize threads take 24 to 26% of the time in the game's own code, the ordered accesses in them about 9% (Mac, both levels; the profiler only knows groups of 16 bytes) | first step built: the way for unaligned addresses moved to the end of the function, one instruction and one jump less each. Not `LDAPR`: it may overtake a locked instruction before it, which x86 doesn't allow. Next step: plain loads far from any synchronizing instruction, about 4%, at the risk of rare hangs |
+| Better translated code: flags, repeated address calculations, inlined calls | flags: under 1%, not worth it. The others: not measured | open |
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
-| Let the game's server think less often (`server_tick.c`) | up to half of ServerWorker | built: 15 instead of 30 ticks per second; on the console as start 5, not a default |
+| Let the game's server think less often (`server_tick.c`) | up to half of ServerWorker | built: 15 instead of 30 ticks per second; on the console as start 7, not a default |
 | Fewer or simpler people in the crowds of Act 3 | guess: large there | open; the game has a setting `DynamicCrowds`, effect unknown |
 | Animate far people only every second to fourth frame and keep their last pose in between | animation is 13.6% of the game's own code in the first room (measured on the Mac), surely more in a crowd | the game has a number for it, 0, 3 or 6 by the setting `AnimationLODDetail`; 12 together with the next row's 0.05 gained nothing in Act 3 on the Mac (19.0 instead of 19.3 samples). Our own way is still open |
 | Move the distance from which the game itself switches people off (there since its Patch 3) | unknown | open; the threshold is to be found |

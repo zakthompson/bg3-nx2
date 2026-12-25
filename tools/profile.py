@@ -86,6 +86,7 @@ def stacks(a):
     d = open(os.path.join(os.path.dirname(a.file) or ".", os.path.basename(a.file).replace("profile.txt", "stacks.bin").replace(".txt", ".bin")), "rb").read()
     d = struct.unpack(f"<{len(d) // 4}I", d)
     i, total, by, chains, threads = 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
+    paths = collections.Counter()
     while i < len(d):
         n, thread, at = d[i] & 255, names.get(d[i] >> 16, "?"), d[i + 1] * 4
         chain = [fns[bisect.bisect_right(offs, at + 15) - 1][1]] + [f for f in map(function, d[i + 2:i + 2 + n]) if f]
@@ -96,6 +97,10 @@ def stacks(a):
         for f in set(chain):
             by[f] += 1
             threads[f][thread] += 1
+        if a.tree_from in chain:
+            below = chain[:len(chain) - chain[::-1].index(a.tree_from)][::-1]  # from the outermost one down
+            for k in range(1, min(len(below), a.depth) + 1):
+                paths[tuple(below[:k])] += 1
         if a.callers_of and chain[0] == a.callers_of:
             chains[tuple(chain[:a.depth])] += 1
     print(f"{total} samples in the game's code")
@@ -104,6 +109,15 @@ def stacks(a):
         for f, k in by.most_common(a.top):
             where = " ".join(f"{t}:{v}" for t, v in threads[f].most_common(3))
             print(f"  {100 * k / total:5.1f}%  {f:x}  {label.get(sym.get(f, ''), '')[:70]:70}  {where}")
+    label = demangle([sym.get(p[-1], "") for p in paths])
+
+    def tree(path):
+        print(f"  {100 * paths[path] / total:5.1f}%  {'  ' * (len(path) - 1)}{path[-1]:x}  {label.get(sym.get(path[-1], ''), '')[:80]}")
+        for p in sorted((p for p in paths if p[:-1] == path and 100 * paths[p] >= a.least * total), key=lambda p: -paths[p]):
+            tree(p)
+
+    if a.tree_from:
+        tree((a.tree_from,))
     for c, k in chains.most_common(a.top):
         print(f"  {k:5}  " + " < ".join(f"{f:x}" for f in c))
 
@@ -117,9 +131,11 @@ def main():
     a.add_argument("--top", type=int, default=40)
     a.add_argument("--all", action="store_true")
     a.add_argument("--callers-of", type=lambda x: int(x, 16))
+    a.add_argument("--tree-from", type=lambda x: int(x, 16), help="what this function calls, --depth levels down")
+    a.add_argument("--least", type=float, default=1, help="percent; smaller branches aren't shown")
     a.add_argument("--depth", type=int, default=9)
     a = a.parse_args()
-    if a.all or a.callers_of:
+    if a.all or a.callers_of or a.tree_from:
         return stacks(a)
     kinds, names, rows = [], {}, []
     for line in open(a.file):

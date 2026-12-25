@@ -17,6 +17,8 @@ static void unback(void *at, size_t size) {
     __atomic_fetch_add(&g_left, size / PIECE, __ATOMIC_RELAXED);
     assert(mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == at);
 }
+static uint8_t *g_others; // a page that isn't ours
+static int is_free(void *at, size_t size) { return !g_others || g_others < (uint8_t *)at || g_others >= (uint8_t *)at + size; }
 static int zero(const uint8_t *p, size_t n) { return !p[0] && !memcmp(p, p + 1, n - 1); }
 static void *many(void *arg) {
     const uint8_t mine = (uint8_t)(uintptr_t)arg;
@@ -35,7 +37,7 @@ int main(void) {
     uint8_t *raw = mmap(NULL, size + PIECES_ALIGN, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
     uint8_t *range = (uint8_t *)(((uintptr_t)raw + PIECES_ALIGN - 1) & ~(uintptr_t)(PIECES_ALIGN - 1));
     assert(raw != MAP_FAILED && !pieces_on() && !pieces_owns(range));
-    assert(!pieces_start(range, size, (PiecesHow){back, unback}) && pieces_on() && pieces_owns(range) && !pieces_owns(range + size));
+    assert(!pieces_start(range, size, (PiecesHow){back, unback, is_free}) && pieces_on() && pieces_owns(range) && !pieces_owns(range + size));
 
     uint8_t *a = pieces_map(64 * M, 0), *b = pieces_map(33 * M, 1), *c = pieces_map(16 * M, 1);
     assert(a == range && b == a + 64 * M && c == b + 64 * M); // each on a boundary of 32 MiB
@@ -82,6 +84,17 @@ int main(void) {
     assert(g_left == 3);
     g_left = left;
     assert(!pieces_map(4096ull * M, 0)); // more than there are addresses
+
+    // Somebody else's page. c still has 128 to 144 MiB.
+    a = pieces_map(16 * M, 0);
+    assert(a == range);
+    g_others = range + 70 * M;
+    b = pieces_map(64 * M, 0);
+    assert(b == range + 160 * M);
+    uint8_t *d = pieces_map(16 * M, 0);
+    assert(d == range + 32 * M);
+    pieces_unmap(a, 16 * M), pieces_unmap(b, 64 * M), pieces_unmap(d, 16 * M);
+    g_others = NULL;
 
     pthread_t t[4];
     for (uintptr_t i = 0; i < 4; i++) pthread_create(&t[i], NULL, many, (void *)(i + 1));

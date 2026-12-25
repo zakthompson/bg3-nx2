@@ -21,14 +21,16 @@ console_heap() {
   "$gnu-objcopy" -O binary "$dir/heap.elf" "$dir/heap.bin"
   clang -std=gnu11 -O2 -g -Wall -Wextra tests/console_heap_test.c -o "$out/console_heap_test"
   # The console's code uses x18, which macOS clears when it switches threads. So a crash (139) may mean nothing: once more.
-  local code try
-  for try in 1 2 3 4 5; do
-    code=0
-    result=$("$out/console_heap_test" "$dir/heap.bin" | tail -1) || code=$?
-    [[ $code == 139 ]] || break
+  local code try what
+  for what in "" act3; do
+    for try in 1 2 3 4 5; do
+      code=0
+      result=$("$out/console_heap_test" "$dir/heap.bin" $what | tail -1) || code=$?
+      [[ $code == 139 ]] || break
+    done
+    [[ $code == 0 ]] || { echo "console_heap_test $what: failed: $result"; return 1; }
+    echo "console_heap_test $what: $result"
   done
-  [[ $code == 0 ]] || { echo "console_heap_test: failed: $result"; return 1; }
-  echo "console_heap_test: $result"
 }
 spv_index() {
   result=$(tests/spv_index/run.sh "$out" | tail -1) || { echo "spv_index: failed: $result"; return 1; }

@@ -702,3 +702,60 @@ fn unread_lanes_make_no_difference() {
     println!("{shorter} of {} programs got shorter, {} to {} bytes", programs.len(), big.iter().sum::<usize>(), small.iter().sum::<usize>());
     assert!(shorter > programs.len() / 2);
 }
+
+/// Loads and stores in functions that synchronize threads keep x86's order. At addresses that aren't a multiple of their
+/// width they take another way, kept at the end of the function.
+#[test]
+fn ordered_accesses_at_any_address() {
+    let _g = LOCK.lock().unwrap();
+    // opcode, width, store?, sign-extending?; all with [rdi] or [rsi] and rax
+    let ops: [(&[u8], usize, bool, bool); 10] = [
+        (&[0x0F, 0xB6], 1, false, false), (&[0x0F, 0xB7], 2, false, false), (&[0x8B], 4, false, false), (&[0x48, 0x8B], 8, false, false),
+        (&[0x48, 0x0F, 0xBF], 2, false, true), (&[0x48, 0x63], 4, false, true),
+        (&[0x88], 1, true, false), (&[0x66, 0x89], 2, true, false), (&[0x89], 4, true, false), (&[0x48, 0x89], 8, true, false),
+    ];
+    let mut code = Vec::new();
+    for (op, ..) in ops {
+        let mut s = vec![0xF3, 0x90, 0x48, 0x39, 0xD1]; // pause; cmp rcx, rdx
+        s.extend_from_slice(op);
+        s.push(0x07); // [rdi], rax
+        s.extend_from_slice(&[0x0F, 0x97, 0xC3]); // seta bl: the flags are still there
+        s.extend_from_slice(&[0x49, 0x89, 0xC0]); // mov r8, rax
+        s.extend_from_slice(op);
+        s.push(0x06); // [rsi], rax: a second one with a way of its own
+        code.push(s);
+    }
+    let mut c = Code::new(&code);
+    #[repr(align(16))] struct Buf([u8; 64]);
+    for (i, (_, width, store, signed)) in ops.into_iter().enumerate() {
+        for first in 0..17usize {
+            for second in 32..41usize {
+                let mut m = Buf(core::array::from_fn(|k| (k as u8).wrapping_mul(37) ^ 0x95));
+                let before = m.0;
+                let mut s = cpu();
+                let value = 0x8182_8384_8586_8788u64;
+                (s.r[0], s.r[1], s.r[2]) = (value, 2 + (first & 1) as u64, 3 - (first & 1) as u64);
+                (s.r[7], s.r[6]) = (m.0.as_mut_ptr() as u64 + first as u64, m.0.as_mut_ptr() as u64 + second as u64);
+                c.run(i, &mut s);
+                let read = |at: usize| {
+                    let mut b = [0u8; 8];
+                    b[..width].copy_from_slice(&before[at..at + width]);
+                    let v = u64::from_le_bytes(b);
+                    if signed { ((v << (64 - 8 * width)) as i64 >> (64 - 8 * width)) as u64 } else { v }
+                };
+                // A 16-bit or 8-bit result zero-extends here: movzx.
+                let case = format!("case {i} at {first} and {second}");
+                assert_eq!(s.r[3] & 0xFF, (first & 1) as u64, "flags, {case}");
+                if store {
+                    let mut want = before;
+                    want[first..first + width].copy_from_slice(&value.to_le_bytes()[..width]);
+                    want[second..second + width].copy_from_slice(&value.to_le_bytes()[..width]);
+                    assert_eq!(m.0, want, "{case}");
+                } else {
+                    assert_eq!((s.r[8], s.r[0]), (read(first), read(second)), "{case}");
+                    assert_eq!(m.0, before, "{case}");
+                }
+            }
+        }
+    }
+}

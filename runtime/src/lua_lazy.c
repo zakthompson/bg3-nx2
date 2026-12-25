@@ -51,7 +51,7 @@ __asm__(".text\n.p2align 4\n.globl " SYM("bg3_lua_check") "\n" SYM("bg3_lua_chec
 
 int bg3_lua_lazy_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
     const char *e = getenv("BG3_LUA_LAZY");
-    if (e && !atoi(e)) return 0;
+    if (!e || !atoi(e)) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     uint32_t i = 0;
     while (i < fns && f[i].va != ORDER) i++;

@@ -96,6 +96,11 @@ void *pieces_map(size_t size, int usable) {
             i = (i + k + step - 1) / step * step;
             continue;
         }
+        // The game's allocator can't cope with an address that never gets memory: it asks for new ranges until none are left.
+        if (g_how.is_free && !g_how.is_free(g_from + i * PIECE, n * PIECE)) {
+            i += step;
+            continue;
+        }
         const size_t pages = (size + PAGE_SIZE_ - 1) / PAGE_SIZE_;
         for (k = 0; k < n; k++) g_piece[i + k].taken = 1, g_piece[i + k].mapped = (uint16_t)(k + 1 < n ? PER_PIECE : pages - k * PER_PIECE);
         p = g_from + i * PIECE;

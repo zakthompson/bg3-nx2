@@ -72,6 +72,12 @@ static void print_place(uint64_t at) {
     if (R_SUCCEEDED(svcQueryMemory(&m, &page, at)))
         fprintf(stderr, "[mem] at the address: 0x%lx, %lu MiB, type 0x%x, attributes 0x%x\n", m.addr, m.size >> 20, m.type, m.attr);
 }
+static void print_range(uint64_t at, uint64_t size) { // what others have in it
+    MemoryInfo m;
+    u32 page;
+    for (uint64_t p = at; p < at + size && R_SUCCEEDED(svcQueryMemory(&m, &page, p)) && m.size; p = m.addr + m.size)
+        if (m.type != MemType_Unmapped) fprintf(stderr, "[mem] taken: 0x%lx, %lu KiB, type 0x%x, attributes 0x%x, permission 0x%x\n", m.addr, m.size >> 10, m.type, m.attr, m.perm);
+}
 void *os_map_fixed(uint64_t at, size_t size) {
     size = (size + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     size_t lead = at & (BLOCK - 1); // the same place within a large block on both sides
@@ -149,7 +155,10 @@ static int piece_back(void *at, size_t size) {
         return 0;
     }
     static int told;
-    if (told++ < 5) fprintf(stderr, "[mem] couldn't map a piece at %p: 0x%x\n", at, rc);
+    if (told++ < 5) {
+        fprintf(stderr, "[mem] couldn't map a piece at %p: 0x%x\n", at, rc);
+        print_range((uintptr_t)at, size);
+    }
     blocks_free(from, size);
     return -1;
 }
@@ -158,6 +167,13 @@ static void piece_unback(void *at, size_t size) {
     const Result rc = kaihenUnmapJitImage(at, from, size);
     if (R_SUCCEEDED(rc)) blocks_free(from, size);
     else fprintf(stderr, "[mem] couldn't unmap a piece at %p: 0x%x\n", at, rc); // its memory is lost
+}
+// The kernel puts some pages of its own (each thread's) wherever it likes; reserving addresses only keeps this program away.
+static int piece_is_free(void *at, size_t size) {
+    if (is_free((uintptr_t)at, size)) return 1;
+    fprintf(stderr, "[mem] not all of %p, %zu MiB, is free\n", at, size >> 20);
+    print_range((uintptr_t)at, size);
+    return 0;
 }
 static void start_pieces(void) {
     if (!pieces_wanted()) return;
@@ -170,7 +186,7 @@ static void start_pieces(void) {
     }
     virtmemUnlock();
     g_pieces = (uint8_t *)at;
-    fprintf(stderr, "[mem] in pieces from 0x%lx: %s\n", at, at && !pieces_start(g_pieces, size, (PiecesHow){piece_back, piece_unback}) ? "on" : "no room");
+    fprintf(stderr, "[mem] in pieces from 0x%lx: %s\n", at, at && !pieces_start(g_pieces, size, (PiecesHow){piece_back, piece_unback, piece_is_free}) ? "on" : "no room");
 }
 void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     len = (len + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);

@@ -934,6 +934,16 @@ struct ColdTailStub {
     target_va: u64,
 }
 
+/// An ordered load or store at an address that isn't a multiple of its size, which `LDAR` and `STLR` can't do.
+struct ColdUnaligned {
+    lbl: usize,
+    done: usize,
+    store: bool,
+    reg: u32,
+    addr_reg: u32,
+    size: u32,
+}
+
 #[derive(Clone)]
 struct InlineLeaf {
     starts: Vec<u64>, // entry first, then sorted internal blocks
@@ -964,6 +974,7 @@ struct DynarecCompiler<'a> {
     cold_direct_calls: Vec<ColdDirectCallStub>,
     cold_direct_tails: Vec<ColdDirectTailStub>,
     cold_tails: Vec<ColdTailStub>,
+    cold_unaligned: Vec<ColdUnaligned>,
     direct_branches: Vec<(u32, u64, bool)>,
 }
 
@@ -1229,6 +1240,7 @@ impl<'a> DynarecCompiler<'a> {
             cold_direct_calls: Vec::new(),
             cold_direct_tails: Vec::new(),
             cold_tails: Vec::new(),
+            cold_unaligned: Vec::new(),
             direct_branches: Vec::new(),
         }
     }
@@ -1401,43 +1413,36 @@ impl<'a> DynarecCompiler<'a> {
         }
     }
 
-    /// Alignment-safe `LDAR` (falls back to `DMB ISH + LDR + DMB ISH` on unaligned addr -> zero SIGBUS, zero NZCV clobber!).
-    /// `addr_reg` must NOT alias `tmp_reg`.
+    /// Branches to a stub at the end of the function if `addr_reg` isn't a multiple of `size`. The usual way has no jump.
+    /// Leaves the flags alone. `addr_reg` must not be `tmp_reg`.
+    fn unaligned_elsewhere(&mut self, store: bool, reg: u32, addr_reg: u32, size: u32, tmp_reg: u32) -> usize {
+        let (lbl, done) = (self.a.new_label(), self.a.new_label());
+        self.a.ubfx(false, tmp_reg, addr_reg, 0, size.trailing_zeros());
+        self.a.cbnz(false, tmp_reg, lbl);
+        self.cold_unaligned.push(ColdUnaligned { lbl, done, store, reg, addr_reg, size });
+        done
+    }
+
+    /// `LDAR`, or `DMB ISH + LDR + DMB ISH` for an unaligned address.
+    /// Not `LDAPR`: x86 also keeps a load behind an earlier locked instruction, and `LDAPR` may overtake its store.
     fn emit_tso_load(&mut self, dst: u32, addr_reg: u32, size: u32, tmp_reg: u32) {
         if size == 1 {
             self.a.ldar(dst, addr_reg, 1);
             return;
         }
-        let unaligned = self.a.new_label();
-        let done = self.a.new_label();
-        self.a.ubfx(false, tmp_reg, addr_reg, 0, size.trailing_zeros());
-        self.a.cbnz(false, tmp_reg, unaligned);
+        let done = self.unaligned_elsewhere(false, dst, addr_reg, size, tmp_reg);
         self.a.ldar(dst, addr_reg, size);
-        self.a.b(done);
-        self.a.bind(unaligned);
-        self.a.dmb_ish();
-        self.a.ldr_uimm(dst, addr_reg, 0, size);
-        self.a.dmb_ish();
         self.a.bind(done);
     }
 
-    /// Alignment-safe `STLR` (falls back to `DMB ISH + STR + DMB ISH` on unaligned addr -> zero SIGBUS, zero NZCV clobber!).
-    /// `addr_reg` must NOT alias `tmp_reg`.
+    /// `STLR`, or `DMB ISH + STR + DMB ISH` for an unaligned address.
     fn emit_tso_store(&mut self, src: u32, addr_reg: u32, size: u32, tmp_reg: u32) {
         if size == 1 {
             self.a.stlr(src, addr_reg, 1);
             return;
         }
-        let unaligned = self.a.new_label();
-        let done = self.a.new_label();
-        self.a.ubfx(false, tmp_reg, addr_reg, 0, size.trailing_zeros());
-        self.a.cbnz(false, tmp_reg, unaligned);
+        let done = self.unaligned_elsewhere(true, src, addr_reg, size, tmp_reg);
         self.a.stlr(src, addr_reg, size);
-        self.a.b(done);
-        self.a.bind(unaligned);
-        self.a.dmb_ish();
-        self.a.str_uimm(src, addr_reg, 0, size);
-        self.a.dmb_ish();
         self.a.bind(done);
     }
 
@@ -4838,6 +4843,18 @@ impl<'a> DynarecCompiler<'a> {
             self.a.bind(stub.finish_lbl);
             self.a.adr(T1, stub.post_call_lbl);
             self.a.b(self.shared_finish_lbl);
+        }
+
+        for u in core::mem::take(&mut self.cold_unaligned) {
+            self.a.bind(u.lbl);
+            self.a.dmb_ish();
+            if u.store {
+                self.a.str_uimm(u.reg, u.addr_reg, 0, u.size);
+            } else {
+                self.a.ldr_uimm(u.reg, u.addr_reg, 0, u.size);
+            }
+            self.a.dmb_ish();
+            self.a.b(u.done);
         }
 
         // Emit cold conditional tail-jump stubs (if any Jcc targeted outside function)
