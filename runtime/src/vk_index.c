@@ -118,6 +118,32 @@ static Indices *find(uint64_t buffer) {
     return x;
 }
 
+// Every thread that records draws looks for an index buffer before nearly each of them. With the lock they wait for each other all the
+// time. With BG3_QUICK_BIND=1 (and BG3_AB=bind:<s> in turns) they look without it: g_changes is odd while the lists change, and
+// another number afterwards; if it is the same before and after the search, nothing has changed meanwhile and what was found is right.
+// Else they look again with the lock. What is taken out of the lists is never freed, only used again, so a search that is led
+// astray reads old numbers but nothing foreign.
+static uint32_t g_changes;
+static int g_quick;
+static void change_begins(void) { // with the lock
+    __atomic_store_n(&g_changes, g_changes + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+static void change_ends(void) { __atomic_store_n(&g_changes, g_changes + 1, __ATOMIC_RELEASE); }
+static int find_without_lock(uint64_t buffer, Indices **found) { // 0: something was changing
+    const uint32_t before = __atomic_load_n(&g_changes, __ATOMIC_ACQUIRE);
+    if (before & 1) return 0;
+    Indices *x = __atomic_load_n(&g_bucket[hash_of(buffer) % BUCKETS], __ATOMIC_ACQUIRE);
+    for (int i = 0; x && __atomic_load_n(&x->buffer, __ATOMIC_RELAXED) != buffer; i++) {
+        if (i == 256) return 0; // it may have been led in a circle
+        x = __atomic_load_n(&x->next, __ATOMIC_ACQUIRE);
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&g_changes, __ATOMIC_RELAXED) != before) return 0;
+    *found = x;
+    return 1;
+}
+
 // ---- What the game makes
 void bg3_vk_index_made(VkBuffer b, const VkBufferCreateInfo *info) {
     const int indices = info->usage & VK_BUFFER_USAGE_INDEX_BUFFER_BIT && info->size >= SMALLEST * 2 && info->size <= BLOCK / 2;
@@ -128,8 +154,10 @@ void bg3_vk_index_made(VkBuffer b, const VkBufferCreateInfo *info) {
     else x = malloc(sizeof *x);
     if (x) {
         Indices **bucket = &g_bucket[hash_of((uint64_t)b) % BUCKETS];
+        change_begins();
         *x = (Indices){.next = *bucket, .buffer = (uint64_t)b, .size = info->size, .serial = ++g_serial, .block = -1, .shadow.block = -1};
         *bucket = x;
+        change_ends();
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -158,7 +186,11 @@ void bg3_vk_index_gone(VkBuffer b) {
     Indices **p = &g_bucket[hash_of((uint64_t)b) % BUCKETS];
     while (*p && (*p)->buffer != (uint64_t)b) p = &(*p)->next;
     Indices *x = *p;
-    if (x) *p = x->next, drop_copies(x), x->buffer = 0, x->serial = 0, x->next = g_free, g_free = x;
+    if (x) {
+        change_begins();
+        *p = x->next, drop_copies(x), x->buffer = 0, x->serial = 0, x->next = g_free, g_free = x;
+        change_ends();
+    }
     pthread_mutex_unlock(&g_lock);
 }
 void bg3_vk_index_placed(VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
@@ -275,7 +307,7 @@ uint64_t bg3_vk_index_about(VkPipeline p) {
 // ---- Drawing
 void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType type) {
     s->ours = 0, s->of = NULL, s->bytes = type == VK_INDEX_TYPE_UINT32 ? 4 : type == VK_INDEX_TYPE_UINT16 ? 2 : 0;
-    if (at || !s->bytes) return;
+    if (at || !s->bytes || (__atomic_load_n(&g_quick, __ATOMIC_RELAXED) && find_without_lock((uint64_t)b, &s->of))) return;
     pthread_mutex_lock(&g_lock);
     s->of = find((uint64_t)b);
     pthread_mutex_unlock(&g_lock);
@@ -728,4 +760,11 @@ void bg3_vk_index_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr
 void bg3_vk_index_frame(void) {
     __atomic_fetch_add(&g_frame, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_no_holes, bg3_ab_off("holes"), __ATOMIC_RELAXED);
+    static int quick = -1;
+    if (quick < 0) {
+        const char *e = getenv("BG3_QUICK_BIND");
+        quick = e && atoi(e);
+        if (quick) fprintf(stderr, "[index] index buffers are looked up without a lock\n");
+    }
+    __atomic_store_n(&g_quick, quick && !bg3_ab_off("bind"), __ATOMIC_RELAXED);
 }

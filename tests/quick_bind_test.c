@@ -1,0 +1,76 @@
+// Looking up index buffers without the lock (vk_index.c), while another thread makes and destroys buffers all the time: what the
+// readers look for has to be found, and what was never made must not be. And that BG3_QUICK_BIND and BG3_AB switch it.
+#include "../runtime/src/vk_index.c"
+#include "../runtime/src/index_order.c"
+#include "../runtime/src/order_cache.c"
+#include "../runtime/src/shadow_model.c"
+#undef NDEBUG
+#include <assert.h>
+
+static int g_ab_off;
+int bg3_ab_off(const char *name) { return !strcmp(name, "bind") && g_ab_off; }
+VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *info, VkDeviceMemory *out) {
+    (void)dev, (void)info, (void)out;
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+}
+
+enum { STAYS = 6000, COMES = 6000, READERS = 4 };
+static VkBuffer handle(uint64_t n) { return (VkBuffer)(uintptr_t)(0x100000 + n * 0x40); }
+static const VkBufferCreateInfo g_info = {.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT, .size = 6000};
+static volatile int g_over;
+static uint64_t g_found[READERS], g_with_lock[READERS];
+static void *reads(void *which) {
+    const uintptr_t me = (uintptr_t)which;
+    for (uint32_t i = (uint32_t)me * 977; !g_over; i++) {
+        const uint64_t n = i * 7919u % STAYS;
+        Indices *x = NULL;
+        if (!find_without_lock((uint64_t)handle(n), &x)) g_with_lock[me]++;
+        else assert(x && x->buffer == (uint64_t)handle(n) && x->size == 6000), g_found[me]++;
+        if (find_without_lock((uint64_t)handle(STAYS + COMES + n), &x)) assert(!x);
+        IndexState s = {0}; // the way the game takes: always right
+        bg3_vk_index_bind(&s, handle(n), 0, VK_INDEX_TYPE_UINT16);
+        assert(s.of && s.of->buffer == (uint64_t)handle(n) && s.bytes == 2);
+        bg3_vk_index_bind(&s, handle(STAYS + COMES + n), 0, VK_INDEX_TYPE_UINT32);
+        assert(!s.of && s.bytes == 4);
+    }
+    return NULL;
+}
+
+int main(void) {
+    assert(!g_quick);
+    setenv("BG3_QUICK_BIND", "1", 1), g_ab_off = 1, bg3_vk_index_frame(), assert(!g_quick);
+    IndexState s = {0};
+    for (uint64_t i = 0; i < STAYS; i++) bg3_vk_index_made(handle(i), &g_info);
+    bg3_vk_index_bind(&s, handle(5), 0, VK_INDEX_TYPE_UINT16), assert(s.of && s.of->buffer == (uint64_t)handle(5));
+    g_ab_off = 0, bg3_vk_index_frame(), assert(g_quick);
+    bg3_vk_index_bind(&s, handle(6), 0, VK_INDEX_TYPE_UINT16), assert(s.of && s.of->buffer == (uint64_t)handle(6));
+    bg3_vk_index_bind(&s, handle(6), 4, VK_INDEX_TYPE_UINT16), assert(!s.of); // from its middle: not ours to touch
+
+    // Something is changing: it goes by the lock.
+    Indices *x = NULL;
+    change_begins(), assert(!find_without_lock((uint64_t)handle(5), &x));
+    change_ends(), assert(find_without_lock((uint64_t)handle(5), &x) && x);
+    // A search that was led in a circle ends.
+    Indices *one = x, *next = one->next;
+    uint64_t other = STAYS;
+    while (hash_of((uint64_t)handle(other)) % BUCKETS != hash_of((uint64_t)handle(5)) % BUCKETS) other++;
+    one->next = one, assert(!find_without_lock((uint64_t)handle(other), &x)), one->next = next;
+    assert(find_without_lock((uint64_t)handle(other), &x) && !x);
+
+    pthread_t t[READERS];
+    for (uintptr_t i = 0; i < READERS; i++) assert(!pthread_create(&t[i], NULL, reads, (void *)i));
+    const uint64_t end = os_monotonic_ns() + 2000000000ull;
+    uint64_t turns = 0;
+    for (; os_monotonic_ns() < end; turns++) {
+        for (uint64_t i = 0; i < COMES; i++) bg3_vk_index_made(handle(STAYS + i), &g_info);
+        for (uint64_t i = 0; i < COMES; i++) bg3_vk_index_gone(handle(STAYS + i * 7 % COMES));
+    }
+    g_over = 1;
+    uint64_t found = 0, again = 0;
+    for (int i = 0; i < READERS; i++) assert(!pthread_join(t[i], NULL)), found += g_found[i], again += g_with_lock[i];
+    assert(turns && found > 1000 && !(g_changes & 1));
+    for (uint64_t i = 0; i < STAYS; i++) assert(find((uint64_t)handle(i)));
+    for (uint64_t i = 0; i < COMES; i++) assert(!find((uint64_t)handle(STAYS + i)));
+    fprintf(stderr, "%llu found without the lock while %llu buffers came and went, %llu times something was changing\n", (unsigned long long)found, (unsigned long long)turns * COMES, (unsigned long long)again);
+    puts("ok");
+}
