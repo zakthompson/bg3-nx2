@@ -1,6 +1,6 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
 1. Act 3 | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
-2. Act 3 with all savings, measuring the processor | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1 | BG3_SHADOW_PARTS=5 | BG3_QUICK_BIND=1 | BG3_PEOPLE_DISTANCE=30 | BG3_SERVER_US=150000 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0
+2. Act 3 with all savings, measuring the processor | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1 | BG3_TREE_RATE=4 | BG3_QUICK_BOXES=1 | BG3_SHADOW_PARTS=5 | BG3_QUICK_BIND=1 | BG3_PEOPLE_DISTANCE=30 | BG3_SERVER_US=150000 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0
 3. Last save, held at 30 frames | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30
 4. Last save, held at 30 frames, uploads together with the picture | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30 | BG3_MERGE_UPLOADS=1
 5. Act 3, far shadows every other frame in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FAR_SHADOW=2 | BG3_AB=far:20 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
