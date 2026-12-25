@@ -231,6 +231,11 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   33 to 35. Not looked at yet: how much later people react. Log 50 was the same start with a setting that the program refused (more than
   100 ms), so both sides were the same: 41.7 and 42.1 ms. Differences of half a millisecond mean nothing in such a comparison.
 
+- People only up to 30 m from the camera (log 52, start 13, normal clocks, standing, four turns of 30 s each): 41.9 ms per frame instead of 42.9, but
+  the slowest frames got no better (95% under 50.5 and 49.8). About 110 of 190 figures per frame are left out, and 120 of 9400 entries
+  in the lists of what is drawn. No crash, also not while walking for half a minute; nothing wrong in the pictures. That walk ran at 15 to 18
+  frames per second, with the limit switched on for part of it.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take

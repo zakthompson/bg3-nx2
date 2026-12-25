@@ -12,4 +12,5 @@
 11. Only measures memory, 10 seconds | BG3_PIECES=1 | BG3_PAGE_TEST=1
 12. Act 3, fewer ticks of the server in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SERVER_US=150000 | BG3_AB=server:30 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 13. Act 3, people only up to 30 metres away in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PEOPLE_DISTANCE=30 | BG3_AB=people:30 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+14. Act 3, fewer people and server ticks together in turns|BG3_PIECES=1|BG3_USER=act3|BG3_ARGS=-continueGame|BG3_SHOT_EVERY=0|BG3_PEOPLE_DISTANCE=30|BG3_SERVER_US=150000|BG3_SERVER_LOG=1|BG3_SET=7d9df98>1427=b0|BG3_AB=people+server+set:30|BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=1
 Main menu
