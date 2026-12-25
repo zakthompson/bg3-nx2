@@ -40,7 +40,7 @@ console_heap &
 tests=($!)
 spv_index &
 tests+=($!)
-for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_ab_test place_test move_code_test lua_lazy_test game_set_test server_tick_test page_time_test; do
+for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_ab_test place_test move_code_test lua_lazy_test game_set_test server_tick_test people_distance_test page_time_test; do
   run $t &
   tests+=($!)
 done
