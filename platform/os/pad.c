@@ -5,6 +5,9 @@
 void bg3_sdl_push_event(const void *event);
 void bg3_shot_film(void); // vk_shot.c
 
+extern volatile uint64_t bg3_world_frames;
+volatile uint64_t bg3_played_from; // with how many frames of the world the player first did something; 0: not yet
+
 static void send(uint32_t type, uint8_t which, int value) {
     struct { uint32_t type, ms; int32_t pad; uint8_t which, state, unused[2]; int16_t value; uint8_t rest[38]; } e = {
         .type = type, .ms = (uint32_t)(os_monotonic_ns() / 1000000), .pad = 1, .which = which};
@@ -32,5 +35,10 @@ void pad_update(const Pad *now) {
     for (int i = 0; i < PAD_AXES; i++)
         if (now->axis[i] != last.axis[i]) send(0x650, (uint8_t)i, now->axis[i]);
     film_a_turn(now);
+    if (!bg3_played_from && bg3_world_frames) { // a stick at rest may be a little off its middle
+        int moved = now->buttons != last.buttons;
+        for (int i = 0; i < PAD_AXES; i++) moved |= now->axis[i] > 16000 || now->axis[i] < -16000;
+        if (moved) bg3_played_from = bg3_world_frames;
+    }
     last = *now;
 }

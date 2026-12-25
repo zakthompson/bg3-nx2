@@ -35,7 +35,9 @@
 #include "vk_trace.h"
 #include "vk_index.h"
 #include "vk_one_queue.h"
+#include "vk_ab.h"
 #include "vk_slow.h"
+#include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
@@ -288,7 +290,15 @@ static int32_t vk_timed_submit2(SeCpu *c) { return vk_timed_submit(c, 1); }
 static VkFn5 g_vkd_vkWaitForFences = NULL;
 static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
-    uint64_t r = g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));
+    static int ask = -1; /* BG3_ASK_FENCES=0: the driver's own wait */
+    static PFN_vkGetFenceStatus status;
+    if (__builtin_expect(ask < 0, 0)) {
+        const char *e = getenv("BG3_ASK_FENCES");
+        status = (PFN_vkGetFenceStatus)bg3_vk_slow_function("vkGetFenceStatus", g_vk_gdpa((VkDevice)(uintptr_t)SYSV_ARG0(c), "vkGetFenceStatus"));
+        __atomic_store_n(&ask, status && !(e && !atoi(e)), __ATOMIC_RELEASE);
+    }
+    uint64_t r = ask > 0 && !bg3_ab_off("fences") ? (uint64_t)(int64_t)bg3_vk_wait(status, (VkDevice)(uintptr_t)SYSV_ARG0(c), (uint32_t)SYSV_ARG1(c), (const VkFence *)(uintptr_t)SYSV_ARG2(c), (VkBool32)SYSV_ARG3(c), SYSV_ARG4(c))
+                         : g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));
     uint64_t dt = vk_now_ns() - t0;
     if (dt > 50000ULL) __atomic_fetch_add(&g_vk_fence_acc_ns, dt, __ATOMIC_RELAXED);
     vk_done('F', t0, 0, 0, 0, 0);
@@ -4899,6 +4909,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         const uint64_t began_ns = last_ns;
         last_ns = t_end;
         vk_done('P', t_pre, 0, 0, 0, 0);
+        bg3_ab_frame(dt_ms, bg3_world_frames);
         pres_acc_ns += (t_post - t_pre);
         if (vk_prof_enabled()) { /* what a long frame was spent on; the times of other threads can be more than the frame's */
             static uint64_t acq0, fence0;
