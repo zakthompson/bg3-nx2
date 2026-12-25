@@ -8,4 +8,5 @@
 7. Act 3, many regions of memory as before | BG3_HEAP_LEFT_MB=0 | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 8. Act 3, simpler shadows of walls in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_AB=holes:20 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 9. Act 3, without dynamic crowds | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0
+10. Act 3, dynamic crowds in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=1 | BG3_SET=7d9df98>1427=b0 | BG3_AB=set:30
 Main menu
