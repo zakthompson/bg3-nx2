@@ -181,7 +181,7 @@ count most.
    there. It may crash at that point, which is an answer, too.
 9. **9. Last save, memory as before**: only if 3 crashes.
 
-New in all starts: the cache for streamed textures has 384 MiB instead of 640. Tell me if textures are blurry for longer than before, or
+New in all starts: graphics memory is taken in smaller blocks, and the cache for streamed textures has 384 MiB instead of 640. Tell me if textures are blurry for longer than before, or
 change between blurry and sharp.
 
 The number for the longest frame in the corner now counts when the graphics chip has finished a frame, not when the game hands it

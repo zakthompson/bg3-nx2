@@ -92,12 +92,30 @@ of that announced by the game's allocator.
 - **Little is there twice:** pages of 4 KiB that are zero 268 MiB, one repeated pattern 255, copies of another page 153. All of that is scattered.
 - **It compresses well:** a sample of 114 MiB in units of 64 KiB shrinks to 35% with LZ4. On the Mac packing one takes 47 us and unpacking 13.
 
+**What is used at all** (`BG3_TOUCH`, Lower City on the Mac, about 30 s standing and 90 s walking; in units of 16 KiB, MiB):
+
+| Block size | Used | Not used |
+|---|---|---|
+| up to 1 KiB | 1044 | 606 |
+| 1 KiB to 1 MiB | 776 | 927 |
+| 1 to 16 MiB | 175 | 250 |
+| the two maps for walking | 55 | 313 |
+| other large ones | 80 | 0 |
+
+1726 MiB lie in units of 64 KiB of which nothing was used; those pack to 31% (every eighth tried), so about 1.1 GB could be saved. While walking into new
+streets 10,000 such units were used for the first time within 45 s, 14 MiB per second. Fetching them back would cost this much
+unpacking plus a fault each, and the console's price for a fault is what the memory test is to tell. The two maps alone are the
+simplest first step: 259 of their 368 MiB weren't used in units of 64 KiB and pack to 16 MiB, so about 240 MiB saved for about 1000
+fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would go.
+
 | Idea | Gain | State |
 |---|---|---|
 | A cache for streamed textures of 384 instead of 640 MiB (`BG3_TILE_CACHE_MB`) | 263 MiB wherever textures aren't at their lowest (measured: logs 28 and 29) | built, default on the console. The game means to choose by the size of the graphics memory, but takes the console's chip for an integrated one and then counts only heaps that aren't the chip's own. There are none, so it assumes 4096 MiB and takes 640 |
 | Smaller still | 256 MiB more with 128 MiB | on the Mac in Act 3 (lowest textures, one short walk) 128 looks the same as 384 and doesn't upload more: 3350 and 3354 million texels since the start. Not a default before a longer look |
 | Take what hasn't been used for long out of memory: packed with LZ4, or on the card | see below; the largest there is | needs a program that goes on after a fault; the console's memory test (start 8) now tries that |
-| Give graphics memory only to what the game puts into its blocks of 256 MiB | unknown | `BG3_VK_ROOM=<frames>` lists how much of them is empty |
+| Graphics memory in blocks of 64 instead of 256 MiB (`BG3_VK_BLOCK_MB`) | with the smaller texture cache 452 MiB on the Nautiloid: 1728 to 1276 MiB (measured on the Mac) | built, default on the console. The game's allocator (VMA) asks for half when a block is refused, so nothing in the game is changed. Empty now: 54 instead of 203 MiB |
+| The usual limit for graphics memory in Act 3, instead of 2048 MiB | none in memory (2012 and 2002 MiB), but 290 instead of 12,186 allocations; only large ones can be cached by the console's graphics chip | built: starts 1 and 2 have the usual limit again. The lower one only drove the game over its budget, where every little thing gets memory of its own |
+| Let images that aren't needed at the same time share memory | none | the game does so already: 52 MiB of images in a block of 32 |
 
 ## Frames that take too long
 

@@ -178,6 +178,8 @@ int main(void) {
     // The cache for streamed textures: the game would take 640 MiB here, because it misjudges how much memory there is (tweaks.c).
     // 384 is what it takes for a graphics card of up to 4 GB.
     setenv("BG3_TILE_CACHE_MB", "384", 0);
+    // Graphics memory in blocks of 64 instead of 256 MiB: the last block was often nearly empty (vk_bridge.c, too_large_a_block).
+    setenv("BG3_VK_BLOCK_MB", "64", 0);
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();

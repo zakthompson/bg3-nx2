@@ -4637,8 +4637,29 @@ VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *in, V
     if (cache) plat_vk_gpu_cached(0);
     return r;
 }
+/* The game's allocator (Vulkan Memory Allocator) takes 256 MiB at a time, of which the last one can be nearly empty. If that is
+ * refused it asks for half, a quarter and an eighth, and if what it needs doesn't fit into that, for just as much as it needs.
+ * BG3_VK_BLOCK_MB=<MiB>: such requests are refused down to this size. Only those: an object with memory to itself has to get it.
+ * If the thread's next request is smaller still, it took the refusal for an answer, and from then on nothing is refused. */
+static int too_large_a_block(const VkMemoryAllocateInfo *in) {
+    static int most = -1, off;
+    static _Thread_local VkDeviceSize refused;
+    if (most < 0) most = getenv("BG3_VK_BLOCK_MB") ? atoi(getenv("BG3_VK_BLOCK_MB")) : 0;
+    if (most < 32 || __atomic_load_n(&off, __ATOMIC_RELAXED)) return 0;
+    if (refused && in->allocationSize < refused / 2) {
+        LOGW("a block of %llu MiB was refused, and it didn't ask for less; no more of that", (unsigned long long)refused >> 20);
+        __atomic_store_n(&off, 1, __ATOMIC_RELAXED);
+    }
+    refused = 0;
+    for (const VkBaseInStructure *n = in->pNext; n; n = n->pNext)
+        if (n->sType == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) return 0;
+    if (__atomic_load_n(&off, __ATOMIC_RELAXED) || in->allocationSize <= (VkDeviceSize)most << 20 || (in->allocationSize != 256 << 20 && in->allocationSize != 128 << 20)) return 0;
+    refused = in->allocationSize;
+    return 1;
+}
 static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
+    if (too_large_a_block(in)) return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_OUT_OF_DEVICE_MEMORY);
     chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
     int cache = for_gpu_cache((VkDevice)(uintptr_t)SYSV_ARG0(c), (PFN_vkAllocateMemory)ctx, in);
     uint64_t t0 = vk_now_ns();

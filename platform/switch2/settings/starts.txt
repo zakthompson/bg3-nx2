@@ -1,6 +1,6 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
-1. Act 3 | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_VRAM_CAP_MB=2048 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
-2. Act 3, measuring the processor | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1 | BG3_VRAM_CAP_MB=2048 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+1. Act 3 | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+2. Act 3, measuring the processor | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 3. Last save, held at 30 frames | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30
 4. Last save, waiting for uploads in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_ASK_FENCES=1 | BG3_AB=fences:20
 5. Last save, scripts' garbage in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_LUA_LAZY=1 | BG3_AB=lua:20
