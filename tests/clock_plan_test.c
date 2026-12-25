@@ -1,0 +1,27 @@
+// The faster processor clock ends by itself, and never goes beyond the system's own rate.
+#include "../platform/os/clock_plan.h"
+#include <assert.h>
+#include <stdio.h>
+
+int main(void) {
+    const uint64_t s = 1000000000;
+    ClockPlan p = {0};
+    assert(!clock_plan(&p, 300, 1 * s, 1, 1, 1)); // the system's rate isn't known yet
+    p.fast = 1523000000;
+    assert(!clock_plan(&p, 0, 1 * s, 1, 1, 1));   // not asked for
+    assert(!clock_plan(&p, 300, 1 * s, 1, 0, 1)); // still loading
+    assert(!clock_plan(&p, 300, 1 * s, 0, 1, 1)); // handheld
+    assert(!p.first && !p.over);
+    assert(clock_plan(&p, 300, 10 * s, 1, 1, 1) && p.first == 10 * s);
+    assert(!clock_plan(&p, 300, 40 * s, 1, 1, 0)); // the other turn
+    assert(clock_plan(&p, 300, 309 * s, 1, 1, 1));
+    assert(!clock_plan(&p, 300, 310 * s, 1, 1, 1) && p.over);
+    assert(!clock_plan(&p, 300, 311 * s, 1, 1, 1));
+    p = (ClockPlan){.fast = 1523000000};
+    assert(clock_plan(&p, 9999, 1 * s, 1, 1, 1) && !clock_plan(&p, 9999, 301 * s, 1, 1, 1)); // five minutes at most
+    p = (ClockPlan){.fast = 1523000000};
+    assert(clock_plan(&p, 300, 1 * s, 1, 1, 1) && !clock_plan(&p, 300, 2 * s, 0, 1, 1) && !clock_plan(&p, 300, 3 * s, 1, 1, 1)); // undocked: over
+    p = (ClockPlan){.fast = 1700000000};
+    assert(!clock_plan(&p, 300, 1 * s, 1, 1, 1));
+    puts("ok");
+}

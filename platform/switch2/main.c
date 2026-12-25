@@ -34,6 +34,7 @@ u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
 
 // After a crash: say where, in the game's own addresses. The log is synced, because nothing runs after this.
 void __libnx_exception_handler(ThreadExceptionDump *d) {
+    switch2_clock_end();
     size_t off = 0;
     uint64_t fn = w64_jit_lookup_host_pc(d->pc.x, &off);
     Bg3ThreadState *ts = bg3_current_thread();
