@@ -347,8 +347,8 @@ static void submitted(uint64_t queue, uint64_t cb) { // the constants of its pas
         uint64_t hash = 14695981039346656037ull;
         for (uint32_t k = 0; p && k < r->constants[i].size; k++) hash = (hash ^ p[k]) * 1099511628211ull;
         const uint64_t *view = entry(entry(r->framebuffer)[0]);
-        fprintf(g_out, "constants %d image " X " layer %u width %u set %u binding %u buffer " X "+%llx size %u hash %016llx", g_frames, view[0], (uint32_t)view[1], r->area.extent.width,
-                r->constants[i].set, r->constants[i].binding, r->constants[i].buffer, (unsigned long long)r->constants[i].at, r->constants[i].size, p ? (unsigned long long)hash : 0ull);
+        fprintf(g_out, "constants %d image " X " layer %u width %u set %u binding %u buffer " X "+%llx size %u hash %016llx", g_frames, H(view[0]), (uint32_t)view[1], r->area.extent.width,
+                r->constants[i].set, r->constants[i].binding, H(r->constants[i].buffer), (unsigned long long)r->constants[i].at, r->constants[i].size, p ? (unsigned long long)hash : 0ull);
         for (uint32_t k = 0; p && k < r->constants[i].size / 4 && k < 96; k++) fprintf(g_out, " %.7g", (double)P(float, p)[k]);
         fputc('\n', g_out);
     }

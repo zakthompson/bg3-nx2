@@ -180,12 +180,15 @@ Starts 1, 2, 3, 7 and 8 of the next list (logs 33 to 37, 2026-12-25):
   at the end of a frame, when nothing is left to do. Held at 30 (log 35) they come in the middle: 18 of 31 long frames have one, about
   20 ms, with about 15 ms of the drawing thread's work still to come, and in 12 of them five or six uploads were sent before it in the
   same frame. So it is to be tried held at 30: start 4.
+- **The comparisons in turns were measured wrong until now** (logs 31 and 36, "[ab]" lines): when two frames were done close together, the
+  second wasn't counted, so averages came out too high wherever short and long frames take turns. How much that changed those two
+  results can't be told afterwards. Fixed in `vk_ab.c`.
 - **Our own thread that sorts models** is among the four busiest in a fifth to a third of the long frames. It did all 650 models of a save
   anew after each loading, 10 s of a core. They are kept in `models.bin` now.
 - **The memory test ended at the first fault** (log 37). No crash has ever reached our handler in 37 logs, so the console doesn't seem to
   pass faults on to the program. Memory can't be fetched back unnoticed that way.
 
-What to do now, all in handheld mode. Starts 1 to 4 count; the others only if there is time. In starts 5 and 6 an old and a new way take
+What to do now, all in handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
 turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
 
 1. **1. Act 3**: how many frames per second now, and does it stay up? Close the message about avatars, then walk around for two minutes.
@@ -194,9 +197,9 @@ turns every 20 seconds, so nobody has to judge that by eye. There, walk around a
    is on the card.
 4. **4. Last save, held at 30 frames, uploads together with the picture**: the same walk and the same pool scene as in 3. Which of the two
    is steadier?
-5. **5. Last save, scripts' garbage in turns.**
-6. **6. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
-   movement, clicks or people feel different every other 20 seconds?
+5. **5. Act 3, far shadows every other frame in turns**: only if 1 runs. Walk around for two minutes. Do shadows in the distance
+   flicker or jump every other 20 seconds?
+6. **6. Last save, far shadows every other frame in turns**: the same on the Nautiloid.
 7. **7. Act 3, many regions of memory as before**: only if 1 doesn't start or crashes.
 
 Tell me if textures stay blurry for long or change between blurry and sharp.
@@ -212,6 +215,10 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 `tools/console.py logs <folder>` fetches all logs (each into its number below the folder) and a picture every 20 s.
 
 # Done
+
+## Not on the list any more
+In turns on the last save, for a later list: `BG3_ASK_FENCES=1` (`fences`), `BG3_LUA_LAZY=1` (`lua`), `BG3_SERVER_US=66666` (`server`: do movement or
+clicks feel different?).
 
 ## Q-2: probe 2 (2026-12-24)
 Log: `~/.local/share/bg3-nx2/console/q-2/probe2.txt`. Vulkan, memory and card space are fine; see `feasibility.md`.

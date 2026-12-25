@@ -37,6 +37,7 @@
 #include "vk_one_queue.h"
 #include "vk_ab.h"
 #include "vk_queue.h"
+#include "vk_far_shadow.h"
 #include "profile.h"
 #include "game_set.h"
 #include "lua_lazy.h"
@@ -261,9 +262,11 @@ static int32_t vk_dir_vkWaitSemaphoresKHR(SeCpu *c) {
     vk_done('W', t0, 0, 0, 0, 0);
     return sysv_ret(c, r);
 }
+static int prof_measures(void); /* whether the passes of this frame are timed */
 static VkFn4 g_vkd_submit[2]; /* vkQueueSubmit and vkQueueSubmit2KHR */
 static int32_t vk_timed_submit(SeCpu *c, int which) {
     uint64_t t0 = vk_now_ns();
+    bg3_vk_far_hold = prof_measures();
     uint64_t r = g_vkd_submit[which](SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c));
     __atomic_fetch_add(&g_submit_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     uint32_t count = 0, waits = 0, signals = 0;
@@ -673,6 +676,7 @@ static PFN_vkCmdWriteTimestamp g_prof_cmd_ts = NULL;
 static PFN_vkResetQueryPool g_prof_reset_qp = NULL;
 static PFN_vkGetQueryPoolResults g_prof_get_qpr = NULL;
 static volatile int g_prof_state = 0; /* 0=idle, 1=capturing, 2=wait_readback, 3=being printed */
+static int prof_measures(void) { return g_prof_state == 1; }
 static uint64_t g_prof_next_ns = 0;
 static int g_prof_wait_frames = 0;
 static uint64_t g_prof_frame; /* the one that is measured */
@@ -4470,6 +4474,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         if (!images || images(dev, *out_sc, &g_screen.n, g_screen.images) < 0) g_screen.n = 0;
     }
     if (r == VK_SUCCESS) bg3_vk_queue_device(g_vk_gdpa, dev);
+    if (r == VK_SUCCESS) bg3_vk_far_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam);
     if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
@@ -5079,6 +5084,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     if (!host_fn) return 0;
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn)));
+    host_fn = (void *)bg3_vk_far_function(name, (PFN_vkVoidFunction)host_fn);
 
     pthread_mutex_lock(&g_vk_lock);
     for (int i = 0; i < g_vk_sym_count; i++) {

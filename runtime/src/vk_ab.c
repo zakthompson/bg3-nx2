@@ -50,13 +50,15 @@ static void tell(void) {
     }
 }
 void bg3_ab_frame(double ms, unsigned long long world) {
-    static unsigned long long before;
+    static unsigned long long before, shown; // shown: frames with the world that were sent, and haven't been counted yet
     static double turn, settled;
     static int turns;
     if (!on()) return;
-    const int shown = world != before;
-    before = world;
+    // Two frames can be done before the next is sent. Both count, or the mean would be too high wherever short and long ones take turns.
+    shown += world - before, before = world;
+    if (shown > 4) shown = 4; // no more are ever under way
     if (!shown || !bg3_played_from || world < bg3_played_from + 30) return; // the world is also drawn behind the loading screen
+    shown--;
     turn += ms, settled += ms;
     if (settled > SETTLE) {
         Side *s = &g_side[g_off];

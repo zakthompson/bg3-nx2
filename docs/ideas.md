@@ -158,7 +158,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Throw away triangles that can't be seen in a compute pass, once for depth and G-buffer | Doom Eternal: up to 5 ms; AC Unity: under 10% in the main picture | open; first count on a captured frame how many would go |
 | Depth pass only with large things, the rest straight into the G-buffer | guess: 1 to 2 of 3.6 ms | open; perhaps the cheapest large test. Whatever reads the depth in between must be checked |
 | Leave out of the shadows what would cover only a few of their pixels; limit the lamps redrawn per frame | guess: the peaks of up to 8 ms | open |
-| Far shadows of the sun only every second frame | guess: 1 ms | open |
+| Far shadows of the sun only every second frame (`BG3_FAR_SHADOW=2`, `vk_far_shadow.c`) | Act 3: half of a pass with 1010 of 2000 draws and 2.8 of 5 million triangles, calculated 3 ms per frame on the console; Nautiloid 2.1 million triangles, about 1.5 ms. On the Mac the pass takes 3.2 to 3.5 ms | built; off until the console has measured it in turns. The game moves this map by whole texels, so the earlier one is kept and three numbers of the light's matrix corrected |
 | Simplified models in the main picture, too, for what is far away | guess: 2 to 4 ms; the chip is limited by triangles | open; shadows have them already |
 | A cheaper upscaler: Arm ASR or Snapdragon GSR 2 | guess: 1 to 2 ms | open; see below |
 | Lower input resolution still | little: triangles stay the same | open |

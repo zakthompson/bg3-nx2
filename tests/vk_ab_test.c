@@ -1,6 +1,7 @@
 // The turns go on, off, off, on; only frames with the world count; and each side gets its own times.
 #include "../runtime/src/vk_ab.c"
 #include <assert.h>
+#include <math.h>
 
 volatile uint64_t bg3_played_from;
 int main(void) {
@@ -21,5 +22,10 @@ int main(void) {
     assert(g_side[0].turns == 4 && g_side[1].turns == 4);
     assert(g_side[0].sum / g_side[0].n == 30 && g_side[1].sum / g_side[1].n == 50);
     assert(part(&g_side[0], 0.5) == 30.25 && part(&g_side[1], 0.99) == 50.25);
+    // Long and short frames that are done two at a time, as far shadows every other frame make them
+    const unsigned n = g_side[0].n + g_side[1].n;
+    const double sum = g_side[0].sum + g_side[1].sum;
+    for (int i = 0; i < 60; i++) world += 2, bg3_ab_frame(40, world), bg3_ab_frame(20, world);
+    assert(g_side[0].n + g_side[1].n - n > 80 && fabs((g_side[0].sum + g_side[1].sum - sum) / (g_side[0].n + g_side[1].n - n) - 30) < 0.5);
     puts("ok");
 }
