@@ -192,6 +192,8 @@ DEF_VK_DIR5(vkCmdUpdateBuffer)
 static uint64_t vk_now_ns(void);
 static uint64_t g_vk_acq_acc_ns = 0;
 static uint64_t g_vk_fence_acc_ns = 0;
+static uint32_t g_made_images, g_made_pipes, g_made_memory; /* since the last frame: for the line about a long one */
+static uint64_t g_memory_ns, g_pipes_ns;
 int g_bg3_present_tid = 0;
 uint64_t g_bg3_present_sleep_ns = 0;
 uint64_t g_bg3_yield_cnt = 0;
@@ -2842,7 +2844,10 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
             }
         }
     }
+    uint64_t t0 = vk_now_ns();
     VkResult r = fn(dev, cache, count, mod, al, out);
+    __atomic_fetch_add(&g_pipes_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_made_pipes, count, __ATOMIC_RELAXED);
     if (r == VK_SUCCESS && out && zpre_skip_flags) {
         for (uint32_t i = 0; i < count; i++) {
             if (zpre_skip_flags[i] && out[i]) {
@@ -2912,7 +2917,9 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
 
     if (vk_hide_world()) {
         if (att_cnt == 6 && h > w) preview_drawn(fidx);
-        if (cbi && w > h && w >= 640 && is_main_depth(df) && world_hidden(fidx)) {
+        /* The page itself has the same depth format on the console, but another colour format (37). */
+        int world = is_main_depth(f0) || f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || f0 == VK_FORMAT_R16G16_SFLOAT;
+        if (cbi && w > h && w >= 640 && world && is_main_depth(df) && world_hidden(fidx)) {
             cbi->skip_draws = 1;
             return;
         }
@@ -4406,10 +4413,14 @@ static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
     chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
     int cache = for_gpu_cache((VkDevice)(uintptr_t)SYSV_ARG0(c), (PFN_vkAllocateMemory)ctx, in);
+    uint64_t t0 = vk_now_ns();
     if (cache) plat_vk_gpu_cached(1);
     VkResult r = ((PFN_vkAllocateMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), in, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c),
                                              (VkDeviceMemory *)(uintptr_t)SYSV_ARG3(c));
     if (cache) plat_vk_gpu_cached(0);
+    __atomic_fetch_add(&g_memory_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_made_memory, 1, __ATOMIC_RELAXED);
+    if (vk_prof_enabled()) LOGI("memory: %llu KiB of type %u%s", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, cache ? ", cached by the graphics chip" : "");
     static uint64_t taken[VK_MAX_MEMORY_TYPES], total, reported;
     if (r < 0) LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
     else __atomic_fetch_add(&taken[in->memoryTypeIndex], in->allocationSize, __ATOMIC_RELAXED);
@@ -4499,11 +4510,12 @@ static int32_t vk_custom_CreateImage(SeCpu *c, void *ctx) {
         LOGI("VKOPT UBWC: strip STORAGE_BIT on %ux%u fmt=%d (0x%x -> 0x%x)",
              in->extent.width, in->extent.height, (int)in->format, in->usage, mod.usage);
     }
+    __atomic_fetch_add(&g_made_images, 1, __ATOMIC_RELAXED);
     VkResult r = fn(dev, use_ci, alloc, out_img);
     if (r < 0) {
         LOGW("vkCreateImage(%ux%u fmt=%d usage=0x%x flags=0x%x) -> %d",
              in->extent.width, in->extent.height, (int)in->format, in->usage, in->flags, (int)r);
-    } else if (vk_prof_enabled() &&
+    } else if (vk_prof_enabled() >= 3 &&
                (in->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) &&
                (in->extent.width >= 640 || in->extent.height >= 480)) {
         LOGI("VKPROF RT_IMG %ux%ux%u fmt=%d mips=%u lay=%u smp=%u usage=0x%x flags=0x%x",
@@ -4699,6 +4711,18 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         double dt_ms = (double)(t_end - last_ns) / 1e6;
         last_ns = t_end;
         pres_acc_ns += (t_post - t_pre);
+        if (vk_prof_enabled()) { /* what a long frame was spent on; the times of other threads can be more than the frame's */
+            static uint64_t acq0, fence0;
+            uint64_t acq = __atomic_load_n(&g_vk_acq_acc_ns, __ATOMIC_RELAXED), fence = __atomic_load_n(&g_vk_fence_acc_ns, __ATOMIC_RELAXED);
+            uint32_t images = __atomic_exchange_n(&g_made_images, 0, __ATOMIC_RELAXED), pipes = __atomic_exchange_n(&g_made_pipes, 0, __ATOMIC_RELAXED);
+            uint32_t memory = __atomic_exchange_n(&g_made_memory, 0, __ATOMIC_RELAXED);
+            uint64_t memory_ns = __atomic_exchange_n(&g_memory_ns, 0, __ATOMIC_RELAXED), pipes_ns = __atomic_exchange_n(&g_pipes_ns, 0, __ATOMIC_RELAXED);
+            if (dt_ms > 45)
+                LOGI("LONG frame %llu: %.1f ms; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
+                     (unsigned long long)frames, dt_ms, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
+                     (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6);
+            acq0 = acq, fence0 = fence;
+        }
         if (win_frames < 128) {
             dt_ms_ring[win_frames] = dt_ms;
         }

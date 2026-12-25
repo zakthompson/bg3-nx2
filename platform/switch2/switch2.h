@@ -8,4 +8,6 @@ int switch2_address_taken(void); // whether os_map_fixed failed because the syst
 int switch2_core_idle(int core, uint64_t *ticks); // how long that core has been idle in all; 0: not a core of ours
 void switch2_busy_threads(char *text, size_t size, double frames); // which threads compute most, since the last call
 void switch2_start_monitor(void);
+void switch2_log_start(void); // from now on a thread writes stderr to its file
+void switch2_log_flush(void);
 #endif

@@ -318,6 +318,7 @@ void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCore
 // main isn't possible while the game's threads run.
 void os_exit(int code) {
     (void)code;
+    switch2_log_flush();
     appletUnlockExit();
     if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0))) svcSleepThread(10000000000); // ISelfController::Exit
     svcExitProcess();

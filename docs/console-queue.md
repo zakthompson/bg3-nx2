@@ -74,13 +74,24 @@ with 40 numbers (`spv_index.c`). The inventory covers the whole world, which the
 (`BG3_HIDE_WORLD`; on the Mac 46 frames per second became 60, its limit). Not measured on the console yet. To look at when the
 game gets there: other pages with a standing character, such as trading. If the world should show behind one, it would be missing.
 
-What to do now, three starts, in handheld mode. In each: when the game is there, turn the camera around the character with the right
-stick for five seconds without a pause, then do what it says here, then close the game with HOME.
+The eleventh and twelfth (logs 11 and 12): 26 to 32 frames per second, 33.0 ms on average instead of 40.7. The virtual textures take
+0.34 ms instead of 3.25, the sun's shadows 5.0 instead of 9.4. The sticks work at once, and the light follows the camera. Also:
 
-1. **1. Last save**: walk around for two minutes and open the inventory once. Do the sticks work at once? FPS and MAX? Does the
-   light follow the camera? Are shadows missing somewhere?
-2. **2. Last save, without most of the depth pass**: one minute. Is anything wrong in the picture? FPS and MAX?
-3. **3. Last save, light test (slow)**: only the turn of the camera. It will be very slow; does the light follow this time?
+- The inventory vanished after half a second: on the console its page has the same depth format as the world, so it was left out as
+  well. The rule goes by the colour format now, and keeps all pages when tried on the passes of logs 9 to 11.
+- In the second start one single shadow pass took 28 ms instead of 1.8. Above the memory budget that we report (1536 MiB) the game's
+  allocator gives each small thing memory of its own, and only blocks over 8 MiB can be cached by the graphics chip. The budget is
+  3072 MiB now (`BG3_VRAM_CAP_MB=3840`). On the Mac that turns 375 late small allocations into none.
+- Leaving out the depth pass spoils hair at the edge of the skin, and gains only 0.4 ms. It stays off.
+- Standing still the longest frame is 33 ms, moving about 70. The log was written to the card line by line by the game's threads; a
+  thread of its own does it now (`log.c`). A line `LONG frame` says what each frame over 45 ms was spent on.
+- What geometry costs is runs of the vertex shader, 1.3 ms per million, not triangles.
+
+What to do now, two starts in handheld mode:
+
+1. **1. Last save**: walk around for two minutes, turning the camera; open the inventory for ten seconds and look at the character.
+   FPS and MAX, standing, walking and in the inventory?
+2. **2. Last save, held at 30 frames**: the same for a minute. Does it feel smoother than the first?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

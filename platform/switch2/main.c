@@ -42,11 +42,9 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
         const char *import = bg3_tramp_name(ts->cpu.rip);
         fprintf(stderr, "[crash] in host code (lr 0x%lx); last import %s\n", d->lr.x, import ? import : "unknown");
     }
-    fflush(stderr);
-    fsync(STDERR_FILENO); // the next part reads a file, and could wait for ever if this thread was doing that
+    switch2_log_flush(); // the next part reads a file, and could wait for ever if this thread was doing that
     if (ts) bg3_print_stack(ts, fn ? d->cpu_gprs[4].x : ts->cpu.r[R_RSP]);
-    fflush(stderr);
-    fsync(STDERR_FILENO);
+    switch2_log_flush();
 }
 // The C library's would end the program without a word.
 void abort(void) {
@@ -154,6 +152,7 @@ int main(void) {
     snprintf(text, sizeof text, "%s/bg3.txt", logs);
     if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
+    switch2_log_start();
     read_settings(ROOT "/settings.txt");
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);
@@ -169,6 +168,9 @@ int main(void) {
     setenv("BG3_SHOW_FPS", "1", 0); // while we measure
     setenv("BG3_SUN_CASCADES", "2", 0); // of four: the others cost 1.5 million triangles per frame; see tweaks.c
     setenv("BG3_HIDE_WORLD", "1", 0);   // the inventory covers the world, which the game draws all the same; see vk_bridge.c
+    // Above its budget the game's allocator gives every little thing memory of its own. The graphics chip may cache only large
+    // blocks (gpu_cache.c), so a pass could take 28 ms instead of 2. The default is 2048, of which the budget is four fifths.
+    setenv("BG3_VRAM_CAP_MB", "3840", 0);
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
@@ -185,8 +187,7 @@ int main(void) {
     int failed = bg3_elf_load_all(ROOT "/game/bin", "");
     int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", count, args);
     fprintf(stderr, "[main] ended with %d\n", r);
-    fflush(stderr);
-    fsync(STDERR_FILENO);
+    switch2_log_flush();
     if (failed) show_failure(text);
     os_exit(r);
 }

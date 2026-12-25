@@ -1,5 +1,4 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
 1. Last save | BG3_ARGS=-continueGame
-2. Last save, without most of the depth pass | BG3_ARGS=-continueGame | BG3_NO_ZPRE=1
-3. Last save, light test (slow) | BG3_ARGS=-continueGame | BG3_GPU_CACHE=0
+2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30
 Main menu
