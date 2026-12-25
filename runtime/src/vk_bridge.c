@@ -2906,7 +2906,7 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
         }
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-        if (cbi) cbi->index.any_order = (uint8_t)bg3_vk_index_any_order(pipe);
+        if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe);
         if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = (uint8_t)zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
     }
     ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, bp, pipe);
@@ -2926,7 +2926,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -2936,6 +2936,8 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     uint32_t df = rpi->depth_idx < att_cnt ? rpi->fmts[rpi->depth_idx] : 0;
     uint64_t fidx = __atomic_load_n(&g_frame_idx, __ATOMIC_RELAXED);
 
+    /* Lamps have D32, the sun D16, and the picture's own depth has a stencil. */
+    if (cbi) cbi->index.shadow = att_cnt == 1 && w == h && (f0 == VK_FORMAT_D16_UNORM || f0 == VK_FORMAT_D32_SFLOAT);
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (vk_hide_world()) {
         if (att_cnt == 6 && h > w) preview_drawn(fidx);
@@ -3423,6 +3425,16 @@ static int32_t vk_index_bind_tramp(SeCpu *c) {
     vk_fast_CmdBindIndexBuffer((VkCommandBuffer)(uintptr_t)SYSV_ARG0(c), (VkBuffer)(uintptr_t)SYSV_ARG1(c), (VkDeviceSize)SYSV_ARG2(c), (VkIndexType)SYSV_ARG3(c));
     return sysv_ret_void(c);
 }
+static void vk_fast_CmdBindVertexBuffers(VkCommandBuffer cb, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at) {
+    ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 1);
+    if (cbi) bg3_vk_index_vertices(&cbi->index, first, count, b, at);
+    ((PFN_vkCmdBindVertexBuffers)g_vkd_vkCmdBindVertexBuffers)(cb, first, count, b, at);
+}
+static int32_t vk_index_vertices_tramp(SeCpu *c) {
+    vk_fast_CmdBindVertexBuffers((VkCommandBuffer)(uintptr_t)SYSV_ARG0(c), (uint32_t)SYSV_ARG1(c), (uint32_t)SYSV_ARG2(c), (const VkBuffer *)(uintptr_t)SYSV_ARG3(c),
+                                 (const VkDeviceSize *)(uintptr_t)SYSV_ARG4(c));
+    return sysv_ret_void(c);
+}
 static int32_t vk_index_DestroyBuffer(SeCpu *c, void *ctx) {
     bg3_vk_index_gone((VkBuffer)(uintptr_t)SYSV_ARG1(c));
     ((PFN_vkDestroyBuffer)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkBuffer)(uintptr_t)SYSV_ARG1(c), (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c));
@@ -3475,12 +3487,12 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
             }
         }
     }
+    if (cbi) ic = bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi, vo, finst);
     if (__builtin_expect(__atomic_load_n(&g_prof_state, __ATOMIC_RELAXED) == 1, 0)) {
         __atomic_fetch_add(&g_pf_drawidx, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
-    if (cbi) bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi);
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
 }
 
@@ -3510,7 +3522,7 @@ static void vk_fast_CmdDrawIndexedIndirect(VkCommandBuffer cb, VkBuffer buf, VkD
         __atomic_fetch_add(&g_pf_drawind, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++;
     }
-    if (cbi) bg3_vk_index_draw(&cbi->index, cb, 0, 0, 0);
+    if (cbi) bg3_vk_index_draw(&cbi->index, cb, 0, 0, 0, 0, 0);
     ((PFN_vkCmdDrawIndexedIndirect)g_vkd_vkCmdDrawIndexedIndirect)(cb, buf, off, dc, st);
 }
 
@@ -4962,6 +4974,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         g_vkd_vkCmdBindIndexBuffer = (VkFn4)host_fn;
         va = bg3_register_fast_trampoline(tname, vk_index_bind_tramp, (const void *)vk_fast_CmdBindIndexBuffer);
         w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindIndexBuffer);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkCmdBindVertexBuffers") == 0) {
+        g_vkd_vkCmdBindVertexBuffers = (VkFn5)host_fn;
+        va = bg3_register_fast_trampoline(tname, vk_index_vertices_tramp, (const void *)vk_fast_CmdBindVertexBuffers);
+        w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindVertexBuffers);
     } else if ((bg3_vk_index_on() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateBuffer") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateBuffer, host_fn);
     } else if (strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0) {

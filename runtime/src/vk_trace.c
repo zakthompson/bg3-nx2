@@ -127,8 +127,35 @@ void vk_trace_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr gdp
 
 // Index data: each range that is drawn goes to <file>.idx once, as 6 numbers of 64 bits (its number, buffer, place in the buffer,
 // count, bytes per index, whether the CPU can see it) and the indices. The draws name it by its number.
-static struct { FILE *f; int n; struct { uint64_t buffer, at; uint32_t count, bytes; } seen[65536]; } g_idx;
-static struct { uint64_t cb, buffer, at; uint32_t bytes; } g_bound[256];
+// The vertex buffers of these draws go to <file>.vtx: the buffer, where it was bound, how many bytes follow, and from there to its end.
+static struct { FILE *f, *vertices; int n, buffers; struct { uint64_t buffer, at; uint32_t count, bytes; } seen[65536]; uint64_t vertex[65536][2]; } g_idx;
+static struct { uint64_t cb, buffer, at; uint32_t bytes; uint64_t vertex[8][2]; } g_bound[256];
+static void vertex_bind(uint64_t cb, uint32_t first, uint32_t count, const uint64_t *buffer, const uint64_t *at) {
+    int i = 0;
+    while (i < 255 && g_bound[i].cb && g_bound[i].cb != cb) i++;
+    g_bound[i].cb = cb;
+    for (uint32_t j = 0; j < count && first + j < 8; j++) g_bound[i].vertex[first + j][0] = buffer[j], g_bound[i].vertex[first + j][1] = at[j];
+}
+static void vertex_draw(uint64_t cb) {
+    int i = 0;
+    while (i < 255 && g_bound[i].cb && g_bound[i].cb != cb) i++;
+    if (!g_idx.vertices || g_bound[i].cb != cb) return;
+    fprintf(g_out, "cb " X " vertices", H(cb));
+    for (int j = 0; j < 8; j++) {
+        const uint64_t b = g_bound[i].vertex[j][0], at = g_bound[i].vertex[j][1];
+        if (!b) continue;
+        fprintf(g_out, " %d:" X ":%llu", j, H(b), H(at));
+        int n = 0;
+        while (n < g_idx.buffers && (g_idx.vertex[n][0] != b || g_idx.vertex[n][1] != at)) n++;
+        if (n < g_idx.buffers || n == 65536) continue;
+        g_idx.vertex[n][0] = b, g_idx.vertex[n][1] = at, g_idx.buffers++;
+        const uint64_t *e = entry(b), memory = e[6], base = memory ? entry(memory)[5] : 0;
+        const uint64_t head[3] = {b, at, base && e[4] > at ? e[4] - at : 0};
+        fwrite(head, sizeof head, 1, g_idx.vertices);
+        if (head[2]) fwrite((const void *)(base + entry(b)[7] + at), 1, head[2], g_idx.vertices);
+    }
+    fputc('\n', g_out);
+}
 static void index_bind(uint64_t cb, uint64_t buffer, uint64_t at, uint32_t type) {
     int i = 0;
     while (i < 255 && g_bound[i].cb && g_bound[i].cb != cb) i++;
@@ -157,12 +184,12 @@ static void image_barrier(uint64_t cb, uint64_t image, int from, int to, unsigne
 #define TRACED(F) \
     F(vkCreateShaderModule) F(vkDestroyShaderModule) F(vkCreateComputePipelines) F(vkCreateGraphicsPipelines) \
     F(vkCreateImage) F(vkDestroyImage) F(vkBindImageMemory) F(vkBindImageMemory2) F(vkBindImageMemory2KHR) F(vkCreateImageView) \
-    F(vkCreateFramebuffer) F(vkCreateRenderPass) F(vkMapMemory) F(vkBindBufferMemory) F(vkBindBufferMemory2) \
+    F(vkCreateFramebuffer) F(vkCreateRenderPass) F(vkCreateBuffer) F(vkMapMemory) F(vkBindBufferMemory) F(vkBindBufferMemory2) \
     F(vkBindBufferMemory2KHR) F(vkAllocateDescriptorSets) F(vkUpdateDescriptorSets) \
     F(vkUpdateDescriptorSetWithTemplate) F(vkQueueSubmit) F(vkQueueSubmit2KHR) F(vkBeginCommandBuffer) \
     F(vkCmdExecuteCommands) F(vkCmdBeginRenderPass) F(vkCmdEndRenderPass) F(vkCmdBindPipeline) F(vkCmdBindDescriptorSets) \
     F(vkCmdPipelineBarrier) F(vkCmdPipelineBarrier2KHR) F(vkCmdSetEvent2KHR) F(vkCmdWaitEvents2KHR) F(vkCmdDispatch) \
-    F(vkCmdDispatchIndirect) F(vkCmdBindIndexBuffer) F(vkCmdDraw) F(vkCmdDrawIndexed) F(vkCmdDrawIndirect) F(vkCmdDrawIndexedIndirect) F(vkCmdCopyImage) \
+    F(vkCmdDispatchIndirect) F(vkCmdBindIndexBuffer) F(vkCmdBindVertexBuffers) F(vkCmdDraw) F(vkCmdDrawIndexed) F(vkCmdDrawIndirect) F(vkCmdDrawIndexedIndirect) F(vkCmdCopyImage) \
     F(vkCmdBlitImage) F(vkCmdClearColorImage) F(vkCmdClearDepthStencilImage) F(vkCmdResolveImage) F(vkCmdCopyBufferToImage) \
     F(vkCmdCopyImageToBuffer)
 #define ID(name) T_##name,
@@ -196,9 +223,19 @@ static void made(int id, const uint64_t *a) {
         for (uint32_t i = 0; i < (uint32_t)a[2]; i++) write_shader(P(uint64_t, a[5])[i], &P(VkComputePipelineCreateInfo, a[3])[i].stage);
         break;
     case T_vkCreateGraphicsPipelines:
-        for (uint32_t i = 0; i < (uint32_t)a[2]; i++)
-            for (uint32_t j = 0; j < P(VkGraphicsPipelineCreateInfo, a[3])[i].stageCount; j++)
-                write_shader(P(uint64_t, a[5])[i], &P(VkGraphicsPipelineCreateInfo, a[3])[i].pStages[j]);
+        for (uint32_t i = 0; i < (uint32_t)a[2]; i++) {
+            const VkGraphicsPipelineCreateInfo *g = &P(VkGraphicsPipelineCreateInfo, a[3])[i];
+            for (uint32_t j = 0; j < g->stageCount; j++) write_shader(P(uint64_t, a[5])[i], &g->pStages[j]);
+            const VkPipelineVertexInputStateCreateInfo *v = g->pVertexInputState;
+            fprintf(g_out, "graphics " X " renderpass " X " topology %d cull %u bias %u stages", H(P(uint64_t, a[5])[i]), H(g->renderPass), g->pInputAssemblyState ? (int)g->pInputAssemblyState->topology : -1,
+                    g->pRasterizationState ? g->pRasterizationState->cullMode : 0, g->pRasterizationState ? g->pRasterizationState->depthBiasEnable : 0);
+            for (uint32_t j = 0; j < g->stageCount; j++) fprintf(g_out, " %x:" X, g->pStages[j].stage, H(g->pStages[j].module));
+            for (uint32_t j = 0; v && j < v->vertexBindingDescriptionCount; j++)
+                fprintf(g_out, " binding %u:%u:%d", v->pVertexBindingDescriptions[j].binding, v->pVertexBindingDescriptions[j].stride, v->pVertexBindingDescriptions[j].inputRate);
+            for (uint32_t j = 0; v && j < v->vertexAttributeDescriptionCount; j++) // location, binding, format, offset
+                fprintf(g_out, " attribute %u:%u:%d:%u", v->pVertexAttributeDescriptions[j].location, v->pVertexAttributeDescriptions[j].binding, v->pVertexAttributeDescriptions[j].format, v->pVertexAttributeDescriptions[j].offset);
+            fputc('\n', g_out);
+        }
         break;
     case T_vkCreateImage: {
         const VkImageCreateInfo *i = P(VkImageCreateInfo, a[1]);
@@ -241,6 +278,7 @@ static void made(int id, const uint64_t *a) {
         fputc('\n', g_out);
         break;
     }
+    case T_vkCreateBuffer: entry(handle(a[3]))[4] = P(VkBufferCreateInfo, a[1])->size; break;
     case T_vkMapMemory: entry(H(a[1]))[5] = handle(a[5]) - a[2]; break;
     case T_vkBindBufferMemory: entry(H(a[1]))[6] = H(a[2]), entry(H(a[1]))[7] = H(a[3]); break;
     case T_vkBindBufferMemory2: case T_vkBindBufferMemory2KHR:
@@ -334,7 +372,9 @@ static void called(int id, const uint64_t *a) {
         fprintf(g_out, "cb " X " %s " X "\n", H(a[0]), g_name[id], H(a[1]));
         break;
     case T_vkCmdBindIndexBuffer: index_bind(a[0], H(a[1]), H(a[2]), (uint32_t)a[3]); break;
+    case T_vkCmdBindVertexBuffers: vertex_bind(a[0], (uint32_t)a[1], (uint32_t)a[2], P(uint64_t, a[3]), P(uint64_t, a[4])); break;
     case T_vkCmdDrawIndexed: {
+        vertex_draw(a[0]);
         const int range = index_draw(a[0], (uint32_t)a[1], (uint32_t)a[3]);
         fprintf(g_out, "cb " X " %s %u %u %u %d %u range %d\n", H(a[0]), g_name[id], (uint32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], (int)a[4], (uint32_t)a[5], range);
         break;
@@ -350,6 +390,7 @@ void vk_trace_present(void) {
         fputs(--g_frames ? "present\n" : "end\n", g_out);
         if (!g_frames && g_save.on) write_saved();
         if (!g_frames && g_idx.f) fclose(g_idx.f), g_idx.f = NULL;
+        if (!g_frames && g_idx.vertices) fclose(g_idx.vertices), g_idx.vertices = NULL;
     } else if (!access(g_go, F_OK)) {
         FILE *f = fopen(g_go, "r");
         char what[16] = "";
@@ -360,6 +401,8 @@ void vk_trace_present(void) {
             char path[1100];
             snprintf(path, sizeof path, "%.*s.idx", (int)strlen(g_go) - 3, g_go);
             g_idx.f = fopen(path, "wb"), g_idx.n = 0;
+            snprintf(path, sizeof path, "%.*s.vtx", (int)strlen(g_go) - 3, g_go);
+            g_idx.vertices = fopen(path, "wb"), g_idx.buffers = 0;
             memset(g_bound, 0, sizeof g_bound);
         }
         g_save.n = 0, g_save.used = 0;

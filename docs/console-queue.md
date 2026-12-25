@@ -102,11 +102,15 @@ The thirteenth to sixteenth (logs 13 to 16): all four starts get into the game, 
 - Zoomed out to the view from above: 23 ms with 4 million triangles, instead of 32 ms with 11.6.
 - Moving still gives frames of 50 to 100 ms. `LONG frame` now also has the wait for the graphics chip and the busiest threads.
 
-What to do now, three starts in handheld mode:
+Added since: simplified models in shadow maps (`shadow_model.c`), calculated to save about 2.5 ms per frame on the console.
 
-1. **1. Last save**: stand still for half a minute, then walk around for two minutes. FPS from the first moment on?
-2. **2. Last save, held at 30 frames**: walk around for a minute.
-3. **3. Last save, game code moved in memory**: walk around for half a minute. As fast as the first?
+What to do now, four starts in handheld mode. In 1 and 3 stand still for the first half minute, for the comparison:
+
+1. **1. Last save**: walk around for two minutes and turn the camera, zoom in on the character, talk to the spawn pool. Do shadows
+   crawl, flicker or have holes? FPS from the first moment on?
+2. **2. Last save, held at 30 frames**: walk around for a minute. How often does it still dip?
+3. **3. Last save, full models in shadows**: only stand still.
+4. **4. Last save, game code moved in memory**: walk around for half a minute. As fast as the first?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

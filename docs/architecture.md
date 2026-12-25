@@ -190,6 +190,14 @@ vertices. The Mac went from 18.4 ms per frame to its limit of 60 frames per seco
 - A copy goes when the game destroys its buffer. `BG3_INDEX_ORDER=0` turns it all off.
 - To measure: write `indices` into `<trace file>.go` (`vk_trace.c`), then give the `.idx` file to `index_order_test`.
 
+## Simplified models in shadow maps
+
+Shadow maps take about half of all triangles, some with only 256x256 pixels. For them `vk_index.c` makes a second copy of a model with
+fewer triangles, from the same vertices (`shadow_model.c`: edges collapse in the order of the error they make, open borders stay as
+they are). `BG3_SHADOW_MODELS` is the error allowed in millimetres, 40 by default, 0 for none; small things keep to a hundredth of
+their size. Only pipelines that read nothing but a position of three floats use them, so models with holes in their textures and
+characters, whose positions are packed, cast their full shadows. In the first level 2.7 million vertices become 1.1.
+
 ## When the game's place in memory is taken
 
 The translation is made for the game at 0x140000000. The console's kernel places its regions at random when the homebrew menu starts,
