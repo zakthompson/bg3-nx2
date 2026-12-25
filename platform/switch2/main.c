@@ -3,7 +3,7 @@
 //
 //   sdmc:/bg3-nx2/game/bin, game/Data   the Linux version of the game
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
-//   sdmc:/bg3-nx2/user                  saves and settings
+//   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
 #include "bg3_cpu.h"
 #include "switch2.h"
 #include "../os/first_settings.h"
@@ -138,7 +138,6 @@ int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
-    mkdir(ROOT "/user", 0777);
     static Start starts[STARTS_MAX];
     int offered = starts_read(ROOT "/starts.txt", starts);
     const Start *start = offered ? choose(starts, offered) : NULL;
@@ -174,7 +173,13 @@ int main(void) {
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
             (unsigned long long)os_total_memory() >> 20, (unsigned long long)os_free_memory() >> 20, os_cpu_count());
-    bg3_first_settings(ROOT "/user");
+    // BG3_USER=<name>: a folder of its own for saves and settings, sdmc:/bg3-nx2/user-<name>
+    static char user[64] = ROOT "/user";
+    const char *own = getenv("BG3_USER");
+    if (own && *own && strlen(own) < 32 && !strpbrk(own, "/\\.:")) snprintf(user, sizeof user, ROOT "/user-%s", own);
+    mkdir(user, 0777);
+    fprintf(stderr, "[main] saves and settings in %s\n", user);
+    bg3_first_settings(user);
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
     static char pad[] = "-startInControllerMode"; // else it ignores the sticks until the first button, when it goes straight into a save
@@ -183,7 +188,7 @@ int main(void) {
     char *more = getenv("BG3_ARGS"); // for the game, with spaces between them
     for (char *a = more ? strtok(more, " ") : NULL; a && count < 7; a = strtok(NULL, " ")) args[count++] = a;
     int failed = bg3_elf_load_all(ROOT "/game/bin", "");
-    int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", ROOT "/user", count, args);
+    int r = failed ? 1 : bg3_elf_run_main(ROOT "/game", user, count, args);
     fprintf(stderr, "[main] ended with %d\n", r);
     switch2_log_flush();
     if (failed) show_failure(text);

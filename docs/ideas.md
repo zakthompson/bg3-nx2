@@ -35,6 +35,8 @@ row took 46 to 61 ms while the graphics chip waited (log 25). Act 3 is known for
 
 **We can't measure Act 3 yet: there is no save from it here.**
 
+How other games were brought to this console is in `research-ports.md`.
+
 ## Frames that take too long
 
 | Idea | Gain | State |
@@ -58,6 +60,8 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
 | Let the game's server think less often than every frame | guess: up to half of ServerWorker | open; must not change the rules of the game |
 | Fewer or simpler people in the crowds of Act 3 | guess: large there | open; the game has a setting `DynamicCrowds`, effect unknown |
+| Animate far people only every second to fourth frame and keep their last pose in between | animation is 13.6% of the game's own code in the first room (measured on the Mac), surely more in a crowd | open; FF VII Rebirth does it on this console. Better than removing people |
+| Move the distance from which the game itself switches people off (there since its Patch 3) | unknown | open; the threshold is to be found |
 | Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | unknown | open |
 | A higher clock for the processor | 1523 instead of 1100 MHz would be 38% | only with Zak's consent: heat and battery |
 
@@ -67,6 +71,9 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 |---|---|---|
 | Go below the game's lowest detail: `ModelDetail`, `DetailDistance` and `InstanceDistance` | guess: 1 to 4 ms, and less work for the processor | being looked into: the game cuts the settings off at 2 (low), so the numbers behind them must be changed |
 | Keep shadows of what doesn't move, and draw only the rest anew | guess: 2 to 6 ms, more with many lamps | open; best next step |
+| Throw away triangles that can't be seen in a compute pass, once for depth and G-buffer | Doom Eternal: up to 5 ms; AC Unity: under 10% in the main picture | open; first count on a captured frame how many would go |
+| Depth pass only with large things, the rest straight into the G-buffer | guess: 1 to 2 of 3.6 ms | open; perhaps the cheapest large test. Whatever reads the depth in between must be checked |
+| Leave out of the shadows what would cover only a few of their pixels; limit the lamps redrawn per frame | guess: the peaks of up to 8 ms | open |
 | Far shadows of the sun only every second frame | guess: 1 ms | open |
 | Simplified models in the main picture, too, for what is far away | guess: 2 to 4 ms; the chip is limited by triangles | open; shadows have them already |
 | A cheaper upscaler: Arm ASR or Snapdragon GSR 2 | guess: 1 to 2 ms | open; see below |
@@ -87,5 +94,6 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
   look better, but wouldn't be faster. No NVIDIA file may be in this repository; the player's own copy would be used.
 - **Nintendo's own: no.** No public way to it was found.
 - **Arm ASR, Snapdragon GSR 2: yes.** Both may be shipped. Quality from 640x360 is unknown.
+- **Times (from NVIDIA's guide, scaled to this chip):** about 2 to 2.5 ms for DLSS's older models at 720p, nearly 5 for the newest.
 - **First step:** provide the 15 functions with which the game calls DLSS ourselves. It would then hand over all that an upscaler
   needs, and any of them could be put behind that and compared with FSR 2.

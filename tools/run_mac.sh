@@ -7,10 +7,10 @@ cd "$(dirname "$0")/.."
 BG3NX_FOREGROUND=1 # its timing means nothing at background priority
 source tools/env.sh
 out="$BG3NX_FAST/mac-run"
-user="$BG3NX_FAST/mac-user"
+user="$BG3NX_FAST/${BG3NX_PROFILE:-mac-user}" # another folder there for other saves, such as mac-act3
 mkdir -p "$out" "$user"
 if pgrep -qf "$BG3NX_FAST/build/mac/bg3-mac"; then echo "it is already running" >&2; exit 1; fi
-rm -f "$out"/shot-*.bmp "$out"/film-*.bmp
+rm -f "$out"/shot-*.bmp "$out"/film-*.bmp "$out/profile.txt" "$out/stacks.bin" # an old one could pass for this run's
 export BG3_SHOT_DIR="$out" BG3_PAD_FILE="$out/pad.txt"
 : >"$BG3_PAD_FILE" # what tools/pad.sh writes to
 export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}" # errors only
