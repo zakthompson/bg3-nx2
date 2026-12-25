@@ -58,6 +58,7 @@ char g_bg3_bin_dir[512] = "";
 int g_bg3_max_width = 1920;
 int g_bg3_max_height = 1080;
 volatile int g_bg3_should_quit = 0;
+uint64_t g_bg3_moved = 0;
 
 const Bg3ElfImage *bg3_elf_get_image(int index) {
     if (index < 0 || index >= g_image_count) return NULL;
@@ -525,6 +526,12 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
     snprintf(g_bg3_bin_dir, sizeof(g_bg3_bin_dir), "%s", bin_dir);
 
 #ifndef __linux__
+    /* All of it moves together, by whole multiples of 4 GiB, if something is in the way. BG3_MOVE=<n> tries that. */
+    const uint64_t usual = 0x140000000ULL, all = BG3_TRAMP_BASE + BG3_TRAMP_SIZE - usual;
+    const uint64_t place = os_free_place(usual + ((uint64_t)(getenv("BG3_MOVE") ? atoi(getenv("BG3_MOVE")) : 0) << 32), all);
+    if (!place) LOGE("found no room for the game's %llu MiB; trying the usual place", (unsigned long long)all >> 20);
+    if (place) g_bg3_moved = place - usual;
+    if (g_bg3_moved) LOGI("the game goes %llu GiB higher than usual; subtract 0x%llx from its addresses", (unsigned long long)g_bg3_moved >> 30, (unsigned long long)g_bg3_moved);
     if (!os_map_fixed(BG3_TRAMP_BASE, BG3_TRAMP_SIZE)) {
         LOGE("couldn't get the memory for the library functions' addresses");
         return -1;
@@ -545,19 +552,19 @@ int bg3_elf_load_all(const char *bin_dir, const char *cache_dir) {
     snprintf(p_bnk, sizeof(p_bnk), "%s/libBink2x64.so", bin_dir);
 
     g_image_count = 0;
-    if (load_one_elf(p_bg3, "bg3", 0x140000000ULL, &g_images[g_image_count], cache_dir, 1) != 0)
+    if (load_one_elf(p_bg3, "bg3", 0x140000000ULL + g_bg3_moved, &g_images[g_image_count], cache_dir, 1) != 0)
         return -1;
     g_image_count++;
 
     if (access(p_osi, R_OK) == 0) {
-        if (load_one_elf(p_osi, "libOsiris.so", 0x150000000ULL, &g_images[g_image_count], cache_dir, 0) == 0)
+        if (load_one_elf(p_osi, "libOsiris.so", 0x150000000ULL + g_bg3_moved, &g_images[g_image_count], cache_dir, 0) == 0)
             g_image_count++;
 #ifndef __linux__
         else return -1;
 #endif
     }
     if (access(p_bnk, R_OK) == 0) {
-        if (load_one_elf(p_bnk, "libBink2x64.so", 0x158000000ULL, &g_images[g_image_count], cache_dir, 0) == 0)
+        if (load_one_elf(p_bnk, "libBink2x64.so", 0x158000000ULL + g_bg3_moved, &g_images[g_image_count], cache_dir, 0) == 0)
             g_image_count++;
 #ifndef __linux__
         else return -1;

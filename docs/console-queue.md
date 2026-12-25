@@ -90,12 +90,16 @@ The eleventh and twelfth (logs 11 and 12): 26 to 32 frames per second, 33.0 ms o
 Added since: models with their triangles in a better order (`vk_index.c`), so that fewer vertices are computed twice. Expected on
 the console: 1.7 to 3.2 ms per frame. The log has a line `[index]` with how many models are done.
 
-What to do now, three starts in handheld mode:
+Also since: when the system has put something at the address that the game needs, about 6 % of the starts by the layout rules, the game
+goes to another place instead of failing (`move_code.c`). The log lists the regions of each start.
+
+What to do now, four starts in handheld mode:
 
 1. **1. Last save**: walk around for two minutes, turning the camera; open the inventory for ten seconds and look at the character.
    FPS and MAX, standing, walking and in the inventory?
 2. **2. Last save, held at 30 frames**: the same for a minute. Does it feel smoother than the first?
 3. **3. Last save, models in the original order**: stand still for half a minute where the save begins. Only for comparison.
+4. **4. Last save, game code moved in memory**: only whether it gets into the game, then half a minute of walking.
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

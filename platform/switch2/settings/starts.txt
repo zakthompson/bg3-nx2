@@ -2,4 +2,5 @@
 1. Last save | BG3_ARGS=-continueGame
 2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30
 3. Last save, models in the original order | BG3_ARGS=-continueGame | BG3_INDEX_ORDER=0
+4. Last save, game code moved in memory | BG3_ARGS=-continueGame | BG3_MOVE=1
 Main menu

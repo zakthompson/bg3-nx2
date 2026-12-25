@@ -189,3 +189,13 @@ vertices. The Mac went from 18.4 ms per frame to its limit of 60 frames per seco
   now and then. One that changed goes back to the original for good. None has so far.
 - A copy goes when the game destroys its buffer. `BG3_INDEX_ORDER=0` turns it all off.
 - To measure: write `indices` into `<trace file>.go` (`vk_trace.c`), then give the `.idx` file to `index_order_test`.
+
+## When the game's place in memory is taken
+
+The translation is made for the game at 0x140000000. The console's kernel places its regions at random when the homebrew menu starts,
+in about 6 % of the cases over that address (estimated from the layout rules, one of twelve starts seen). Then the whole game goes a
+multiple of 4 GiB higher, and `runtime/src/move_code.c` corrects the addresses in the translated code while it is loaded. A normal
+start doesn't change the code. `BG3_MOVE=1` forces a move.
+
+Nine numbers in the game only look like addresses; `move_code.c` lists them. After an update of the game or of the translator, make a
+second translation 4 GiB higher and compare with `tests/move_code_check.c`. For this version none of 375,228 functions differs.

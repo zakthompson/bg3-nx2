@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out="$BG3NX_FAST/build/tests"
 mkdir -p "$out"
 run() {
-  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins "tests/$1.c" platform/os/{sync,fds,linux_misc,stdio,pages,blocks,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac}.c -o "$out/$1"
+  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins "tests/$1.c" platform/os/{sync,fds,linux_misc,stdio,pages,blocks,place,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac}.c -o "$out/$1"
   result=$("$out/$1" | tail -1) || { echo "$1: failed: $result"; return 1; }
   echo "$1: $result"
 }
@@ -31,7 +31,7 @@ console_heap &
 tests=($!)
 spv_index &
 tests+=($!)
-for t in sync_test linux_api_test pages_test blocks_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test; do
+for t in sync_test linux_api_test pages_test blocks_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test place_test move_code_test; do
   run $t &
   tests+=($!)
 done

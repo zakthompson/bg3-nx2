@@ -36,7 +36,7 @@ static int32_t shim_SteamAPI_RestartAppIfNecessary(SeCpu *c) { return sysv_ret(c
 /* The game starts with the controller's interface only on a Steam Deck. For that it asks, at this one place, whether Steam runs
  * and then ISteamUtils::IsSteamRunningOnSteamDeck. Only there the answer is yes; for the rest of the game there is no Steam. */
 static int asked_at_start(SeCpu *c) {
-    uint64_t from = *(const uint64_t *)(uintptr_t)c->r[R_RSP];
+    uint64_t from = *(const uint64_t *)(uintptr_t)c->r[R_RSP] - g_bg3_moved;
     return from >= 0x14335a7a5 && from <= 0x14335a7d3;
 }
 static int32_t shim_SteamAPI_IsSteamRunning(SeCpu *c) { return sysv_ret(c, (uint64_t)asked_at_start(c)); }

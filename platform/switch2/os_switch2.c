@@ -3,6 +3,7 @@
 #include "../os/blocks.h"
 #include "../os/linux_api.h"
 #include "../os/pages.h"
+#include "../os/place.h"
 #include "../os/sync.h"
 #include "switch2.h"
 #include <kaihen.h>
@@ -25,20 +26,43 @@ static Result map_image(void *to, void *from, size_t size, u32 permission) {
     armDCacheFlush(from, size);
     return kaihenMapJitImage(to, from, size, &all, 1);
 }
-// The system places its regions at random, a few times in a hundred over the addresses that the game's code needs.
-static int g_taken;
-int switch2_address_taken(void) { return g_taken; }
-static void print_regions(uint64_t at) {
-    static const struct { const char *name; InfoType at, size; } region[] = {
-        {"alias", InfoType_AliasRegionAddress, InfoType_AliasRegionSize}, {"heap", InfoType_HeapRegionAddress, InfoType_HeapRegionSize},
-        {"stack", InfoType_StackRegionAddress, InfoType_StackRegionSize}, {"all", InfoType_AslrRegionAddress, InfoType_AslrRegionSize}};
-    for (int i = 0; i < 4; i++) {
-        u64 from = 0, size = 0;
-        svcGetInfo(&from, region[i].at, CUR_PROCESS_HANDLE, 0);
-        svcGetInfo(&size, region[i].size, CUR_PROCESS_HANDLE, 0);
-        fprintf(stderr, "[mem] %s region: 0x%lx, %lu MiB%s\n", region[i].name, from, size >> 20, i < 3 && at - from < size ? "  <- the address is in it" : "");
-        if (i < 3 && at - from < size) g_taken = 1;
+// The kernel places its regions at random when a process starts, and lets nobody map anything into two of them. The process is
+// the homebrew menu's, so starting the program again changes nothing. The numbers without a name are of regions that the
+// system's own loader avoids, too.
+static const struct { const char *name; u32 at, size; } g_region[] = {
+    {"alias", InfoType_AliasRegionAddress, InfoType_AliasRegionSize}, {"heap", InfoType_HeapRegionAddress, InfoType_HeapRegionSize},
+    {"stack", InfoType_StackRegionAddress, InfoType_StackRegionSize}, {"0x25", 0x25, 0x26}, {"0x1d", 0x1d, 0x1e}};
+enum { REGIONS = sizeof g_region / sizeof *g_region };
+static int get_regions(PlaceRegion *r, int first, int last, int tell) {
+    int n = 0;
+    for (int i = first; i < last; i++) {
+        u64 at = 0, size = 0;
+        if (R_FAILED(svcGetInfo(&at, g_region[i].at, CUR_PROCESS_HANDLE, 0)) || R_FAILED(svcGetInfo(&size, g_region[i].size, CUR_PROCESS_HANDLE, 0)) || !size) continue;
+        if (tell) fprintf(stderr, "[mem] %s region: 0x%lx, %lu MiB\n", g_region[i].name, at, size >> 20);
+        r[n++] = (PlaceRegion){at, size};
     }
+    return n;
+}
+static int is_free(uint64_t at, uint64_t size) {
+    MemoryInfo m;
+    u32 page;
+    return R_SUCCEEDED(svcQueryMemory(&m, &page, at)) && m.type == MemType_Unmapped && at + size <= m.addr + m.size;
+}
+uint64_t os_free_place(uint64_t at, size_t size) {
+    PlaceRegion r[REGIONS];
+    u64 begin = 0, all = 0;
+    svcGetInfo(&begin, InfoType_AslrRegionAddress, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&all, InfoType_AslrRegionSize, CUR_PROCESS_HANDLE, 0);
+    virtmemLock();
+    // Only the first two are closed to us. The others are avoided when there is a choice, but are no reason to leave the usual place.
+    get_regions(r, 0, REGIONS, 1);
+    uint64_t found = place_find(at, size, at + size, r, get_regions(r, 0, 2, 0), is_free);
+    if (!found) found = place_find(at, size, begin + all, r, get_regions(r, 0, REGIONS, 0), is_free);
+    if (found) virtmemAddReservation((void *)found, size); // for good: nothing else gets in between
+    virtmemUnlock();
+    return found;
+}
+static void print_place(uint64_t at) {
     MemoryInfo m;
     u32 page;
     if (R_SUCCEEDED(svcQueryMemory(&m, &page, at)))
@@ -58,10 +82,7 @@ void *os_map_fixed(uint64_t at, size_t size) {
     virtmemUnlock();
     if (R_SUCCEEDED(rc)) return (void *)at;
     fprintf(stderr, "[mem] couldn't map %zu MiB at 0x%llx: 0x%x\n", size >> 20, (unsigned long long)at, rc);
-    print_regions(at);
-    rc = svcMapMemory((void *)at, from + lead, size); // this one is for the stack region
-    fprintf(stderr, "[mem] as a stack: 0x%x\n", rc);
-    if (R_SUCCEEDED(rc)) return (void *)at;
+    print_place(at);
     blocks_free(from, lead + size);
     return NULL;
 }

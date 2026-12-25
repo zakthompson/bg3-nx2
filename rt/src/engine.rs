@@ -129,7 +129,8 @@ static PADS: AtomicPtr<Pad> = AtomicPtr::new(core::ptr::null_mut());
 static PAD_COUNT: AtomicUsize = AtomicUsize::new(0);
 #[cold]
 pub fn landing_pad(va: u64) -> Option<LandingPad> {
-    let rel = u32::try_from(va.wrapping_sub(PAD_BASE)).ok()?;
+    let pad_base = PAD_BASE + MOVED.load(Relaxed);
+    let rel = u32::try_from(va.wrapping_sub(pad_base)).ok()?;
     let pads = match PADS.load(Acquire) {
         p if p.is_null() => return None,
         p => unsafe { core::slice::from_raw_parts(p, PAD_COUNT.load(Relaxed)) },
@@ -137,14 +138,15 @@ pub fn landing_pad(va: u64) -> Option<LandingPad> {
     let p = pads[pads.binary_search_by_key(&rel, |p| p.va).ok()?];
     let tag = p.off & 3;
     Some(LandingPad {
-        lo: PAD_BASE + p.lo as u64,
-        hi: PAD_BASE + p.hi as u64,
+        lo: pad_base + p.lo as u64,
+        hi: pad_base + p.hi as u64,
         inside: tag == PAD_INSIDE,
         code: IMAGE.load(Relaxed) + (p.off & !3) as usize,
         tag: if tag == PAD_INSIDE { 0 } else { tag as usize },
     })
 }
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
+static MOVED: AtomicU64 = AtomicU64::new(0);
 
 static RT: AtomicPtr<DynarecRuntime> = AtomicPtr::new(core::ptr::null_mut());
 static ENTER: AtomicUsize = AtomicUsize::new(0);
@@ -206,9 +208,10 @@ pub extern "C" fn w64_jit_add_image(_: u64, _: *const u8, _: usize) -> i32 {
 
 /// Prepares an image. `meta` is the file up to `code_offset`. The code has been read to `code`, and will run at `exec`
 /// once the caller has made it executable. The game must be in memory with its imports resolved. Returns the number of
-/// functions, or a negative number.
+/// functions, or a negative number. `moved` is how much higher than in the image all addresses of the game are; the code has
+/// been changed to that already.
 #[no_mangle]
-pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mut u8, exec: usize, main_span: u64) -> i32 {
+pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mut u8, exec: usize, main_span: u64, moved: u64) -> i32 {
     if meta_len < size_of::<Header>() {
         return -1;
     }
@@ -233,6 +236,7 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
     let code = core::slice::from_raw_parts_mut(code, h.code_size as usize);
     PAD_COUNT.store(pads.len(), Relaxed);
     IMAGE.store(exec, Relaxed);
+    MOVED.store(moved, Relaxed);
     PADS.store(alloc::boxed::Box::leak(pads.to_vec().into_boxed_slice()).as_mut_ptr(), Release);
 
     // Trampolines.
@@ -285,13 +289,13 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
         }
     }
     for f in fns {
-        insert(f.va, (exec + f.off as usize) | (f.tag & !CROWDED) as usize);
+        insert(f.va + moved, (exec + f.off as usize) | (f.tag & !CROWDED) as usize);
     }
 
     // Imports: go straight to whatever the loader resolved each one to.
     let (mut to_host, mut to_game, mut slow) = (0, 0, 0);
     for i in imps {
-        let target = core::ptr::read_unaligned(i.got_va as *const u64);
+        let target = core::ptr::read_unaligned((i.got_va + moved) as *const u64);
         let bytes = match get(target) {
             Some(f) if f & TAG_MASK == 0 && (stubs_at..stubs_at + LATE_SLOTS * SLOT_SIZE).contains(&f) => {
                 to_host += 1;
@@ -311,14 +315,14 @@ pub unsafe extern "C" fn bg3_rt_load(meta: *const u8, meta_len: usize, code: *mu
             }
         };
         stub(i.off as usize, bytes);
-        insert(i.plt_va, exec + i.off as usize);
+        insert(i.plt_va + moved, exec + i.off as usize);
     }
     for r in rels {
         let Some(a) = memory::helper_address(r.id as u16) else { return -5 };
         code[r.off as usize..][..8].copy_from_slice(&a.to_le_bytes());
     }
 
-    let crowded: Vec<u64> = fns.iter().filter(|f| f.tag & CROWDED != 0).map(|f| f.va).collect();
+    let crowded: Vec<u64> = fns.iter().filter(|f| f.tag & CROWDED != 0).map(|f| f.va + moved).collect();
     for s in slots().iter().chain(&OVERFLOW) {
         let va = s.0.load(Relaxed);
         if va != 0 && !crowded.contains(&va) {

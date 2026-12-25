@@ -1,5 +1,6 @@
 // os.h on macOS, for the test harness.
 #include "../os/os.h"
+#include "../os/place.h"
 #include <errno.h>
 #include <limits.h>
 #include <os/clock.h>
@@ -21,6 +22,13 @@ void *os_map_fixed(uint64_t at, size_t size) {
     if (p != MAP_FAILED) munmap(p, size);
     return NULL;
 }
+
+static int is_free(uint64_t at, uint64_t size) {
+    void *p = os_map_fixed(at, size);
+    if (p) munmap(p, size);
+    return p != NULL;
+}
+uint64_t os_free_place(uint64_t at, size_t size) { return place_find(at, size, 1ull << 39, NULL, 0, is_free); }
 
 int os_code_alloc(OsCode *c, size_t size) {
     size = (size + 0x3fff) & ~(size_t)0x3fff;

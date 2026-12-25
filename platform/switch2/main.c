@@ -109,7 +109,7 @@ static const Start *choose(const Start *starts, int n) {
             printf("\n  Up and down: choose    A: start    +: close\n");
         }
         consoleUpdate(NULL);
-        svcSleepThread(10000000);
+        os_sleep_ns(10000000);
     }
     close_text();
     return chosen;
@@ -119,8 +119,6 @@ static void show_failure(const char *log) {
     PadState pad;
     open_text(&pad);
     printf("\n  Baldur's Gate 3 couldn't start.\n\n");
-    if (switch2_address_taken()) printf("  The system happened to use the addresses that the game needs. They change with each\n"
-                                        "  start of the homebrew menu: close it with HOME, open it again, and try once more.\n\n");
     printf("  The end of %s:\n\n", log);
     FILE *f = fopen(log, "r");
     char line[256];

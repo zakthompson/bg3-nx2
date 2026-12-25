@@ -2,6 +2,7 @@
 #include "bg3_cpu.h"
 #include "../../platform/os/linux_api.h"
 #include "../../platform/os/os.h"
+#include "move_code.h"
 #include "tweaks.h"
 
 #include <stdio.h>
@@ -21,7 +22,7 @@ void *bg3_rt_x87(void) {
     return state;
 }
 
-int32_t bg3_rt_load(const uint8_t *meta, size_t meta_len, uint8_t *code, uint64_t exec, uint64_t main_span);
+int32_t bg3_rt_load(const uint8_t *meta, size_t meta_len, uint8_t *code, uint64_t exec, uint64_t main_span, uint64_t moved);
 
 void w64_jit_set_aot_bundle(const uint8_t *p, size_t n) { (void)p, (void)n; }
 
@@ -37,7 +38,7 @@ static int read_all(int fd, uint8_t *to, size_t n, int64_t at) {
 // Returns the number of functions, or a negative number.
 int32_t w64_jit_open_cache(const char *unused) {
     (void)unused;
-    struct { char magic[8]; uint32_t version, code_version, helpers, fns, relocs, imports; uint64_t code_offset, code_size; } h;
+    struct { char magic[8]; uint32_t version, code_version, helpers, fns, relocs, imports; uint64_t code_offset, code_size, main_span, pads; } h; // nxi.rs: Header
     uint64_t t0 = os_monotonic_ns();
     int fd = lx_open(g_bg3_nxi_path, 0, 0);
     if (fd < 0 || read_all(fd, (uint8_t *)&h, sizeof h, 0) || memcmp(h.magic, "BG3NXI\0", 8)) {
@@ -52,7 +53,15 @@ int32_t w64_jit_open_cache(const char *unused) {
     else if (read_all(fd, meta, h.code_offset, 0) || read_all(fd, code.rw, h.code_size, (int64_t)h.code_offset)) LOG("%s is cut short", g_bg3_nxi_path);
     else {
         bg3_tweak_code(meta, h.fns, code.rw, h.code_size);
-        n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size);
+        if (g_bg3_moved) {
+            MoveImage image[4];
+            int images = 0;
+            for (const Bg3ElfImage *g; images < 4 && (g = bg3_elf_get_image(images)); images++) image[images] = (MoveImage){g->base - g_bg3_moved, g->map_size};
+            uint64_t t1 = os_monotonic_ns();
+            MoveCount c = bg3_move_code(meta + sizeof h, h.fns, code.rw, h.code_size, image, images, g_bg3_moved);
+            LOG("moved %u + %u + %u addresses in the code, left %u numbers alone, %u unclear, %llu ms", c.literals, c.pairs, c.others, c.left, c.lost, (unsigned long long)(os_monotonic_ns() - t1) / 1000000);
+        }
+        n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size, g_bg3_moved);
         if (n < 0) LOG("the engine refused the image: %d (-2: made by another version, -3: for another version of the game)", n);
         else if (os_code_seal(&code)) {
             LOG("couldn't make the code executable");

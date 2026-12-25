@@ -8,6 +8,8 @@
 // ---- Memory
 // Zeroed, readable and writable memory at exactly `at`, or NULL if something else is there.
 void *os_map_fixed(uint64_t at, size_t size);
+// The first of at, at + 4 GiB, at + 8 GiB… where that will work; 0 if there is none. See place.h.
+uint64_t os_free_place(uint64_t at, size_t size);
 
 // Memory for translated code: write to `rw`, using `exec` as its address, then seal it. After that `rw` is gone.
 typedef struct { uint8_t *rw; uint64_t exec; size_t size; void *priv; } OsCode;
