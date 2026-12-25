@@ -4,7 +4,8 @@
 // the commands of the next three frames are written as well. tools/vk_trace.py makes a list of passes from it.
 // If the folder <file>.shaders exists, every pipeline's shaders go there.
 // If <file>.go isn't empty, every large image and every volume that a pass of the second frame writes is saved after that pass, as
-// <file>.N.raw. That copies images without regard to their layout, which MoltenVK doesn't mind.
+// <file>.N.raw. If <file>.go holds "indices", the index data of every indexed draw goes to <file>.idx instead (index_draw).
+// Saving images copies them without regard to their layout, which MoltenVK doesn't mind.
 #include "vk_trace.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -124,6 +125,31 @@ void vk_trace_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr gdp
     g_save.dev = dev;
 }
 
+// Index data: each range that is drawn goes to <file>.idx once, as 6 numbers of 64 bits (its number, buffer, place in the buffer,
+// count, bytes per index, whether the CPU can see it) and the indices. The draws name it by its number.
+static struct { FILE *f; int n; struct { uint64_t buffer, at; uint32_t count, bytes; } seen[65536]; } g_idx;
+static struct { uint64_t cb, buffer, at; uint32_t bytes; } g_bound[256];
+static void index_bind(uint64_t cb, uint64_t buffer, uint64_t at, uint32_t type) {
+    int i = 0;
+    while (i < 255 && g_bound[i].cb && g_bound[i].cb != cb) i++;
+    g_bound[i].cb = cb, g_bound[i].buffer = buffer, g_bound[i].at = at, g_bound[i].bytes = type == VK_INDEX_TYPE_UINT32 ? 4 : 2;
+}
+static int index_draw(uint64_t cb, uint32_t count, uint32_t first) {
+    int i = 0, n = 0;
+    while (i < 255 && g_bound[i].cb && g_bound[i].cb != cb) i++;
+    if (!g_idx.f || g_bound[i].cb != cb || !count) return -1;
+    const uint32_t bytes = g_bound[i].bytes;
+    const uint64_t buffer = g_bound[i].buffer, at = g_bound[i].at + (uint64_t)first * bytes;
+    while (n < g_idx.n && (g_idx.seen[n].buffer != buffer || g_idx.seen[n].at != at || g_idx.seen[n].count != count || g_idx.seen[n].bytes != bytes)) n++;
+    if (n < g_idx.n || n == 65536) return n;
+    g_idx.seen[n].buffer = buffer, g_idx.seen[n].at = at, g_idx.seen[n].count = count, g_idx.seen[n].bytes = bytes, g_idx.n++;
+    const uint64_t memory = entry(buffer)[6], base = memory ? entry(memory)[5] : 0;
+    const uint64_t head[6] = {(uint64_t)n, buffer, at, count, bytes, base != 0};
+    fwrite(head, sizeof head, 1, g_idx.f);
+    if (base) fwrite((const void *)(base + entry(buffer)[7] + at), bytes, count, g_idx.f);
+    return n;
+}
+
 static void image_barrier(uint64_t cb, uint64_t image, int from, int to, unsigned long long src, unsigned long long dst, uint64_t src_stage, uint64_t dst_stage) {
     fprintf(g_out, "cb " X " barrier " X " layout %d>%d access %llx>%llx stage " X ">" X "\n", H(cb), H(image), from, to, src, dst, H(src_stage), H(dst_stage));
 }
@@ -131,11 +157,12 @@ static void image_barrier(uint64_t cb, uint64_t image, int from, int to, unsigne
 #define TRACED(F) \
     F(vkCreateShaderModule) F(vkDestroyShaderModule) F(vkCreateComputePipelines) F(vkCreateGraphicsPipelines) \
     F(vkCreateImage) F(vkDestroyImage) F(vkBindImageMemory) F(vkBindImageMemory2) F(vkBindImageMemory2KHR) F(vkCreateImageView) \
-    F(vkCreateFramebuffer) F(vkCreateRenderPass) F(vkAllocateDescriptorSets) F(vkUpdateDescriptorSets) \
+    F(vkCreateFramebuffer) F(vkCreateRenderPass) F(vkMapMemory) F(vkBindBufferMemory) F(vkBindBufferMemory2) \
+    F(vkBindBufferMemory2KHR) F(vkAllocateDescriptorSets) F(vkUpdateDescriptorSets) \
     F(vkUpdateDescriptorSetWithTemplate) F(vkQueueSubmit) F(vkQueueSubmit2KHR) F(vkBeginCommandBuffer) \
     F(vkCmdExecuteCommands) F(vkCmdBeginRenderPass) F(vkCmdEndRenderPass) F(vkCmdBindPipeline) F(vkCmdBindDescriptorSets) \
     F(vkCmdPipelineBarrier) F(vkCmdPipelineBarrier2KHR) F(vkCmdSetEvent2KHR) F(vkCmdWaitEvents2KHR) F(vkCmdDispatch) \
-    F(vkCmdDispatchIndirect) F(vkCmdDraw) F(vkCmdDrawIndexed) F(vkCmdDrawIndirect) F(vkCmdDrawIndexedIndirect) F(vkCmdCopyImage) \
+    F(vkCmdDispatchIndirect) F(vkCmdBindIndexBuffer) F(vkCmdDraw) F(vkCmdDrawIndexed) F(vkCmdDrawIndirect) F(vkCmdDrawIndexedIndirect) F(vkCmdCopyImage) \
     F(vkCmdBlitImage) F(vkCmdClearColorImage) F(vkCmdClearDepthStencilImage) F(vkCmdResolveImage) F(vkCmdCopyBufferToImage) \
     F(vkCmdCopyImageToBuffer)
 #define ID(name) T_##name,
@@ -214,6 +241,14 @@ static void made(int id, const uint64_t *a) {
         fputc('\n', g_out);
         break;
     }
+    case T_vkMapMemory: entry(H(a[1]))[5] = handle(a[5]) - a[2]; break;
+    case T_vkBindBufferMemory: entry(H(a[1]))[6] = H(a[2]), entry(H(a[1]))[7] = H(a[3]); break;
+    case T_vkBindBufferMemory2: case T_vkBindBufferMemory2KHR:
+        for (uint32_t i = 0; i < (uint32_t)a[1]; i++) {
+            const VkBindBufferMemoryInfo *b = P(VkBindBufferMemoryInfo, a[2]) + i;
+            entry(H(b->buffer))[6] = H(b->memory), entry(H(b->buffer))[7] = b->memoryOffset;
+        }
+        break;
     case T_vkAllocateDescriptorSets:
         for (uint32_t i = 0; i < P(VkDescriptorSetAllocateInfo, a[1])->descriptorSetCount; i++) find_set(P(uint64_t, a[2])[i])->n = 0;
         break;
@@ -298,6 +333,12 @@ static void called(int id, const uint64_t *a) {
     case T_vkCmdClearColorImage: case T_vkCmdClearDepthStencilImage: case T_vkCmdCopyImageToBuffer:
         fprintf(g_out, "cb " X " %s " X "\n", H(a[0]), g_name[id], H(a[1]));
         break;
+    case T_vkCmdBindIndexBuffer: index_bind(a[0], H(a[1]), H(a[2]), (uint32_t)a[3]); break;
+    case T_vkCmdDrawIndexed: {
+        const int range = index_draw(a[0], (uint32_t)a[1], (uint32_t)a[3]);
+        fprintf(g_out, "cb " X " %s %u %u %u %d %u range %d\n", H(a[0]), g_name[id], (uint32_t)a[1], (uint32_t)a[2], (uint32_t)a[3], (int)a[4], (uint32_t)a[5], range);
+        break;
+    }
     default: // draws and dispatches
         fprintf(g_out, "cb " X " %s %u %u %u\n", H(a[0]), g_name[id], (uint32_t)a[1], (uint32_t)a[2], (uint32_t)a[3]);
     }
@@ -308,9 +349,19 @@ void vk_trace_present(void) {
     if (g_frames) {
         fputs(--g_frames ? "present\n" : "end\n", g_out);
         if (!g_frames && g_save.on) write_saved();
+        if (!g_frames && g_idx.f) fclose(g_idx.f), g_idx.f = NULL;
     } else if (!access(g_go, F_OK)) {
         FILE *f = fopen(g_go, "r");
-        g_save.on = f && fgetc(f) != EOF && g_save.dev;
+        char what[16] = "";
+        if (f && !fgets(what, sizeof what, f)) what[0] = 0;
+        const int indices = !strncmp(what, "indices", 7);
+        g_save.on = what[0] && !indices && g_save.dev;
+        if (indices) {
+            char path[1100];
+            snprintf(path, sizeof path, "%.*s.idx", (int)strlen(g_go) - 3, g_go);
+            g_idx.f = fopen(path, "wb"), g_idx.n = 0;
+            memset(g_bound, 0, sizeof g_bound);
+        }
         g_save.n = 0, g_save.used = 0;
         memset(g_recording, 0, sizeof g_recording);
         if (f) fclose(f);

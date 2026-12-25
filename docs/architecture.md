@@ -175,3 +175,17 @@ real session. Anything about console memory can be tried there first.
 
 Each function the game imports gets a small stub that enters the runtime: C library, threads, SDL2, audio or Vulkan.
 Vulkan calls go on to the console's driver.
+
+## Models in a better order
+
+The graphics chip computes vertices in batches of up to 32 and shares nothing between batches, so the order of a model's triangles
+decides how many vertices it computes twice. `runtime/src/vk_index.c` copies each index buffer of the game some frames after its
+first draw, a thread sorts the triangles (`index_order.c`, Tom Forsyth's method), and later draws use the copy: about a fifth fewer
+vertices. The Mac went from 18.4 ms per frame to its limit of 60 frames per second.
+
+- Only draws of a whole buffer from its start, which is how the game draws nearly all of its models.
+- Only pipelines with lists of triangles, a depth test and no blending. The game's shaders don't use the number of a triangle.
+- The game writes through mapped memory, so each buffer is compared with what was sorted before the copy is used, and again every
+  now and then. One that changed goes back to the original for good. None has so far.
+- A copy goes when the game destroys its buffer. `BG3_INDEX_ORDER=0` turns it all off.
+- To measure: write `indices` into `<trace file>.go` (`vk_trace.c`), then give the `.idx` file to `index_order_test`.

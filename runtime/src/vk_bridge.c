@@ -33,6 +33,7 @@
 #include "../../platform/os/os.h"
 #include "../../platform/os/vulkan.h"
 #include "vk_trace.h"
+#include "vk_index.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
@@ -421,6 +422,7 @@ typedef struct ProfCBInfo {
     uint8_t skip_gpipe;
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
+    IndexState index;
 } ProfCBInfo;
 
 typedef struct ProfPipeInfo {
@@ -1434,7 +1436,7 @@ static int world_hidden(uint64_t frame) {
 }
 
 static inline int vk_hooks_active(void) {
-    return vk_hide_world() || vk_prof_enabled() || vk_vrs_mode() > 0 || vk_shad_mode() > 0 ||
+    return vk_hide_world() || bg3_vk_index_on() || vk_prof_enabled() || vk_vrs_mode() > 0 || vk_shad_mode() > 0 ||
            vk_skip_vel_enabled() || vk_no_zpre_enabled() || vk_ubwc_enabled() ||
            vk_cvrs_mode() >= 3;
 }
@@ -2737,7 +2739,9 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     const VkAllocationCallbacks *al = (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG4(c);
     VkPipeline *out = (VkPipeline *)(uintptr_t)SYSV_ARG5(c);
     if ((!g_vrs_cmd && !vk_no_zpre_enabled() && vk_prof_enabled() < 2) || !in || count == 0) {
-        return sysv_ret(c, (uint64_t)(int64_t)fn(dev, cache, count, in, al, out));
+        VkResult r = fn(dev, cache, count, in, al, out);
+        for (uint32_t i = 0; r == VK_SUCCESS && in && i < count; i++) bg3_vk_index_pipeline(out[i], &in[i]);
+        return sysv_ret(c, (uint64_t)(int64_t)r);
     }
     VkGraphicsPipelineCreateInfo *mod = (VkGraphicsPipelineCreateInfo *)malloc(sizeof(*mod) * count);
     VkPipelineDynamicStateCreateInfo *dyn = (VkPipelineDynamicStateCreateInfo *)calloc(count, sizeof(*dyn));
@@ -2848,6 +2852,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     VkResult r = fn(dev, cache, count, mod, al, out);
     __atomic_fetch_add(&g_pipes_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_made_pipes, count, __ATOMIC_RELAXED);
+    for (uint32_t i = 0; r == VK_SUCCESS && out && i < count; i++) bg3_vk_index_pipeline(out[i], &in[i]);
     if (r == VK_SUCCESS && out && zpre_skip_flags) {
         for (uint32_t i = 0; i < count; i++) {
             if (zpre_skip_flags[i] && out[i]) {
@@ -2884,9 +2889,10 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
                 }
             }
         }
-    } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && vk_no_zpre_enabled()) {
+    } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-        if (cbi) cbi->skip_gpipe = (uint8_t)zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
+        if (cbi) cbi->index.any_order = (uint8_t)bg3_vk_index_any_order(pipe);
+        if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = (uint8_t)zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
     }
     ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, bp, pipe);
 }
@@ -3392,6 +3398,51 @@ static int32_t vk_prof_CmdDraw_tramp(SeCpu *c) {
     return sysv_ret_void(c);
 }
 
+static void vk_fast_CmdBindIndexBuffer(VkCommandBuffer cb, VkBuffer b, VkDeviceSize at, VkIndexType type) {
+    ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 1);
+    if (cbi) bg3_vk_index_bind(&cbi->index, b, at, type);
+    ((PFN_vkCmdBindIndexBuffer)g_vkd_vkCmdBindIndexBuffer)(cb, b, at, type);
+}
+static int32_t vk_index_bind_tramp(SeCpu *c) {
+    vk_fast_CmdBindIndexBuffer((VkCommandBuffer)(uintptr_t)SYSV_ARG0(c), (VkBuffer)(uintptr_t)SYSV_ARG1(c), (VkDeviceSize)SYSV_ARG2(c), (VkIndexType)SYSV_ARG3(c));
+    return sysv_ret_void(c);
+}
+static int32_t vk_index_DestroyBuffer(SeCpu *c, void *ctx) {
+    bg3_vk_index_gone((VkBuffer)(uintptr_t)SYSV_ARG1(c));
+    ((PFN_vkDestroyBuffer)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkBuffer)(uintptr_t)SYSV_ARG1(c), (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c));
+    return sysv_ret_void(c);
+}
+static int32_t vk_index_BindBufferMemory(SeCpu *c, void *ctx) {
+    VkResult r = ((PFN_vkBindBufferMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkBuffer)(uintptr_t)SYSV_ARG1(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG2(c), (VkDeviceSize)SYSV_ARG3(c));
+    if (r == VK_SUCCESS) bg3_vk_index_placed((VkBuffer)(uintptr_t)SYSV_ARG1(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG2(c), (VkDeviceSize)SYSV_ARG3(c));
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+static int32_t vk_index_BindBufferMemory2(SeCpu *c, void *ctx) {
+    const uint32_t n = (uint32_t)SYSV_ARG1(c);
+    const VkBindBufferMemoryInfo *in = (const VkBindBufferMemoryInfo *)(uintptr_t)SYSV_ARG2(c);
+    VkResult r = ((PFN_vkBindBufferMemory2)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), n, in);
+    for (uint32_t i = 0; r == VK_SUCCESS && i < n; i++) bg3_vk_index_placed(in[i].buffer, in[i].memory, in[i].memoryOffset);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+static int32_t vk_index_MapMemory(SeCpu *c, void *ctx) {
+    const VkDeviceSize at = (VkDeviceSize)SYSV_ARG2(c);
+    void **out = (void **)(uintptr_t)SYSV_ARG5(c);
+    VkResult r = ((PFN_vkMapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), at, (VkDeviceSize)SYSV_ARG3(c), (VkMemoryMapFlags)SYSV_ARG4(c), out);
+    /* Only when all of it is there: a part would have to be compared with each buffer. */
+    if (r == VK_SUCCESS && !at && SYSV_ARG3(c) == VK_WHOLE_SIZE) bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), *out);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+static int32_t vk_index_UnmapMemory(SeCpu *c, void *ctx) {
+    bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), NULL);
+    ((PFN_vkUnmapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c));
+    return sysv_ret_void(c);
+}
+static int32_t vk_index_FreeMemory(SeCpu *c, void *ctx) {
+    bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), NULL);
+    ((PFN_vkFreeMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c));
+    return sysv_ret_void(c);
+}
+
 static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t insc,
                                    uint32_t fi, int32_t vo, uint32_t finst) {
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
@@ -3413,6 +3464,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
+    if (cbi) bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi);
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
 }
 
@@ -3442,6 +3494,7 @@ static void vk_fast_CmdDrawIndexedIndirect(VkCommandBuffer cb, VkBuffer buf, VkD
         __atomic_fetch_add(&g_pf_drawind, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++;
     }
+    if (cbi) bg3_vk_index_draw(&cbi->index, cb, 0, 0, 0);
     ((PFN_vkCmdDrawIndexedIndirect)g_vkd_vkCmdDrawIndexedIndirect)(cb, buf, off, dc, st);
 }
 
@@ -3488,13 +3541,15 @@ static int32_t vk_custom_CreateBuffer(SeCpu *c, void *ctx) {
     const VkBufferCreateInfo *in = (const VkBufferCreateInfo *)(uintptr_t)SYSV_ARG1(c);
     const VkAllocationCallbacks *al = (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c);
     VkBuffer *out = (VkBuffer *)(uintptr_t)SYSV_ARG3(c);
-    if (in && (in->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
+    if (vk_cvrs_mode() >= 3 && in && (in->usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) &&
         !(in->usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
         VkBufferCreateInfo bci = *in;
         bci.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         return sysv_ret(c, (uint64_t)(int64_t)fn(dev, &bci, al, out));
     }
-    return sysv_ret(c, (uint64_t)(int64_t)fn(dev, in, al, out));
+    VkResult r = fn(dev, in, al, out);
+    if (r == VK_SUCCESS) bg3_vk_index_made(*out, in);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
 static void vk_init_cvrs3_device(VkPhysicalDevice pd, VkDevice dev) {
@@ -4251,6 +4306,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         g_screen.format = ci.imageFormat;
         if (!images || images(dev, *out_sc, &g_screen.n, g_screen.images) < 0) g_screen.n = 0;
     }
+    if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
     if (r == VK_SUCCESS) bg3_fps_swapchain(g_vk_gdpa, dev, g_swaprb_qfam, *out_sc, &ci);
@@ -4409,6 +4465,14 @@ static int for_gpu_cache(VkDevice dev, PFN_vkAllocateMemory alloc, const VkMemor
     pthread_mutex_unlock(&lock);
     return ok;
 }
+VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *in, VkDeviceMemory *out) {
+    PFN_vkAllocateMemory alloc = (PFN_vkAllocateMemory)g_vk_gdpa(dev, "vkAllocateMemory");
+    int cache = for_gpu_cache(dev, alloc, in);
+    if (cache) plat_vk_gpu_cached(1);
+    VkResult r = alloc(dev, in, NULL, out);
+    if (cache) plat_vk_gpu_cached(0);
+    return r;
+}
 static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
     chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
@@ -4549,6 +4613,7 @@ static int vk_read_adreno_gpu_busy(void) {
 
 static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
+    bg3_vk_index_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
     if (__atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED) == 0) {
@@ -4861,7 +4926,23 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
 #endif
     } else if (strcmp(name, "vkCreateImage") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImage, host_fn);
-    } else if (vk_cvrs_mode() >= 3 && strcmp(name, "vkCreateBuffer") == 0) {
+    } else if (bg3_vk_index_on() && strcmp(name, "vkDestroyBuffer") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_DestroyBuffer, host_fn);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkBindBufferMemory") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_BindBufferMemory, host_fn);
+    } else if (bg3_vk_index_on() && (strcmp(name, "vkBindBufferMemory2") == 0 || strcmp(name, "vkBindBufferMemory2KHR") == 0)) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_BindBufferMemory2, host_fn);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkMapMemory") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_MapMemory, host_fn);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkUnmapMemory") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_UnmapMemory, host_fn);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkFreeMemory") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_index_FreeMemory, host_fn);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkCmdBindIndexBuffer") == 0) {
+        g_vkd_vkCmdBindIndexBuffer = (VkFn4)host_fn;
+        va = bg3_register_fast_trampoline(tname, vk_index_bind_tramp, (const void *)vk_fast_CmdBindIndexBuffer);
+        w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindIndexBuffer);
+    } else if ((bg3_vk_index_on() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateBuffer") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateBuffer, host_fn);
     } else if (strcmp(name, "vkGetPhysicalDeviceMemoryProperties") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_GetPhysicalDeviceMemoryProperties, host_fn);
@@ -4884,9 +4965,9 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateShaderModule, host_fn);
     } else if ((vk_prof_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateComputePipelines") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateComputePipelines, host_fn);
-    } else if ((vk_vrs_mode() > 0 || vk_no_zpre_enabled() || vk_prof_enabled() >= 2) && strcmp(name, "vkCreateGraphicsPipelines") == 0) {
+    } else if ((vk_vrs_mode() > 0 || vk_no_zpre_enabled() || bg3_vk_index_on() || vk_prof_enabled() >= 2) && strcmp(name, "vkCreateGraphicsPipelines") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateGraphicsPipelines, host_fn);
-    } else if ((vk_prof_enabled() || vk_cp_opt_active() || vk_no_zpre_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCmdBindPipeline") == 0) {
+    } else if ((vk_prof_enabled() || vk_cp_opt_active() || vk_no_zpre_enabled() || bg3_vk_index_on() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCmdBindPipeline") == 0) {
         g_vkd_vkCmdBindPipeline = (VkFn3)host_fn;
         va = bg3_register_fast_trampoline(tname, vk_opt_CmdBindPipeline_tramp, (const void *)vk_fast_CmdBindPipeline);
         w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindPipeline);
