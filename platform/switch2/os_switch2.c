@@ -484,33 +484,6 @@ uint64_t os_realtime_ns(void) {
 }
 void os_random(void *out, size_t size) { randomGet(out, size); }
 
-// ---- Going on after an access to memory that isn't there: the way to keep what the game rarely uses out of memory (docs/ideas.md).
-// The kernel sends a fault to the program's entry with x0: its kind, x1: x0 to x8, lr, sp, pc and where it was; the other
-// registers are as they were, and one thread at a time is let in. If g_on_fault has put the memory there, the instruction is
-// run again; if not, the library's own way follows, to the handler in main.c. Linked in place of it by --wrap.
-int (*g_on_fault)(uintptr_t at);
-__attribute__((used)) static int fault_is_ours(u32 kind, const u64 *frame) {
-    int (*const on)(uintptr_t) = __atomic_load_n(&g_on_fault, __ATOMIC_ACQUIRE);
-    return on && kind == ThreadExceptionDesc_Other && on((uintptr_t)frame[14]); // +0x70: the address
-}
-__asm__(".text\n.p2align 4\n.globl __wrap___libnx_exception_entry\n__wrap___libnx_exception_entry:\n"
-        "cbz x1, 1f\n sub sp, sp, #0x2c0\n"
-        "stp x0, x1, [sp]\n stp x9, x10, [sp, #0x10]\n stp x11, x12, [sp, #0x20]\n stp x13, x14, [sp, #0x30]\n stp x15, x16, [sp, #0x40]\n"
-        "stp x17, x18, [sp, #0x50]\n mrs x2, fpsr\n mrs x3, fpcr\n stp x2, x3, [sp, #0x60]\n stp x29, x30, [sp, #0x70]\n add x2, sp, #0x80\n"
-        "stp q0, q1, [x2]\n stp q2, q3, [x2, #0x20]\n stp q4, q5, [x2, #0x40]\n stp q6, q7, [x2, #0x60]\n"
-        "stp q8, q9, [x2, #0x80]\n stp q10, q11, [x2, #0xa0]\n stp q12, q13, [x2, #0xc0]\n stp q14, q15, [x2, #0xe0]\n add x2, x2, #0x100\n"
-        "stp q16, q17, [x2]\n stp q18, q19, [x2, #0x20]\n stp q20, q21, [x2, #0x40]\n stp q22, q23, [x2, #0x60]\n"
-        "stp q24, q25, [x2, #0x80]\n stp q26, q27, [x2, #0xa0]\n stp q28, q29, [x2, #0xc0]\n stp q30, q31, [x2, #0xe0]\n"
-        "bl fault_is_ours\n mov w8, w0\n"
-        "add x2, sp, #0x80\n ldp q0, q1, [x2]\n ldp q2, q3, [x2, #0x20]\n ldp q4, q5, [x2, #0x40]\n ldp q6, q7, [x2, #0x60]\n"
-        "ldp q8, q9, [x2, #0x80]\n ldp q10, q11, [x2, #0xa0]\n ldp q12, q13, [x2, #0xc0]\n ldp q14, q15, [x2, #0xe0]\n add x2, x2, #0x100\n"
-        "ldp q16, q17, [x2]\n ldp q18, q19, [x2, #0x20]\n ldp q20, q21, [x2, #0x40]\n ldp q22, q23, [x2, #0x60]\n"
-        "ldp q24, q25, [x2, #0x80]\n ldp q26, q27, [x2, #0xa0]\n ldp q28, q29, [x2, #0xc0]\n ldp q30, q31, [x2, #0xe0]\n"
-        "ldp x2, x3, [sp, #0x60]\n msr fpsr, x2\n msr fpcr, x3\n ldp x29, x30, [sp, #0x70]\n"
-        "ldp x17, x18, [sp, #0x50]\n ldp x15, x16, [sp, #0x40]\n ldp x13, x14, [sp, #0x30]\n ldp x11, x12, [sp, #0x20]\n ldp x9, x10, [sp, #0x10]\n"
-        "ldp x0, x1, [sp]\n add sp, sp, #0x2c0\n cbz w8, 1f\n mov w0, wzr\n b svcReturnFromException\n"
-        "1: b __real___libnx_exception_entry\n");
-
 // ---- BG3_MEMORY_TEST=1: which ways there are to back a range of addresses with memory only where it is used. The game's own
 // allocator reserves 64 MiB at a time and wants them aligned; today all of that is taken from the start.
 static double ms_since(uint64_t t) { return (double)(os_monotonic_ns() - t) / 1e6; }
@@ -523,86 +496,6 @@ static void try_use(const char *how, uint8_t *p, size_t size, const char *file) 
     const Result wait = svcWaitForAddress(p, ArbitrationType_WaitIfEqual, (s32)word, 1000), wake = svcSignalToAddress(p, SignalType_Signal, 0, 1);
     fprintf(stderr, "[memory] %s: written; file: %zd of %d bytes, changed: %s; wait 0x%x (0x%x is right), wake 0x%x\n", how, got, SMALL_PAGE * 4,
             memcmp(p + SMALL_PAGE, p, 64) ? "yes" : "no", wait, KERNEL_TIMED_OUT, wake);
-}
-static struct { uintptr_t at; void *from[256]; int faults; Result failed; } g_missing;
-static int bring_back(uintptr_t at) {
-    const size_t i = (at - g_missing.at) >> 16;
-    if (at < g_missing.at || i >= 256 || !g_missing.from[i]) return 0;
-    const Result rc = map_image((void *)(g_missing.at + (i << 16)), g_missing.from[i], 1 << 16, Perm_Rw);
-    g_missing.faults++;
-    if (R_FAILED(rc)) g_missing.failed = rc;
-    return R_SUCCEEDED(rc);
-}
-// Loads from `at` with known values in all registers around it, and writes them down: x0 to x28, the zero flag (for x18), v0 to v31.
-void load_among_known(uintptr_t at, u64 *x, u64 *q);
-__asm__(".text\n.p2align 4\nload_among_known:\n"
-        "stp x29, x30, [sp, #-0xc0]!\n stp x19, x20, [sp, #0x10]\n stp x21, x22, [sp, #0x20]\n stp x23, x24, [sp, #0x30]\n stp x25, x26, [sp, #0x40]\n"
-        "stp x27, x28, [sp, #0x50]\n stp d8, d9, [sp, #0x60]\n stp d10, d11, [sp, #0x70]\n stp d12, d13, [sp, #0x80]\n stp d14, d15, [sp, #0x90]\n"
-        "str x2, [sp, #0xa0]\n mov x19, x1\n"
-        ".irp n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,22,23,24,25,26,27,28\n mov x\\n, #(\\n * 257)\n .endr\n"
-        ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n movi v\\n\\().16b, #(\\n + 1)\n .endr\n"
-        "cmp xzr, xzr\n ldr x0, [x0]\n str x0, [x19]\n"
-        ".irp n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,22,23,24,25,26,27,28\n str x\\n, [x19, #(\\n * 8)]\n .endr\n cset w0, eq\n str x0, [x19, #(18 * 8)]\n ldr x0, [sp, #0xa0]\n"
-        ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n str q\\n, [x0], #16\n .endr\n"
-        "ldp x19, x20, [sp, #0x10]\n ldp x21, x22, [sp, #0x20]\n ldp x23, x24, [sp, #0x30]\n ldp x25, x26, [sp, #0x40]\n ldp x27, x28, [sp, #0x50]\n"
-        "ldp d8, d9, [sp, #0x60]\n ldp d10, d11, [sp, #0x70]\n ldp d12, d13, [sp, #0x80]\n ldp d14, d15, [sp, #0x90]\n ldp x29, x30, [sp], #0xc0\n ret\n");
-static int registers_changed(uintptr_t at, u64 *got) {
-    u64 x[29], q[64];
-    load_among_known(at, x, q);
-    int bad = x[18] != 1; // the flags
-    *got = x[0];
-    for (u64 i = 1; i < 29; i++) bad += i != 18 && i != 19 && x[i] != i * 257;
-    for (int i = 0; i < 64; i++) bad += q[i] != (u64)(i / 2 + 1) * 0x0101010101010101ull;
-    return bad;
-}
-static void *use_missing(void *from) { // another thread, at the same time
-    u64 sum = 0;
-    for (int i = (int)(intptr_t)from; i < 256; i += 2) sum += *(volatile u64 *)(g_missing.at + ((size_t)i << 16) + 64);
-    return (void *)sum;
-}
-static void fault_test(void) {
-    const size_t unit = 1 << 16, span = 256 * unit;
-    virtmemLock();
-    uintptr_t to = (uintptr_t)virtmemFindCodeMemory(span + BLOCK, SMALL_PAGE);
-    to = (to + BLOCK - 1) & ~(uintptr_t)(BLOCK - 1);
-    VirtmemReservation *held = to ? virtmemAddReservation((void *)to, span) : NULL;
-    virtmemUnlock();
-    if (!held) {
-        fprintf(stderr, "[memory] faults: no room\n");
-        return;
-    }
-    int n = 0;
-    for (; n < 256 && (g_missing.from[n] = blocks_alloc(unit, unit)); n++)
-        for (size_t k = 0; k < unit / 8; k++) ((u64 *)g_missing.from[n])[k] = (u64)n + 1;
-    g_missing.at = to;
-    fprintf(stderr, "[memory] faults: %d pieces are ready; if nothing follows, the program can't go on after one\n", n);
-    switch2_log_flush();
-    __atomic_store_n(&g_on_fault, bring_back, __ATOMIC_RELEASE);
-    if (n == 256) {
-        u64 got = 0;
-        const int bad = registers_changed(to, &got);
-        fprintf(stderr, "[memory] faults: went on; read %lu (1 is right), %d registers changed, map 0x%x\n", got, bad, g_missing.failed);
-        switch2_log_flush();
-        u64 sum = 0;
-        uint64_t t = os_monotonic_ns();
-        for (int i = 1; i < 128; i++) sum += *(volatile u64 *)(to + (size_t)i * unit);
-        fprintf(stderr, "[memory] faults: %.1f us each, sum %lu (8255 is right)\n", ms_since(t) * 1000 / 127, sum);
-        pthread_t a, b;
-        void *ra = NULL, *rb = NULL;
-        // both take the second half: everything else is there already
-        t = os_monotonic_ns();
-        if (!pthread_create(&a, NULL, use_missing, (void *)128) && !pthread_create(&b, NULL, use_missing, (void *)129)) {
-            pthread_join(a, &ra), pthread_join(b, &rb);
-            fprintf(stderr, "[memory] faults: two threads at once, %.1f us each, sum %lu (24640 is right), %d faults in all, map 0x%x\n", ms_since(t) * 1000 / 128,
-                    (u64)ra + (u64)rb, g_missing.faults, g_missing.failed);
-        }
-    }
-    __atomic_store_n(&g_on_fault, NULL, __ATOMIC_RELEASE);
-    for (int i = 0; i < n; i++) {
-        kaihenUnmapJitImage((void *)(to + (size_t)i * unit), g_missing.from[i], unit);
-        blocks_free(g_missing.from[i], unit);
-    }
-    virtmemLock(), virtmemRemoveReservation(held), virtmemUnlock();
 }
 void switch2_memory_test(const char *file) {
     u64 total = 0, used = 0, alias = 0, alias_size = 0;
@@ -664,8 +557,5 @@ void switch2_memory_test(const char *file) {
         fprintf(stderr, "[memory] image, %zu KiB: %d of %d unmapped, %.3f ms each, first failure 0x%x\n", piece >> 10, back, n, n ? ms_since(t) / n : 0, first);
         virtmemLock(), virtmemRemoveReservation(held), virtmemUnlock();
     }
-    // 3: does the program go on after a fault, if the memory is put there meanwhile? In pieces of 64 KiB, the way the game would
-    // get back what it hasn't used for long.
-    fault_test();
     fprintf(stderr, "[memory] end\n");
 }

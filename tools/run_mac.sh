@@ -13,6 +13,7 @@ if pgrep -qf "$BG3NX_FAST/build/mac/bg3-mac"; then echo "it is already running" 
 rm -f "$out"/shot-*.bmp "$out"/film-*.bmp "$out/profile.txt" "$out/stacks.bin" # an old one could pass for this run's
 export BG3_SHOT_DIR="$out" BG3_PAD_FILE="$out/pad.txt"
 : >"$BG3_PAD_FILE" # what tools/pad.sh writes to
+export BG3_ORDER_CACHE="${BG3_ORDER_CACHE-$BG3NX_FAST/models.bin}" # as on the console, which can use the same file; empty: none
 export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}" # errors only
 export MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=1 # it would compile one shader at a time
 [ "${BG3_PIECES:-0}" = 1 ] && export MIMALLOC_ARENA_EAGER_COMMIT=0 MIMALLOC_EAGER_COMMIT=0 MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:-500}"

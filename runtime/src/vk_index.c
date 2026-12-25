@@ -9,6 +9,8 @@
 // Only pipelines for which the order can't matter use the copies: lists of triangles, without blending.
 // BG3_INDEX_ORDER=0 turns all of this off.
 //
+// All of it is kept in a file (order_cache.c): a loaded save has some 650 models to do, which take 10 seconds of a core.
+//
 // Shadow maps get models with fewer triangles (shadow_model.c): half of a frame's triangles went into them, over a million into
 // maps of 256 pixels. That is for pipelines that take nothing but the position from a vertex and are used in a pass that
 // draws a shadow map. Those that cut holes with a texture read its coordinates, too, so they keep their models, and so do
@@ -16,6 +18,7 @@
 // BG3_SHADOW_MODELS=<mm> is how far the surface may move, on average around a vertex; 0 leaves the shadows as they are.
 #include "vk_index.h"
 #include "index_order.h"
+#include "order_cache.h"
 #include "shadow_model.h"
 #include "../../platform/os/os.h"
 #include <math.h>
@@ -400,11 +403,26 @@ static void leave(Indices *x, uint32_t serial, int *state) {
     if (x->serial == serial) __atomic_store_n(state, LEAVE, __ATOMIC_RELEASE); // its copy stays until the buffer goes: it may be in use
     pthread_mutex_unlock(&g_lock);
 }
+enum { ORDER = 1, SHADOW = 2 };
+static OrderKey key_of(const Job *j, int what, uint64_t hash, uint64_t vertices, float error) {
+    uint32_t bits;
+    memcpy(&bits, &error, 4);
+    return (OrderKey){hash ^ (vertices * 0x9e3779b97f4a7c15ull + bits) * (what == SHADOW), (uint64_t)what << 40 | (uint64_t)j->bytes << 32 | j->count};
+}
+static int order_of(const Job *j, const uint8_t *in, uint8_t *out, uint64_t hash, uint32_t *before, uint32_t *after) {
+    const OrderKey key = key_of(j, ORDER, hash, 0, 0);
+    uint32_t size = j->count * (uint32_t)j->bytes;
+    const int known = bg3_order_cache_get(key, out, size, &size, before, after);
+    if (known) return known == ORDER_CACHE_FOUND;
+    const int better = bg3_index_order(in, out, j->count, j->bytes, before, after);
+    if (*before) bg3_order_cache_put(key, out, better ? size : 0, *before, *after); // else it couldn't be worked out
+    return better;
+}
 static void sort_one(Indices *x, uint32_t serial, uint8_t *in, uint8_t *out) {
     uint64_t hash;
     uint32_t before, after;
     Job j;
-    if (!job_of(x, serial, &j) || !read_game(&j, in, &hash) || !bg3_index_order(in, out, j.count, j.bytes, &before, &after)) {
+    if (!job_of(x, serial, &j) || !read_game(&j, in, &hash) || !order_of(&j, in, out, hash, &before, &after)) {
         leave(x, serial, &x->state);
         return;
     }
@@ -447,7 +465,17 @@ static uint32_t shadow_of(const Job *j, uint8_t *in, uint8_t *out, uint64_t *ind
     float *position = malloc((size_t)vertices * 12), least[3] = {INFINITY, INFINITY, INFINITY}, most[3] = {-INFINITY, -INFINITY, -INFINITY};
     uint32_t *index = malloc((size_t)count * 4);
     ShadowModel *m = NULL;
-    if (position && index && read_positions(x, j->serial, low, high, position, hash)) {
+    const float error = shadow_error() / scale;
+    const int read = position && index && read_positions(x, j->serial, low, high, position, hash);
+    OrderKey key = {0};
+    if (read) {
+        key = key_of(j, SHADOW, *indices, *hash, error);
+        uint32_t size;
+        const int known = bg3_order_cache_get(key, out, count * (uint32_t)j->bytes, &size, before, after);
+        if (known) {
+            free(position), free(index);
+            return known == ORDER_CACHE_FOUND ? size / (uint32_t)j->bytes : 0;
+        }
         for (uint32_t i = 0; i < count; i++) {
             index[i] = index_at(in, i, j->bytes) - low;
             for (int k = 0; k < 3; k++) least[k] = fminf(least[k], position[index[i] * 3 + k]), most[k] = fmaxf(most[k], position[index[i] * 3 + k]);
@@ -459,7 +487,7 @@ static uint32_t shadow_of(const Job *j, uint8_t *in, uint8_t *out, uint64_t *ind
     if (m) {
         // Small things keep their shape: no more than a hundredth of their size.
         const float size = sqrtf((most[0] - least[0]) * (most[0] - least[0]) + (most[1] - least[1]) * (most[1] - least[1]) + (most[2] - least[2]) * (most[2] - least[2]));
-        n = bg3_shadow_model_to(m, fminf(shadow_error() / scale, size / 100));
+        n = bg3_shadow_model_to(m, fminf(error, size / 100));
         uint32_t was;
         if (n) {
             if (!bg3_index_order(bg3_shadow_model_index(m), index, n, 4, &was, after)) memcpy(index, bg3_shadow_model_index(m), (size_t)n * 4);
@@ -471,6 +499,7 @@ static uint32_t shadow_of(const Job *j, uint8_t *in, uint8_t *out, uint64_t *ind
             else ((uint16_t *)(void *)out)[i] = (uint16_t)(index[i] + low);
         }
         bg3_shadow_model_free(m);
+        bg3_order_cache_put(key, out, n * (uint32_t)j->bytes, *before, *after);
     }
     free(index);
     return n;
@@ -557,8 +586,8 @@ static void worker(void *unused) {
         pthread_mutex_unlock(&g_lock);
         const uint64_t done = (uint64_t)ready << 40 | (uint64_t)shadows << 20 | left;
         if (done != last_done && now - told > 5000000000ull) {
-            fprintf(stderr, "[index] %u models in a better order (%u left as they are, %u waiting, %u changed): %.2f million vertices instead of %.2f to draw each once; %u for shadows, %.2f instead of %.2f; %llu KiB, %llu ms of work\n",
-                    ready, left, waiting, changed, (double)after / 1e6, (double)before / 1e6, shadows, (double)shadow_after / 1e6, (double)shadow_before / 1e6, (unsigned long long)bytes >> 10, (unsigned long long)(busy / 1000000));
+            fprintf(stderr, "[index] %u models in a better order (%u left as they are, %u waiting, %u changed): %.2f million vertices instead of %.2f to draw each once; %u for shadows, %.2f instead of %.2f; %llu KiB, %llu ms of work; %u of %u were known\n",
+                    ready, left, waiting, changed, (double)after / 1e6, (double)before / 1e6, shadows, (double)shadow_after / 1e6, (double)shadow_before / 1e6, (unsigned long long)bytes >> 10, (unsigned long long)(busy / 1000000), bg3_order_cache_known, bg3_order_cache_asked);
             told = now, last_done = done;
         }
         if (best && best->state == NEW) sort_one(best, serial, in, out);
@@ -581,6 +610,7 @@ static void worker(void *unused) {
                 pthread_mutex_unlock(&g_lock);
             }
         } else if (!again) sweep = 0;
+        if (!best && !shadow && !made) bg3_order_cache_flush();
         // Half of the time is for the game.
         const uint64_t took = os_monotonic_ns() - now;
         busy += took;

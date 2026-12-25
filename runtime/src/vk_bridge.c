@@ -4714,27 +4714,22 @@ static int32_t vk_custom_GetPhysicalDeviceMemoryProperties2(SeCpu *c, void *ctx)
     fn((VkPhysicalDevice)(uintptr_t)SYSV_ARG0(c), props2);
     if (props2) {
         clamp_vk_mem_props(&props2->memoryProperties);
-        /* Clamp VkPhysicalDeviceMemoryBudgetPropertiesEXT with real-time MemAvailable pressure feedback. */
-        VkDeviceSize max_budget = 0;
-        vk_get_vram_caps(NULL, &max_budget);
-        int low_ram = bg3_is_low_ram();
-        uint64_t avail_mb = low_ram ? vk_read_mem_available_mb() : 4096ULL;
-        if (low_ram && avail_mb < 1536ULL) {
-            /* Dynamically tighten reported budget as system MemAvailable drops so BG3 evicts VT/assets cleanly. */
-            uint64_t dyn_mb = (avail_mb > 768ULL) ? (900ULL + ((avail_mb - 768ULL) * 636ULL) / 768ULL) : 900ULL;
-            VkDeviceSize dyn_b = (VkDeviceSize)dyn_mb * 1024ULL * 1024ULL;
-            if (dyn_b < max_budget) max_budget = dyn_b;
-        }
+        /* The budget is the limit, whatever is free at the moment. Once more than the budget is in use, the game's allocator takes no
+         * more blocks and gives every small thing memory of its own, which the console's graphics chip may not cache: Act 3 made
+         * 13,000 of them and drew 55 million triangles a second instead of 600 when this said less as memory ran low. */
+        VkDeviceSize budget = 0;
+        vk_get_vram_caps(NULL, &budget);
         for (VkBaseOutStructure *s = (VkBaseOutStructure *)props2->pNext; s; s = s->pNext) {
-            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) {
-                VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = (VkPhysicalDeviceMemoryBudgetPropertiesEXT *)s;
-                for (uint32_t i = 0; i < VK_MAX_MEMORY_HEAPS; i++) {
-                    if (b->heapBudget[i] > max_budget) b->heapBudget[i] = max_budget;
-                    if (low_ram && avail_mb < 1024ULL && b->heapBudget[i] > 0) {
-                        VkDeviceSize pressure_usage = (b->heapBudget[i] * 92ULL) / 100ULL;
-                        if (b->heapUsage[i] < pressure_usage) b->heapUsage[i] = pressure_usage;
-                    }
+            if (s->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) continue;
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = (VkPhysicalDeviceMemoryBudgetPropertiesEXT *)s;
+            for (uint32_t i = 0; i < props2->memoryProperties.memoryHeapCount; i++) {
+                static VkDeviceSize least = VK_WHOLE_SIZE; /* the driver's own idea of it */
+                if (b->heapBudget[i] < budget && b->heapBudget[i] < least / 2) {
+                    least = b->heapBudget[i];
+                    LOGI("the driver's budget for heap %u is %llu MiB with %llu MiB in use; the game is told %llu", i, (unsigned long long)least >> 20,
+                         (unsigned long long)b->heapUsage[i] >> 20, (unsigned long long)budget >> 20);
                 }
+                b->heapBudget[i] = budget;
             }
         }
     }

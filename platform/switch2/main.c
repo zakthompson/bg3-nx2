@@ -3,7 +3,9 @@
 //
 //   sdmc:/bg3-nx2/game/bin, game/Data   the Linux version of the game
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
+//   sdmc:/bg3-nx2/models.bin            orders of models' triangles that were worked out earlier (order_cache.h)
 //   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
+#include "../os/blocks.h"
 #include "bg3_cpu.h"
 #include "switch2.h"
 #include "../os/pieces.h"
@@ -166,6 +168,7 @@ int main(void) {
     setenv("MIMALLOC_ARENA_RESERVE", "65536", 0);
     setenv("MIMALLOC_PURGE_DELAY", "-1", 0);
     setenv("BG3_SHOT_DIR", logs, 0);
+    setenv("BG3_ORDER_CACHE", ROOT "/models.bin", 0); // made by this program; can be deleted at any time
     setenv("BG3_VK_PROFILE", "2", 0); // for as long as the graphics chip is what holds it back
     setenv("BG3_SHOT_EVERY", "20", 0);
     setenv("BG3_SHOW_FPS", "1", 0); // while we measure
@@ -185,6 +188,13 @@ int main(void) {
         switch2_log_flush();
         show_end(text, "The memory test is done. Nothing else runs in this start.");
         os_exit(0);
+    }
+    // Nearly all memory in one region, before anything else is in the way (platform/os/blocks.h). What stays outside is for all
+    // requests below 16 MiB of our own and the driver's. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
+    const uint64_t left = (getenv("BG3_HEAP_LEFT_MB") ? strtoull(getenv("BG3_HEAP_LEFT_MB"), NULL, 10) : 1536) << 20, chunk = 32 << 20, all = os_free_memory();
+    if (left && all > left + chunk) {
+        const uint64_t size = (all - left) / chunk * chunk - 0x20000;
+        fprintf(stderr, "[mem] one region of %llu MiB: %s\n", (unsigned long long)size >> 20, blocks_reserve(size) ? "refused" : "taken");
     }
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");

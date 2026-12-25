@@ -5,6 +5,8 @@
 // If the folder <file>.shaders exists, every pipeline's shaders go there.
 // If <file>.go isn't empty, every large image and every volume that a pass of the second frame writes is saved after that pass, as
 // <file>.N.raw. If <file>.go holds "indices", the index data of every indexed draw goes to <file>.idx instead (index_draw).
+// If it holds "shadows", every pass of six frames that writes nothing but depth gets a line "depth": where it drew and a hash of what was
+// there afterwards, to see which shadow maps come out the same again.
 // Saving images copies them without regard to their layout, which MoltenVK doesn't mind.
 #include "vk_trace.h"
 #include <pthread.h>
@@ -60,14 +62,14 @@ static struct {
     VkBuffer buf;
     uint8_t *bytes;
     size_t used;
-    int on, n;
-    struct { size_t at, size; uint64_t image; } saved[1024];
+    int on, n, shadows; // shadows: only hashes of depth
+    struct { size_t at, size; uint64_t image; int frame; uint32_t layer, mip; VkRect2D area; } saved[1024];
     PFN_vkCmdPipelineBarrier barrier;
     PFN_vkCmdCopyImageToBuffer copy;
     PFN_vkDeviceWaitIdle idle;
 } g_save;
 enum { SAVE_ROOM = 900 << 20 };
-typedef struct { uint64_t cb, framebuffer, sets[8], drawn[8]; } Recording;
+typedef struct { uint64_t cb, framebuffer, sets[8], drawn[8]; VkRect2D area; } Recording;
 static Recording g_recording[256];
 static Recording *recording(uint64_t cb) {
     for (int i = 0;; i++)
@@ -89,7 +91,37 @@ static void save_image(uint64_t cb, uint64_t image) {
     g_save.saved[g_save.n].at = g_save.used, g_save.saved[g_save.n].size = size, g_save.saved[g_save.n++].image = image;
     g_save.used += (size + 255) & ~(size_t)255;
 }
+static void save_depth(const Recording *r) {
+    const uint64_t *view = entry(entry(r->framebuffer)[0]), format = entry(view[0])[2], w = r->area.extent.width, h = r->area.extent.height;
+    const size_t size = (size_t)w * h * (format == VK_FORMAT_D16_UNORM ? 2 : 4);
+    if (entry(r->framebuffer)[1] || (format != VK_FORMAT_D16_UNORM && format != VK_FORMAT_D32_SFLOAT) || g_save.used + size > SAVE_ROOM || g_save.n == 1024) return;
+    VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+    g_save.barrier((VkCommandBuffer)r->cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b, 0, NULL, 0, NULL);
+    VkBufferImageCopy c = {.bufferOffset = g_save.used, .imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, (uint32_t)view[2], (uint32_t)view[1], 1},
+                           .imageOffset = {r->area.offset.x, r->area.offset.y, 0}, .imageExtent = {(uint32_t)w, (uint32_t)h, 1}};
+    g_save.copy((VkCommandBuffer)r->cb, (VkImage)view[0], VK_IMAGE_LAYOUT_GENERAL, g_save.buf, 1, &c);
+    g_save.saved[g_save.n].at = g_save.used, g_save.saved[g_save.n].size = size, g_save.saved[g_save.n].image = view[0], g_save.saved[g_save.n].area = r->area;
+    g_save.saved[g_save.n].layer = (uint32_t)view[1], g_save.saved[g_save.n].mip = (uint32_t)view[2], g_save.saved[g_save.n++].frame = g_frames;
+    g_save.used += (size + 255) & ~(size_t)255;
+}
+static void write_depth(void) {
+    g_save.idle(g_save.dev);
+    for (int i = 0; i < g_save.n; i++) {
+        uint64_t hash = 14695981039346656037ull, empty = 1;
+        const uint32_t *p = (const uint32_t *)(const void *)(g_save.bytes + g_save.saved[i].at);
+        for (size_t k = 0; k < g_save.saved[i].size / 4; k++) hash = (hash ^ p[k]) * 1099511628211ull, hash ^= hash >> 29, empty &= p[k] == p[0];
+        const VkRect2D a = g_save.saved[i].area;
+        fprintf(g_out, "depth %d " X " layer %u mip %u at %d,%d size %ux%u hash %016llx%s\n", g_save.saved[i].frame, H(g_save.saved[i].image), g_save.saved[i].layer, g_save.saved[i].mip,
+                a.offset.x, a.offset.y, a.extent.width, a.extent.height, (unsigned long long)hash, empty ? " empty" : "");
+    }
+    fprintf(stderr, "[vk] trace: %d shadow maps\n", g_save.n);
+    g_save.on = 0;
+}
 static void write_saved(void) {
+    if (g_save.shadows) {
+        write_depth();
+        return;
+    }
     g_save.idle(g_save.dev);
     for (int i = 0; i < g_save.n; i++) {
         char path[1100];
@@ -255,7 +287,8 @@ static void made(int id, const uint64_t *a) {
         break;
     case T_vkCreateImageView: {
         const VkImageViewCreateInfo *v = P(VkImageViewCreateInfo, a[1]);
-        *entry(handle(a[3])) = H(v->image);
+        uint64_t *e = entry(handle(a[3]));
+        e[0] = H(v->image), e[1] = v->subresourceRange.baseArrayLayer, e[2] = v->subresourceRange.baseMipLevel;
         fprintf(g_out, "view " X " " X " format %d aspect %x mip %u+%u layer %u+%u\n", H(handle(a[3])), H(v->image), v->format, v->subresourceRange.aspectMask,
                 v->subresourceRange.baseMipLevel, v->subresourceRange.levelCount, v->subresourceRange.baseArrayLayer, v->subresourceRange.layerCount);
         break;
@@ -397,6 +430,7 @@ void vk_trace_present(void) {
         if (f && !fgets(what, sizeof what, f)) what[0] = 0;
         const int indices = !strncmp(what, "indices", 7);
         g_save.on = what[0] && !indices && g_save.dev;
+        g_save.shadows = !strncmp(what, "shadows", 7);
         if (indices) {
             char path[1100];
             snprintf(path, sizeof path, "%.*s.idx", (int)strlen(g_go) - 3, g_go);
@@ -409,7 +443,7 @@ void vk_trace_present(void) {
         memset(g_recording, 0, sizeof g_recording);
         if (f) fclose(f);
         remove(g_go);
-        g_frames = 3;
+        g_frames = g_save.shadows ? 6 : 3;
         fputs("start\n", g_out);
     }
     fflush(g_out);
@@ -417,7 +451,11 @@ void vk_trace_present(void) {
 }
 static void save_written(int id, const uint64_t *a) {
     Recording *r = recording(a[0]);
-    if (id == T_vkCmdBeginRenderPass) r->framebuffer = H(P(VkRenderPassBeginInfo, a[1])->framebuffer);
+    if (id == T_vkCmdBeginRenderPass) r->framebuffer = H(P(VkRenderPassBeginInfo, a[1])->framebuffer), r->area = P(VkRenderPassBeginInfo, a[1])->renderArea;
+    if (g_save.shadows) {
+        if (id == T_vkCmdEndRenderPass && r->framebuffer) save_depth(r);
+        return;
+    }
     if (id == T_vkCmdBindDescriptorSets && a[1] == 1)
         for (uint32_t i = 0; i < (uint32_t)a[4]; i++) r->sets[((uint32_t)a[3] + i) & 7] = P(uint64_t, a[5])[i];
     if (id == T_vkCmdEndRenderPass && r->framebuffer)
@@ -448,7 +486,7 @@ static int32_t traced(SeCpu *c, void *ctx) {
     called(t->id, a);
     pthread_mutex_unlock(&g_lock);
     uint64_t r = t->fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
-    if (g_save.on && g_frames == 2 && t->id >= T_vkCmdExecuteCommands) {
+    if (g_save.on && (g_frames == 2 || (g_save.shadows && g_frames)) && t->id >= T_vkCmdExecuteCommands) {
         pthread_mutex_lock(&g_lock);
         save_written(t->id, a);
         pthread_mutex_unlock(&g_lock);

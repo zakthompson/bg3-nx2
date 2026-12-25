@@ -8,9 +8,9 @@
 
 int main(void) {
     Start s[STARTS_MAX];
-    assert(starts_read("platform/switch2/settings/starts.txt", s) == 10);
-    assert(!strcmp(s[0].title, "1. Act 3") && !strcmp(s[9].title, "Main menu") && !*s[9].settings);
-    starts_use(&s[9]);
+    assert(starts_read("platform/switch2/settings/starts.txt", s) == 8);
+    assert(!strcmp(s[0].title, "1. Act 3") && !strcmp(s[7].title, "Main menu") && !*s[7].settings);
+    starts_use(&s[7]);
     assert(!getenv("BG3_ARGS") && !getenv("BG3_FPS_CAP"));
     starts_use(&s[1]); // the longest: nothing may be cut off
     assert(!strcmp(getenv("BG3_USER"), "act3") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3"));

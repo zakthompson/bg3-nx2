@@ -14,6 +14,7 @@
 extern volatile uint64_t bg3_frames_presented, bg3_world_frames;
 void bg3_list_threads(void);
 uint64_t bg3_graphics_memory(void);
+void switch2_heap_report(char *out, size_t room);
 
 static u32 mhz(PcvModuleId what) {
     static int ready;
@@ -69,11 +70,14 @@ static void monitor(void *unused) {
         fprintf(stderr, "[monitor] %.0f s: %.1f fps, %llu MiB free, cores busy:%s; CPU %u, GPU %u, memory %u MHz; %s\n", (double)now / 1e9,
                 (double)(shown - frames) / seconds, (unsigned long long)os_free_memory() >> 20, busy, mhz(PcvModuleId_CpuBus),
                 mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld");
-        // Pieces and pages are cut from blocks. What is left over is the driver's, the heap's gaps and our own.
-        const size_t taken = os_total_memory() - os_free_memory(), blocks = blocks_taken(), graphics = bg3_graphics_memory(), cache = archive_cache_taken();
-        fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu blocks (pieces %zu of %zu of addresses, small pages %zu) + %zu graphics + %zu archives + %zd others\n",
-                taken >> 20, blocks >> 20, pieces_taken() >> 20, pieces_reserved() >> 20, pages_taken() >> 20, graphics >> 20, cache >> 20,
-                ((ssize_t)taken - (ssize_t)(blocks + graphics + cache)) / (1 << 20));
+        // Pieces, pages, the game's image and all requests of 16 MiB and more are cut from blocks; the rest is in the console's heap.
+        const size_t taken = os_total_memory() - os_free_memory(), region = blocks_taken(), blocks = region - blocks_unused(), cache = archive_cache_taken();
+        fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu of %zu in blocks (pieces %zu of %zu of addresses, small pages %zu) + %zu archives + %zd others; graphics %zu\n",
+                taken >> 20, blocks >> 20, region >> 20, pieces_taken() >> 20, pieces_reserved() >> 20, pages_taken() >> 20, cache >> 20,
+                ((ssize_t)taken - (ssize_t)(blocks + cache)) / (1 << 20), (size_t)bg3_graphics_memory() >> 20);
+        static char heap[700];
+        switch2_heap_report(heap, sizeof heap);
+        fprintf(stderr, "[monitor] heap: %s\n", heap);
         char files[256];
         archive_report(files, sizeof files);
         fprintf(stderr, "[monitor] %s\n", files);

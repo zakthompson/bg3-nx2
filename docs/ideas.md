@@ -104,7 +104,7 @@ of that announced by the game's allocator.
 
 1726 MiB lie in units of 64 KiB of which nothing was used; those pack to 31% (every eighth tried), so about 1.1 GB could be saved. While walking into new
 streets 10,000 such units were used for the first time within 45 s, 14 MiB per second. Fetching them back would cost this much
-unpacking plus a fault each, and the console's price for a fault is what the memory test is to tell. The two maps alone are the
+unpacking plus a fault each, if the console let the program handle faults at all, which it doesn't. The two maps alone are the
 simplest first step: 259 of their 368 MiB weren't used in units of 64 KiB and pack to 16 MiB, so about 240 MiB saved for about 1000
 fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would go.
 
@@ -112,7 +112,9 @@ fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would g
 |---|---|---|
 | A cache for streamed textures of 384 instead of 640 MiB (`BG3_TILE_CACHE_MB`) | 263 MiB wherever textures aren't at their lowest (measured: logs 28 and 29) | built, default on the console. The game means to choose by the size of the graphics memory, but takes the console's chip for an integrated one and then counts only heaps that aren't the chip's own. There are none, so it assumes 4096 MiB and takes 640 |
 | Smaller still | 256 MiB more with 128 MiB | on the Mac in Act 3 (lowest textures, one short walk) 128 looks the same as 384 and doesn't upload more: 3350 and 3354 million texels since the start. Not a default before a longer look |
-| Take what hasn't been used for long out of memory: packed with LZ4, or on the card | see below; the largest there is | needs a program that goes on after a fault; the console's memory test (start 8) now tries that |
+| Take what hasn't been used for long out of memory: packed with LZ4, or on the card | see below; the largest there is | not possible unnoticed: the console doesn't pass faults on to the program (log 37). What is left is to do it where the game's functions for one kind of data are known, such as the two maps |
+| Nearly all memory in one region, small requests from its beginning and large ones from its end (`blocks.h`) | in Act 3 700 MiB were free but in pieces too small for the graphics driver; against the console's allocator on the Mac 6 instead of 1 more blocks of 64 MiB fit | built, default on the console |
+| Say the same graphics budget whatever is free | 28,816 blocks become 290 when memory is low (Mac); on the console the graphics chip can cache them again: 55 against 600 million triangles per second | built |
 | Graphics memory in blocks of 64 instead of 256 MiB (`BG3_VK_BLOCK_MB`) | with the smaller texture cache 452 MiB on the Nautiloid: 1728 to 1276 MiB (measured on the Mac) | built, default on the console. The game's allocator (VMA) asks for half when a block is refused, so nothing in the game is changed. Empty now: 54 instead of 203 MiB |
 | The usual limit for graphics memory in Act 3, instead of 2048 MiB | none in memory (2012 and 2002 MiB), but 290 instead of 12,186 allocations; only large ones can be cached by the console's graphics chip | built: starts 1 and 2 have the usual limit again. The lower one only drove the game over its budget, where every little thing gets memory of its own |
 | Let images that aren't needed at the same time share memory | none | the game does so already: 52 MiB of images in a block of 32 |
@@ -122,7 +124,8 @@ fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would g
 | Idea | Gain | State |
 |---|---|---|
 | Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | built; on a quiet Mac no difference (27.96 and 27.92 ms, no long frames either way), so only the console can tell |
-| Send uploads along with the picture (branch `merge-uploads`) | on the console 319 of 417 long frames contain a wait of over 10 ms for another thread's submission (logs 28, 31, 32) | built, start 7 on the console |
+| Send uploads along with the picture (`BG3_MERGE_UPLOADS`) | none: 32.3 against 30.7 ms on average on the console, as many long frames (log 36, two turns each) | tried, off |
+| Keep the better orders of models in a file (`order_cache.c`) | 10 s of a core after each loading; our thread was among the four busiest in a fifth to a third of the long frames (logs 35, 36) | built |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
 | One queue for everything (`vk_one_queue.c`) | none: 2.4% of frames over 45 ms, against 0.9 to 1.4% | tried; reconsider with the wait above |
 | Pool scene: find out what the threads compute | up to 28 ms in 17 frames | profiler written (`BG3_PROFILE`), not run on the console yet |

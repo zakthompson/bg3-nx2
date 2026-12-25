@@ -24,8 +24,16 @@ static void console_free(void *p);
 #undef free
 #define __real_malloc(n) R->malloc(n)
 #define __real_free(p) console_free(p)
+#define __real_calloc(n, size) R->malloc((n) * (size)) // as good for this
+#define __real_memalign(align, size) R->memalign(align, size)
+#define __real_heapGetFreeSize() ((size_t)R->unused())
 #define __real_realloc(p, n) ((void)(n), (void *)NULL) // not tested with others' memory
-#define __real_malloc_usable_size(p) ((void)(p), (size_t)0)
+static struct { void *at; size_t size; } g_known[4]; // the console's own malloc_usable_size isn't among the exported ones
+static size_t known_size(void *p) {
+    for (int i = 0; i < 4; i++) if (p && g_known[i].at == p) return g_known[i].size;
+    return 0;
+}
+#define __real_malloc_usable_size(p) known_size(p)
 #include "../platform/switch2/big_malloc.c"
 static void console_free(void *p) { // the map of a region comes from calloc, which is this Mac's
     if ((uintptr_t)p >= 0x800000000 && (uintptr_t)p < 0x800000000 + (8992ull << 20)) R->free(p);
@@ -45,39 +53,60 @@ enum { ASKED = sizeof asked / sizeof *asked, SMALL = 98, FAIL = 1 }; // SMALL: c
 #define CHECK(x) do { if (!(x)) { printf("failed: %s, with %llu MiB free\n", #x, R->unused() >> 20); return FAIL; } } while (0)
 static void put(const char *s) { fputs(s, stderr); }
 
-// Act 3 as far as its log goes, in turns: the game's memory in pieces, the driver's segments, the rest in small requests.
-// The driver takes a plain malloc of 16 MiB + 64 KiB (native_owner_take_room in libouncevk.a).
-static int act3(int plain) {
-    enum { PIECES = 2250, SEGMENTS = 85, SMALLS = 4000, MORE = 45 };
+// Act 3 as far as its log goes, in turns: the game's memory in pieces, graphics memory, the rest in small requests.
+// The driver takes a plain malloc of 64 KiB more than it needs, and 16 MiB for whatever is small (native_owner_take_room in
+// libouncevk.a). What is left has to do for more blocks of 64 MiB, which is what the game asks for.
+enum How { PLAIN, REGIONS, ONE };
+static int act3(enum How how) {
+    enum { PIECES = 2260, LARGE_ONES = 33, SEGMENTS = 30, SMALLS = 4000, MOST = LARGE_ONES + SEGMENTS };
+    static const uint8_t large[] = {32, 32, 88, 64, 64, 64, 64, 64, 64, 64, 64}; // MiB, and one image of 399
+    static struct { uint8_t *at; size_t size; } g[MOST];
+    static void *piece[PIECES];
+    if (how == ONE) CHECK(!blocks_reserve(((R->unused() - ((size_t)1536 << 20)) & ~(size_t)0x1ffffff) - 0x20000));
     CHECK(blocks_alloc(126 << 20, 2 << 20) && blocks_alloc(296 << 20, 2 << 20));
     for (int i = 0; i < 160; i++) CHECK(R->malloc(1 << 20)); // archive_cache.c
-    static uint8_t *segment[SEGMENTS];
+#define TAKE(size) (how == PLAIN ? R->malloc(size) : __wrap_malloc(size))
     for (int i = 0, s = 0, k = 0; i < PIECES; i++) {
-        CHECK(blocks_alloc(2 << 20, 2 << 20));
-        for (; s * PIECES < i * SEGMENTS; s++) {
-            CHECK(segment[s] = plain ? R->malloc((16 << 20) + 0x10000) : __wrap_malloc((16 << 20) + 0x10000));
-            segment[s][0] = segment[s][16 << 20] = (uint8_t)s;
+        CHECK(piece[i] = blocks_alloc(2 << 20, 2 << 20));
+        if (i % 7 == 3) blocks_free(piece[i - 2], 2 << 20), piece[i - 2] = blocks_alloc(2 << 20, 2 << 20);
+        for (; s * PIECES < i * MOST; s++) {
+            g[s].size = ((s % 2 || s / 2 >= LARGE_ONES ? 16 : s == 8 ? 399 : s < 24 ? large[s / 2 % 11] : 32) << 20) + (size_t)0x10000;
+            CHECK(g[s].at = TAKE(g[s].size));
+            g[s].at[0] = g[s].at[g[s].size - 1] = (uint8_t)s;
         }
         for (; k * PIECES < i * SMALLS; k++) CHECK(R->malloc((size_t)(k * 37 % 500 + 1) << 10));
     }
-    for (int s = 0; s < SEGMENTS; s++) CHECK(segment[s][0] == (uint8_t)s && segment[s][16 << 20] == (uint8_t)s);
-    const size_t left = R->unused();
+    for (int s = 0; s < MOST; s++) CHECK(!g[s].at || (g[s].at[0] == (uint8_t)s && g[s].at[g[s].size - 1] == (uint8_t)s));
+    const size_t left = R->unused() + (how == PLAIN ? 0 : blocks_unused()), block = (64 << 20) + 0x10000;
     static void *extra[BIG_COUNT];
     int more = 0;
-    while (more < BIG_COUNT && (extra[more] = plain ? R->malloc((16 << 20) + 0x10000) : __wrap_malloc((16 << 20) + 0x10000))) more++;
-    printf("%d more segments of 16 MiB in the last %zu MiB\n", more, left >> 20);
-    if (plain) return 0; // for comparison only
-    CHECK(more >= MORE);
+    while (more < BIG_COUNT && (extra[more] = TAKE(block))) more++;
+    printf("%d more blocks of 64 MiB in the last %zu MiB\n", more, left >> 20);
+    if (how != ONE) return 0; // for comparison only
+    CHECK(more >= 5);
     for (int i = 0; i < more; i++) __wrap_free(extra[i]);
-    CHECK(__wrap_malloc_usable_size(segment[1]) == (16 << 20) + 0x10000 && !__wrap_malloc_usable_size(segment[1] + 0x10000));
-    uint8_t *moved = __wrap_realloc(segment[1], 20 << 20);
-    CHECK(moved && moved[0] == 1 && moved[16 << 20] == 1);
-    const size_t before = blocks_taken();
-    __wrap_free(moved);
-    for (int s = 0; s < SEGMENTS; s++) if (s != 1) __wrap_free(segment[s]);
-    CHECK(!g_bigs && blocks_taken() <= before);
-    for (int s = 0; s < SEGMENTS; s++) CHECK(segment[s] = __wrap_malloc((16 << 20) + 0x10000)); // the room is usable again
-    printf("ok; Act 3 fits, with %d more segments of the driver's in the last %zu MiB\n", more, left >> 20);
+    CHECK(__wrap_malloc_usable_size(g[1].at) == g[1].size && !__wrap_malloc_usable_size(g[1].at + 0x10000));
+    CHECK(g[1].at = __wrap_realloc(g[1].at, 20 << 20));
+    CHECK(g[1].at[0] == 1);
+    g[1].size = 20 << 20;
+    const size_t before = blocks_unused();
+    for (int s = 0; s < MOST; s++) if (g[s].at) __wrap_free(g[s].at);
+    CHECK(!g_bigs && !g_big_sum && blocks_unused() > before);
+    for (int s = 0; s < MOST; s++) if (g[s].at) CHECK(g[s].at = __wrap_malloc(g[s].size)); // the room is usable again
+    // Counting: what was asked for is in the list, and what was given back isn't. The sizes are known afterwards only, so by hand.
+    char text[700];
+    void *own = R->malloc(5 << 20), *other = R->malloc(100 << 10), *big = __wrap_calloc(1 << 10, 17 << 10);
+    CHECK(own && other && big && !((uint8_t *)big)[(17 << 20) - 1] && g_bigs == MOST + 1);
+    g_known[0].at = own, g_known[0].size = 5 << 20, g_known[1].at = other, g_known[1].size = 100 << 10;
+    count(own, (void *)act3, 1), count(other, (void *)act3, 1);
+    CHECK(g_class_bytes[5] == 5 << 20 && g_class_count[3] == 1);
+    switch2_heap_report(text, sizeof text);
+    CHECK(strstr(text, ": 5 MiB in 2,"));
+    __wrap_free(own), __wrap_free(other), __wrap_free(big);
+    CHECK(!g_class_bytes[5] && !g_class_count[5] && !g_class_bytes[3] && !g_class_count[3] && g_bigs == MOST);
+    switch2_heap_report(text, sizeof text);
+    CHECK(!strstr(text, "MiB in 2,"));
+    printf("ok; Act 3 fits, with %d more blocks of 64 MiB in the last %zu MiB\n", more, left >> 20);
     return 0;
 }
 
@@ -91,7 +120,7 @@ int main(int argc, char **argv) {
     R = (void *)p;
     R->start(put, heap, 8992ull << 20);
 
-    if (argc > 2) return act3(!strcmp(argv[2], "plain"));
+    if (argc > 2) return act3(!strcmp(argv[2], "plain") ? PLAIN : !strcmp(argv[2], "regions") ? REGIONS : ONE);
     size_t before = R->unused(), sum = 0;
     CHECK(!R->memalign(2 << 20, 126 << 20)); // why blocks.c exists. If this works one day, it may be superfluous
     CHECK(blocks_alloc(126 << 20, 2 << 20)); // the game's image
