@@ -10,4 +10,5 @@
 9. Act 3, without dynamic crowds | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0
 10. Act 3, dynamic crowds in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=1 | BG3_SET=7d9df98>1427=b0 | BG3_AB=set:30
 11. Only measures memory, 10 seconds | BG3_PIECES=1 | BG3_PAGE_TEST=1
+12. Act 3, fewer ticks of the server in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_SERVER_US=150000 | BG3_AB=server:30 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 Main menu
