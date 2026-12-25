@@ -226,6 +226,11 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   35 ms 13% instead of 99%. The system allows it (`clkrstSetClockRate`), and the rate was back at 998 MHz after each turn, before the game quit.
   Calculated from it: about 29 of the 42 ms shrink with the processor's clock and 13 don't. Not measured: handheld mode, heat, power, walking.
 
+- Fewer ticks of the server (log 51, start 12, normal clocks, standing, four turns of 30 s each): 6.6 instead of 11.4 ticks per second, 40.2 ms per
+  frame instead of 42.6; over 45 ms 13% instead of 23%. ServerWorker computes 30 ms per frame instead of 42, GameThread 30 to 31 instead of
+  33 to 35. Not looked at yet: how much later people react. Log 50 was the same start with a setting that the program refused (more than
+  100 ms), so both sides were the same: 41.7 and 42.1 ms. Differences of half a millisecond mean nothing in such a comparison.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
