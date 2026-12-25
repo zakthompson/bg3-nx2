@@ -248,6 +248,13 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   It runs again within 0.03 ms of being woken. While walking: 48 to 51 ms, of which it computes 34 to 37 and waits 10 to 11, again mostly there.
   Start 7 (the old test of memory regions, long decided) now measures the thread `main` in the same way.
 
+- What the drawing thread `main` waits for (log 55, start 7, the same settings): of 37 to 38 ms per frame it computes 10 and waits 26. 16 of them
+  (`1425fee28`) are for GameThread, which sets that event after the main part of its loop (`142d1b66f`); about 10 are for the worker threads'
+  jobs of the drawing (`142491e2b`, `142491c25`); the graphics chip, submitting and presenting take 0.5 together. So the two take turns: GameThread
+  does its main part, only then the drawing starts, and GameThread goes on when the job group `147d209a0` is done, 7 ms later. Hence a frame is
+  GameThread's 28 ms and small waits plus those 7, and saving time in either of the two shortens it. That GameThread mostly waits doesn't mean that
+  its own work doesn't count.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
