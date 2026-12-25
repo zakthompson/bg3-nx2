@@ -32,6 +32,8 @@ __attribute__((noreturn)) void os_thread_exit(void);
 void os_thread_name(const char *name); // the calling thread
 void *os_thread_self(void); // for the next one; NULL if it can't name other threads
 void os_thread_name_other(void *thread, const char *name); // does nothing if it has ended
+// The threads that computed most since the last call, for a line in the log; with NULL it only starts anew.
+void os_thread_times(char *text, size_t size);
 void os_yield(void);
 void os_sleep_ns(uint64_t ns);
 static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }

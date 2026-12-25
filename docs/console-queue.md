@@ -93,13 +93,20 @@ the console: 1.7 to 3.2 ms per frame. The log has a line `[index]` with how many
 Also since: when the system has put something at the address that the game needs, about 6 % of the starts by the layout rules, the game
 goes to another place instead of failing (`move_code.c`). The log lists the regions of each start.
 
-What to do now, four starts in handheld mode:
+The thirteenth to sixteenth (logs 13 to 16): all four starts get into the game, the inventory stays, and the moved game runs.
 
-1. **1. Last save**: walk around for two minutes, turning the camera; open the inventory for ten seconds and look at the character.
-   FPS and MAX, standing, walking and in the inventory?
-2. **2. Last save, held at 30 frames**: the same for a minute. Does it feel smoother than the first?
-3. **3. Last save, models in the original order**: stand still for half a minute where the save begins. Only for comparison.
-4. **4. Last save, game code moved in memory**: only whether it gets into the game, then half a minute of walking.
+- For the first half minute only 17 frames per second, in the fourth start all the time. The system's mode for loading was still on, in
+  which the graphics chip runs at 306 instead of 561 MHz: it ended only after 15 s with little reading. Now it ends when the world
+  is drawn, and comes back when that is gone for 2 s while much is read. So the fourth start says nothing against moving the game.
+- Models in a better order: 31.9 instead of 34.0 ms, standing where the save begins.
+- Zoomed out to the view from above: 23 ms with 4 million triangles, instead of 32 ms with 11.6.
+- Moving still gives frames of 50 to 100 ms. `LONG frame` now also has the wait for the graphics chip and the busiest threads.
+
+What to do now, three starts in handheld mode:
+
+1. **1. Last save**: stand still for half a minute, then walk around for two minutes. FPS from the first moment on?
+2. **2. Last save, held at 30 frames**: walk around for a minute.
+3. **3. Last save, game code moved in memory**: walk around for half a minute. As fast as the first?
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.
 

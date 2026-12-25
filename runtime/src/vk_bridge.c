@@ -38,6 +38,8 @@
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
 #endif
 volatile uint64_t bg3_frames_presented;
+volatile uint64_t bg3_world_frames; /* those with the world in them, not only a loading screen or a film */
+static uint32_t g_world_drawn;
 #ifndef __ANDROID__
 void vk_cache_init(PFN_vkGetPipelineCacheData get);
 int32_t vk_cache_create(SeCpu *c, void *host_fn);
@@ -180,9 +182,6 @@ DEF_VK_DIR4(vkCmdDispatch)
 DEF_VK_DIR4(vkCmdBeginQuery)
 DEF_VK_DIR4(vkCmdResetQueryPool)
 DEF_VK_DIR4(vkCmdWriteTimestamp)
-DEF_VK_DIR4(vkQueueSubmit)
-DEF_VK_DIR4(vkQueueSubmit2)
-DEF_VK_DIR4(vkQueueSubmit2KHR)
 DEF_VK_DIR5(vkCmdDraw)
 DEF_VK_DIR5(vkCmdDrawIndirect)
 DEF_VK_DIR5(vkCmdDrawIndexedIndirect)
@@ -194,13 +193,29 @@ static uint64_t vk_now_ns(void);
 static uint64_t g_vk_acq_acc_ns = 0;
 static uint64_t g_vk_fence_acc_ns = 0;
 static uint32_t g_made_images, g_made_pipes, g_made_memory; /* since the last frame: for the line about a long one */
-static uint64_t g_memory_ns, g_pipes_ns;
+static uint64_t g_memory_ns, g_pipes_ns, g_semaphore_ns, g_submit_ns;
 int g_bg3_present_tid = 0;
 uint64_t g_bg3_present_sleep_ns = 0;
 uint64_t g_bg3_yield_cnt = 0;
 uint64_t g_bg3_futex_cnt = 0;
 
 DEF_VK_DIR5(vkUpdateDescriptorSets)
+static VkFn3 g_vkd_vkWaitSemaphoresKHR = NULL; /* how the game waits for the graphics chip */
+static int32_t vk_dir_vkWaitSemaphoresKHR(SeCpu *c) {
+    uint64_t t0 = vk_now_ns();
+    uint64_t r = g_vkd_vkWaitSemaphoresKHR(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c));
+    __atomic_fetch_add(&g_semaphore_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    return sysv_ret(c, r);
+}
+static VkFn4 g_vkd_submit[2]; /* vkQueueSubmit and vkQueueSubmit2KHR */
+static int32_t vk_timed_submit(SeCpu *c, int which) {
+    uint64_t t0 = vk_now_ns();
+    uint64_t r = g_vkd_submit[which](SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c));
+    __atomic_fetch_add(&g_submit_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
+    return sysv_ret(c, r);
+}
+static int32_t vk_timed_submit1(SeCpu *c) { return vk_timed_submit(c, 0); }
+static int32_t vk_timed_submit2(SeCpu *c) { return vk_timed_submit(c, 1); }
 static VkFn5 g_vkd_vkWaitForFences = NULL;
 static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
@@ -2921,6 +2936,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     uint32_t df = rpi->depth_idx < att_cnt ? rpi->fmts[rpi->depth_idx] : 0;
     uint64_t fidx = __atomic_load_n(&g_frame_idx, __ATOMIC_RELAXED);
 
+    if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (vk_hide_world()) {
         if (att_cnt == 6 && h > w) preview_drawn(fidx);
         /* The page itself has the same depth format on the console, but another colour format (37). */
@@ -4731,6 +4747,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
 
     bg3_frames_presented = ++frames;
+    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++;
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);
@@ -4782,9 +4799,12 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             uint32_t images = __atomic_exchange_n(&g_made_images, 0, __ATOMIC_RELAXED), pipes = __atomic_exchange_n(&g_made_pipes, 0, __ATOMIC_RELAXED);
             uint32_t memory = __atomic_exchange_n(&g_made_memory, 0, __ATOMIC_RELAXED);
             uint64_t memory_ns = __atomic_exchange_n(&g_memory_ns, 0, __ATOMIC_RELAXED), pipes_ns = __atomic_exchange_n(&g_pipes_ns, 0, __ATOMIC_RELAXED);
+            uint64_t semaphore_ns = __atomic_exchange_n(&g_semaphore_ns, 0, __ATOMIC_RELAXED), submit_ns = __atomic_exchange_n(&g_submit_ns, 0, __ATOMIC_RELAXED);
+            char threads[200] = "";
+            os_thread_times(dt_ms > 45 ? threads : NULL, sizeof threads);
             if (dt_ms > 45)
-                LOGI("LONG frame %llu: %.1f ms; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
-                     (unsigned long long)frames, dt_ms, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
+                LOGI("LONG frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
+                     (unsigned long long)frames, dt_ms, (double)semaphore_ns / 1e6, (double)submit_ns / 1e6, threads, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
                      (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6);
             acq0 = acq, fence0 = fence;
         }
@@ -5061,9 +5081,19 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     TRY_REG_VK_DIR(4, vkCmdBeginQuery)
     TRY_REG_VK_DIR(4, vkCmdResetQueryPool)
     TRY_REG_VK_DIR(4, vkCmdWriteTimestamp)
-    TRY_REG_VK_DIR(4, vkQueueSubmit)
-    TRY_REG_VK_DIR(4, vkQueueSubmit2)
-    TRY_REG_VK_DIR(4, vkQueueSubmit2KHR)
+    if (strcmp(name, "vkWaitSemaphoresKHR") == 0 || strcmp(name, "vkWaitSemaphores") == 0) {
+        g_vkd_vkWaitSemaphoresKHR = (VkFn3)host_fn;
+        va = bg3_register_trampoline(tname, vk_dir_vkWaitSemaphoresKHR);
+        w64_jit_register_direct(va, (const void *)vk_dir_vkWaitSemaphoresKHR);
+    } else if (strcmp(name, "vkQueueSubmit") == 0) {
+        g_vkd_submit[0] = (VkFn4)host_fn;
+        va = bg3_register_trampoline(tname, vk_timed_submit1);
+        w64_jit_register_direct(va, (const void *)vk_timed_submit1);
+    } else if (strcmp(name, "vkQueueSubmit2") == 0 || strcmp(name, "vkQueueSubmit2KHR") == 0) {
+        g_vkd_submit[1] = (VkFn4)host_fn;
+        va = bg3_register_trampoline(tname, vk_timed_submit2);
+        w64_jit_register_direct(va, (const void *)vk_timed_submit2);
+    } else
     TRY_REG_VK_DIR(5, vkCmdDraw)
     TRY_REG_VK_DIR(5, vkCmdDrawIndirect)
     TRY_REG_VK_DIR(5, vkCmdDrawIndexedIndirect)
