@@ -286,6 +286,10 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Culling sixteen boxes at a time (`BG3_QUICK_BOXES=1`), in turns, with all other savings and `BG3_TREE_RATE=4` on, otherwise as before (log 64):
   30.7 instead of 31.9 ms per frame. The function itself takes 1.75 instead of 3.1 ms, added up over all threads. Pictures look the same, also
   while walking. Whole runs differ by about 1 ms from each other, so only the difference within a run counts.
+- Times of the game's systems (`BG3_SYSTEMS=1`, start 15, all savings on, docked, normal clocks, log 65). Standing, GameThread's part takes about
+  17.3 ms with the measuring, 14.8 of it the update. The largest systems on the longest way: cloth 1.7 (GameThread waits for its jobs), `UISystem`
+  1.65, `CharacterManager` 1.1 to 1.4, `VisualStreamSystem` 0.9, `TimelineSystem` 0.75, `TransformSystem` 0.6, `MSIdleSystem` 0.55. In other
+  stretches, walking among them, the part takes 18 to 23 ms, and cloth 2.1 to 3.5. About 260 small systems add another 3 ms.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
