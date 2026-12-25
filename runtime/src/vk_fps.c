@@ -1,6 +1,7 @@
 // Draws the frame rate and the longest recent frame in the top left corner of what the game presents (BG3_SHOW_FPS=1), as
 // "29.8 FPS  MAX 41 MS": frames per second over the last second, and the longest time between two frames in the last three.
 // The letters are rectangles filled by vkCmdClearAttachments, so this needs no shaders, textures or memory.
+#include "vk_queue.h"
 #include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
@@ -206,7 +207,10 @@ const VkSemaphore *bg3_fps_present(VkQueue queue, const VkPresentInfoKHR *pi) {
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = pi->waitSemaphoreCount, .pWaitSemaphores = pi->pWaitSemaphores,
                        .pWaitDstStageMask = stages, .commandBufferCount = 1, .pCommandBuffers = &g.image[i].cb, .signalSemaphoreCount = 1,
                        .pSignalSemaphores = &g.image[i].done};
-    if (g.submit(queue, 1, &si, g.image[i].fence)) return NULL;
+    bg3_vk_queue_lock();
+    const VkResult sent = g.submit(queue, 1, &si, g.image[i].fence);
+    bg3_vk_queue_unlock();
+    if (sent) return NULL;
     g.image[i].busy = 1;
     return &g.image[i].done;
 }

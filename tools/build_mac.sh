@@ -9,7 +9,7 @@ out="$BG3NX_FAST/build/mac"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-apple-darwin >&2
 sources=(platform/mac/{main,os_mac,files_mac,vulkan_mac,devices_mac}.c platform/os/{sync,fds,linux_misc,stdio,archive_cache,first_settings,events,pad,place}.c
-  runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,move_code,tweaks,spv_index,index_order,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_fps,vk_slow,vk_cache,vk_trace,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
+  runtime/src/{elf_loader,sysv_dispatch,threads,nxi_load,move_code,tweaks,spv_index,index_order,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_fps,vk_queue,vk_slow,vk_cache,vk_trace,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
 objects=()
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"

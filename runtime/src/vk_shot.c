@@ -3,6 +3,7 @@
 //
 // bg3_shot_film() films the next four seconds, to see how something moves: 40 pictures of half the size, side by side in one
 // file, film-N.bmp. They stay in memory until the last one, because the console's card is too slow for them. pad.c calls it.
+#include "vk_queue.h"
 #include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
 #include "../../platform/os/os.h"
@@ -200,7 +201,10 @@ const VkSemaphore *bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi) {
                        .pWaitDstStageMask = stages, .commandBufferCount = 1, .pCommandBuffers = &g.cb,
                        .signalSemaphoreCount = 1, .pSignalSemaphores = &g.copied};
     g.reset(g.dev, 1, &g.fence);
-    if (g.submit(queue, 1, &si, g.fence)) return NULL;
+    bg3_vk_queue_lock();
+    const VkResult sent = g.submit(queue, 1, &si, g.fence);
+    bg3_vk_queue_unlock();
+    if (sent) return NULL;
     __atomic_store_n(&g_writing, 1, __ATOMIC_RELEASE);
     if (os_thread_start(save, NULL, 0x10000)) save(NULL);
     return &g.copied;

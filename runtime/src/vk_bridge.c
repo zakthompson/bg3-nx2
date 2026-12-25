@@ -34,6 +34,7 @@
 #include "../../platform/os/vulkan.h"
 #include "vk_trace.h"
 #include "vk_index.h"
+#include "vk_queue.h"
 #include "vk_slow.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -4424,6 +4425,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
         g_screen.format = ci.imageFormat;
         if (!images || images(dev, *out_sc, &g_screen.n, g_screen.images) < 0) g_screen.n = 0;
     }
+    if (r == VK_SUCCESS) bg3_vk_queue_device(g_vk_gdpa, dev);
     if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
@@ -4765,7 +4767,10 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             si.pCommandBuffers = &g_swaprb.cbs[idx];
             si.signalSemaphoreCount = 1;
             si.pSignalSemaphores = &g_swaprb.sems[idx];
-            if (g_swaprb.queue_submit(queue, 1, &si, g_swaprb.fences[idx]) == VK_SUCCESS) {
+            bg3_vk_queue_lock();
+            const VkResult swapped = g_swaprb.queue_submit(queue, 1, &si, g_swaprb.fences[idx]);
+            bg3_vk_queue_unlock();
+            if (swapped == VK_SUCCESS) {
                 g_swaprb.fence_busy[idx] = 1;
                 pi_mod = *pin;
                 pi_mod.waitSemaphoreCount = 1;
@@ -4790,7 +4795,9 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         puse = &pi_mod;
     }
 #endif
+    bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
+    bg3_vk_queue_unlock();
     uint64_t t_post = vk_now_ns();
     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;
 
@@ -5007,7 +5014,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
-    host_fn = (void *)bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn);
+    host_fn = (void *)bg3_vk_queue_function(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn));
 
     pthread_mutex_lock(&g_vk_lock);
     for (int i = 0; i < g_vk_sym_count; i++) {
