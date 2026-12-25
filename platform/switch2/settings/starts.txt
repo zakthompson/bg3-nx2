@@ -1,9 +1,11 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
 1. Memory test, a few seconds | BG3_MEMORY_TEST=1
-2. Last save, old and new in turns | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_AB=fences+lua:20
-3. Last save, measuring the processor | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1
-4. Act 3, may not fit yet | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_SERVER_LOG=1 | BG3_VRAM_CAP_MB=2048 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
-5. Last save, rules worked out half as often in turns | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_US=66666 | BG3_SERVER_LOG=1 | BG3_AB=server:20
-6. Last save, other uploads | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_MERGE_UPLOADS=1 | BG3_AB=merge:20
-7. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30
+2. Last save, memory in pieces | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
+3. Act 3, memory in pieces | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_LOG=1 | BG3_VRAM_CAP_MB=2048 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+4. Last save, old and new in turns | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_AB=fences+lua:20
+5. Last save, measuring the processor | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1
+6. Act 3 without pieces, may not fit | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_SERVER_LOG=1 | BG3_VRAM_CAP_MB=2048 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+7. Last save, rules worked out half as often in turns | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_US=66666 | BG3_SERVER_LOG=1 | BG3_AB=server:20
+8. Last save, other uploads | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_MERGE_UPLOADS=1 | BG3_AB=merge:20
+9. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30
 Main menu

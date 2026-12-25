@@ -2,12 +2,14 @@
 #include "../os/os.h"
 #include "../os/blocks.h"
 #include "../os/linux_api.h"
+#include "../os/pieces.h"
 #include "../os/pages.h"
 #include "../os/place.h"
 #include "../os/sync.h"
 #include "switch2.h"
 #include <fcntl.h>
 #include <kaihen.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,12 +135,55 @@ static Block *find(uintptr_t at) {
         if (at >= g_blocks[i].at && at - g_blocks[i].at < g_blocks[i].size) return &g_blocks[i];
     return NULL;
 }
+// BG3_PIECES=1: addresses that get their memory in pieces, by mapping pages of the heap there as the game's image is.
+enum { PIECES_SPACE = 32768 }; // MiB of addresses
+static uint8_t *g_pieces;
+static void *g_piece_from[PIECES_SPACE / 2];
+static int piece_back(void *at, size_t size) {
+    void *from = blocks_alloc(size, PIECE);
+    if (!from) return -1;
+    memset(from, 0, size);
+    const Result rc = map_image(at, from, size, Perm_Rw);
+    if (R_SUCCEEDED(rc)) {
+        g_piece_from[(size_t)((uint8_t *)at - g_pieces) / PIECE] = from;
+        return 0;
+    }
+    static int told;
+    if (told++ < 5) fprintf(stderr, "[mem] couldn't map a piece at %p: 0x%x\n", at, rc);
+    blocks_free(from, size);
+    return -1;
+}
+static void piece_unback(void *at, size_t size) {
+    void *from = g_piece_from[(size_t)((uint8_t *)at - g_pieces) / PIECE];
+    const Result rc = kaihenUnmapJitImage(at, from, size);
+    if (R_SUCCEEDED(rc)) blocks_free(from, size);
+    else fprintf(stderr, "[mem] couldn't unmap a piece at %p: 0x%x\n", at, rc); // its memory is lost
+}
+static void start_pieces(void) {
+    if (!pieces_wanted()) return;
+    const size_t size = (size_t)PIECES_SPACE << 20;
+    virtmemLock();
+    uintptr_t at = (uintptr_t)virtmemFindCodeMemory(size + PIECES_ALIGN, SMALL_PAGE);
+    if (at) {
+        at = (at + PIECES_ALIGN - 1) & ~(uintptr_t)(PIECES_ALIGN - 1);
+        if (!virtmemAddReservation((void *)at, size)) at = 0;
+    }
+    virtmemUnlock();
+    g_pieces = (uint8_t *)at;
+    fprintf(stderr, "[mem] in pieces from 0x%lx: %s\n", at, at && !pieces_start(g_pieces, size, (PiecesHow){piece_back, piece_unback}) ? "on" : "no room");
+}
 void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
-    (void)prot;
     len = (len + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     if (!len) {
         errno = EINVAL;
         return MAP_FAILED;
+    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, start_pieces);
+    if (pieces_on() && flags & MAP_ANONYMOUS) {
+        if (flags & MAP_FIXED && pieces_owns(at)) return pieces_replace(at, len, prot & 3) ? errno = ENOMEM, MAP_FAILED : at;
+        void *in = !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && len >= PIECES_LEAST ? pieces_map(len, prot & 3) : NULL;
+        if (in) return in;
     }
     uint8_t *p = NULL;
     mutexLock(&g_lock);
@@ -177,6 +222,7 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     return p;
 }
 int lx_munmap(void *at, size_t len) {
+    if (pieces_owns(at)) return pieces_unmap(at, len), 0;
     len = (len + SMALL_PAGE - 1) & ~(size_t)(SMALL_PAGE - 1);
     if (pages_free(at, len)) return 0;
     mutexLock(&g_lock);
@@ -188,8 +234,9 @@ int lx_munmap(void *at, size_t len) {
     mutexUnlock(&g_lock);
     return 0;
 }
-int lx_mprotect(void *at, size_t len, int prot) { (void)at, (void)len, (void)prot; return 0; }
+int lx_mprotect(void *at, size_t len, int prot) { return pieces_owns(at) ? pieces_protect(at, len, prot & 3) : 0; }
 int lx_madvise(void *at, size_t len, int advice) {
+    if (pieces_owns(at)) return pieces_advise(at, len, advice);
     if (advice == MADV_DONTNEED) memset(at, 0, len); // it must read as zero afterwards
     return 0;
 }

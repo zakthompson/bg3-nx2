@@ -2,6 +2,7 @@
 #include "../os/archive_cache.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
+#include "../os/pieces.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -107,7 +108,24 @@ static int whole_pages(void **at, size_t *len) {
     *len = b > a ? b - a : 0;
     return *len != 0;
 }
+// BG3_PIECES=1: the same way of giving out memory as on the console, to test it. What isn't announced crashes here too.
+static int piece_back(void *at, size_t size) { return mprotect(at, size, PROT_READ | PROT_WRITE); }
+static void piece_unback(void *at, size_t size) { mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0); }
+static void start_pieces(void) {
+    const size_t size = 32ull << 30;
+    uint8_t *p = pieces_wanted() ? mmap(NULL, size + PIECES_ALIGN, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
+    if (p == MAP_FAILED) return;
+    p = (uint8_t *)(((uintptr_t)p + PIECES_ALIGN - 1) & ~(uintptr_t)(PIECES_ALIGN - 1));
+    fprintf(stderr, "[mem] in pieces from %p: %s\n", (void *)p, pieces_start(p, size, (PiecesHow){piece_back, piece_unback}) ? "failed" : "on");
+}
 void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, start_pieces);
+    if (pieces_on() && flags & 0x20) {
+        if (flags & 0x10 && pieces_owns(at)) return pieces_replace(at, len, prot & 3) ? errno = ENOMEM, MAP_FAILED : at;
+        void *p = !(flags & (0x10 | 0x100000)) && len >= PIECES_LEAST ? pieces_map(len, prot & 3) : NULL;
+        if (p) return p;
+    }
     int h = flags & 3; // shared, private
     if (flags & 0x20) h |= MAP_ANON;
     if (flags & (0x10 | 0x100000)) {
@@ -138,9 +156,16 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     }
     return p;
 }
-int lx_munmap(void *at, size_t len) { return whole_pages(&at, &len) ? munmap(at, len) : 0; }
-int lx_mprotect(void *at, size_t len, int prot) { return whole_pages(&at, &len) ? mprotect(at, len, prot & 3) : 0; }
+int lx_munmap(void *at, size_t len) {
+    if (pieces_owns(at)) return pieces_unmap(at, len), 0;
+    return whole_pages(&at, &len) ? munmap(at, len) : 0;
+}
+int lx_mprotect(void *at, size_t len, int prot) {
+    if (pieces_owns(at)) return pieces_protect(at, len, prot & 3);
+    return whole_pages(&at, &len) ? mprotect(at, len, prot & 3) : 0;
+}
 int lx_madvise(void *at, size_t len, int advice) {
+    if (pieces_owns(at)) return pieces_advise(at, len, advice);
     if (!whole_pages(&at, &len)) return 0;
     if (advice == 4) { // MADV_DONTNEED must read as zero afterwards
         void *p = mmap(at, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);

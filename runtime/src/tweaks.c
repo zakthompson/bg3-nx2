@@ -17,6 +17,9 @@ static const struct {
 } tweak[] = {
     // How many cascades the sun's shadow has. The level says 4; each is a map of 1024x1024 with its own pass over the models.
     {"BG3_SUN_CASCADES", 0x143f06090, 0x24, 0x3941c000 /* ldrb w0, [x0, #112] */, 0x52800000 /* mov w0, #n */, 1, 4},
+    // The game's allocator (mimalloc) gives memory back with madvise and then uses it again without a word, as Linux allows. This
+    // is where it says whether it has to announce the next use; with 1 it does, by mprotect. For platform/os/pieces.h.
+    {"BG3_PIECES", 0x1477bc190, 0x5cc, 0x52800005 /* mov w5, #0 */, 0x52800005, 0, 1},
 };
 
 void bg3_tweak_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size) {
@@ -33,6 +36,7 @@ void bg3_tweak_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t c
             uint32_t with = tweak[t].with | (uint32_t)n << 5;
             memcpy(code + f[i].off + tweak[t].at, &with, 4);
         }
+        else unsetenv(tweak[t].name); // so that nothing relies on it
         fprintf(stderr, "[code] %s=%d%s\n", tweak[t].name, n, ok ? "" : ": not possible, left as it was");
     }
 }

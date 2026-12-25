@@ -14,6 +14,7 @@ int archive_id(const char *path);
 ssize_t archive_read(int id, int64_t size, ArchiveRead from, void *file, void *buf, size_t n, int64_t off);
 // One line about how well it works since the last call.
 void archive_report(char *text, size_t size);
+size_t archive_cache_taken(void); // bytes it holds
 // Bytes read from the archives so far, not counting what the cache had.
 uint64_t archive_bytes_read(void);
 #endif

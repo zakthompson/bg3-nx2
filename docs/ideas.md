@@ -49,7 +49,17 @@ A save of Zak's from the Steam cloud, in a profile of its own: `BG3NX_PROFILE=ma
 - **Memory:** the console has 8.9 GB, of which the Nautiloid takes 7.2. So Act 3 is about 1.4 GB too large (calculated).
   On the Mac, giving back what the game's allocator has freed brings 9.29 GB to 8.56, and low textures with a graphics limit of
   2 GB to 8.24 (one run each, still growing slowly). The console can't give anything back in pieces yet; the start "Memory test"
-  tells which way works there.
+  tells which way works there. `platform/os/pieces.c` (`BG3_PIECES=1`) is the layer for it: large ranges of addresses that get
+  memory in pieces of 2 MiB when the game's allocator announces their use, and lose it again when it gives them back. On the Mac Act 3
+  loads and runs with it: 4.48 GB in pieces, 98% of that in use, 9.03 GB for the whole program. The console's part is written but
+  has not run there.
+- **How much it would be on the console** (calculated from the Mac, parts that only the Mac has left out): the game's allocator holds
+  4.48 GB in Act 3 in pieces; on the Nautiloid it holds 2.38, for which the console gives 2.77 and about 0.4 in gaps today. The
+  other parts are nearly the same, so Act 3 needs 7.2 + 1.3 = about 8.5 GB. The first estimate, 1.4 GB too much, counted MoltenVK's
+  shaders (over 0.5 GB) and the Mac's larger pages for 48,000 small file pieces.
+- **About 1.5 GB of the Nautiloid's 7.2 on the console have no known owner:** the game asks for 1.75 GB of graphics memory, and
+  with all other known parts that makes about 5.7. The monitor's line "memory, MiB" now splits it up.
+- **Why it is tight:** the game asks for 8 GB of memory and a graphics card with 4 GB of its own on a PC. Here both share 8.9 GB.
 - **The server's thread** does six times the work, on one core. But it doesn't hold up the picture: it ticks by itself, 30 times per
   second, and measures how long the last tick is ago. A tick in Act 3 takes about 15 ms on the Mac, so the console will hardly
   manage 30 of them. `BG3_SERVER_US=66666` makes it 15; on the Mac the picture stays at 60 frames per second either way.
@@ -62,7 +72,7 @@ How other games were brought to this console is in `research-ports.md`.
 
 | Idea | Gain | State |
 |---|---|---|
-| Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | built; being measured |
+| Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | built; on a quiet Mac no difference (27.96 and 27.92 ms, no long frames either way), so only the console can tell |
 | Send uploads along with the picture (branch `merge-uploads`) | the uploads that take one of the driver's 8 places: 32 to 34 of about 95 | to be tried again: the Mac's model lacked the lockout |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
 | One queue for everything (`vk_one_queue.c`) | none: 2.4% of frames over 45 ms, against 0.9 to 1.4% | tried; reconsider with the wait above |

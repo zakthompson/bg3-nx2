@@ -3571,7 +3571,32 @@ static int32_t vk_index_UnmapMemory(SeCpu *c, void *ctx) {
     ((PFN_vkUnmapMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c));
     return sysv_ret_void(c);
 }
+/* How much graphics memory the game holds. */
+enum { MEMORY_SLOTS = 1 << 15 };
+static struct { uint64_t of, size; } g_held[MEMORY_SLOTS]; /* open addressing; a freed one keeps its place with size 0 */
+static pthread_mutex_t g_held_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_held_bytes;
+static void hold_memory(VkDeviceMemory m, uint64_t size) { /* size 0: it is freed */
+    const uint64_t of = (uint64_t)(uintptr_t)m;
+    if (!of) return;
+    pthread_mutex_lock(&g_held_lock);
+    for (uint32_t k = 0, i = (uint32_t)(of * 0x9e3779b97f4a7c15ull >> 49); k < MEMORY_SLOTS; k++, i = (i + 1) % MEMORY_SLOTS) {
+        if (g_held[i].of && g_held[i].of != of) continue;
+        if (!g_held[i].of && !size) break; /* not one of the game's */
+        g_held_bytes += size - g_held[i].size;
+        g_held[i].of = of, g_held[i].size = size;
+        break;
+    }
+    pthread_mutex_unlock(&g_held_lock);
+}
+uint64_t bg3_graphics_memory(void) {
+    pthread_mutex_lock(&g_held_lock);
+    const uint64_t n = g_held_bytes;
+    pthread_mutex_unlock(&g_held_lock);
+    return n;
+}
 static int32_t vk_index_FreeMemory(SeCpu *c, void *ctx) {
+    hold_memory((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), 0); /* first: the driver may give the same handle out again at once */
     bg3_vk_index_mapped((VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), NULL);
     ((PFN_vkFreeMemory)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkDeviceMemory)(uintptr_t)SYSV_ARG1(c), (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c));
     return sysv_ret_void(c);
@@ -4619,6 +4644,7 @@ static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     if (cache) plat_vk_gpu_cached(0);
     __atomic_fetch_add(&g_memory_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_made_memory, 1, __ATOMIC_RELAXED);
+    if (r == VK_SUCCESS) hold_memory(*(VkDeviceMemory *)(uintptr_t)SYSV_ARG3(c), in->allocationSize);
     if (vk_prof_enabled()) LOGI("memory: %llu KiB of type %u%s", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, cache ? ", cached by the graphics chip" : "");
     static uint64_t taken[VK_MAX_MEMORY_TYPES], total, reported;
     if (r < 0) LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
@@ -5096,7 +5122,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_index_MapMemory, host_fn);
     } else if (bg3_vk_index_on() && strcmp(name, "vkUnmapMemory") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_index_UnmapMemory, host_fn);
-    } else if (bg3_vk_index_on() && strcmp(name, "vkFreeMemory") == 0) {
+    } else if (strcmp(name, "vkFreeMemory") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_index_FreeMemory, host_fn);
     } else if (bg3_vk_index_on() && strcmp(name, "vkCmdBindIndexBuffer") == 0) {
         g_vkd_vkCmdBindIndexBuffer = (VkFn4)host_fn;

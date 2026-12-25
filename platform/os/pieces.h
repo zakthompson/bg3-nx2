@@ -1,0 +1,30 @@
+// Addresses first, memory later: the game's allocator reserves large ranges, announces what it is about to use, and gives back
+// what it no longer needs. Linux fills in memory on first use; the console's kernel can't, so this does it by the announcements,
+// in pieces of 2 MiB. Thread-safe. Only with BG3_PIECES=1, which also makes the
+// allocator announce again what it gave back (runtime/src/tweaks.c); by itself it uses that without a word.
+#ifndef BG3_PLATFORM_PIECES_H
+#define BG3_PLATFORM_PIECES_H
+#include <stddef.h>
+#include <stdint.h>
+
+enum { PIECE = 2 << 20, PIECES_ALIGN = 32 << 20, PIECES_LEAST = 16 << 20 }; // the last: smaller ranges aren't worth it
+
+// What the platform provides. back: memory that reads as zero, 0 if it worked.
+typedef struct {
+    int (*back)(void *at, size_t size);
+    void (*unback)(void *at, size_t size);
+} PiecesHow;
+int pieces_start(void *range, size_t size, PiecesHow how); // range: free addresses on a PIECES_ALIGN boundary. 0: fine
+int pieces_wanted(void); // BG3_PIECES=1
+int pieces_on(void);
+int pieces_owns(const void *at);
+void *pieces_map(size_t size, int usable);      // usable: with memory at once. NULL: no addresses or no memory
+void pieces_unmap(void *at, size_t size);
+int pieces_use(void *at, size_t size);          // 0: fine, -1: no memory
+void pieces_give_back(void *at, size_t size);   // reads as zero after the next pieces_use
+// What Linux's calls mean for such a range. They return 0, or -1 if there is no memory.
+int pieces_protect(void *at, size_t size, int prot);
+int pieces_advise(void *at, size_t size, int advice);
+int pieces_replace(void *at, size_t size, int prot); // mmap over a part of it: reads as zero
+size_t pieces_taken(void), pieces_reserved(void); // bytes with memory, bytes of addresses
+#endif

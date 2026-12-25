@@ -143,22 +143,24 @@ The long frames have two causes:
 - **The processor, at the pool.** 17 frames in a row of 46 to 61 ms in which the picture's thread doesn't wait for the graphics
   chip (log 25). What the time goes into is not known yet; `BG3_PROFILE` is there to find out.
 
-What to do now, all in handheld mode. In starts 2, 5 and 6 an old and a new way take turns every 20 seconds, and the log has both, so
-nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
+What to do now, all in handheld mode. In starts 4, 7 and 8 an old and a new way take turns every 20 seconds, and the log has both, so
+nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes. The first three count
+most.
 
-1. **1. Memory test, a few seconds**: shows a text and ends with +. It tells how memory can be given back in pieces, which Act 3
-   needs.
-2. **2. Last save, old and new in turns**: waiting for uploads without holding up the picture, and collecting the scripts' garbage
+1. **1. Memory test, a few seconds**: shows a text and ends with +. It tells which ways of giving out memory work here.
+2. **2. Last save, memory in pieces**: the game gets memory only for what it uses. Does it load, and does it run as before? Walk
+   around for a minute, and save once.
+3. **3. Act 3, memory in pieces**: a copy of a save in the Lower City, in a folder of its own. Loading may take some minutes. By
+   calculation it needs about 8.5 of 8.9 GB, so it could work or stop while loading. If it runs: walk around for a minute or two.
+4. **4. Last save, old and new in turns**: waiting for uploads without holding up the picture, and collecting the scripts' garbage
    only when there is some. Do dips come and go in a rhythm of 20 or 40 seconds?
-3. **3. Last save, measuring the processor**: play the scene at the pool, twice if possible, then walk around for a minute. This
+5. **5. Last save, measuring the processor**: play the scene at the pool, twice if possible, then walk around for a minute. This
    may run a little slower than usual. It answers why the pool is slow.
-4. **4. Act 3, may not fit yet**: a copy of a save in the Lower City, in a folder of its own. By calculation there isn't enough
-   memory yet, so it may stop while loading; how far it gets is what counts. Loading may take some minutes. If it does run: walk
-   around for a minute or two.
-5. **5. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
+6. **6. Act 3 without pieces, may not fit**: only if 2 doesn't work. How far it gets is what counts.
+7. **7. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
    movement, clicks or people feel different every other 20 seconds?
-6. **6. Last save, other uploads**: like start 2, for sending uploads along with the picture.
-7. **7. Last save, held at 30 frames**, if there is time: does it hold better than last time, also at the pool?
+8. **8. Last save, other uploads**: like start 4, for sending uploads along with the picture.
+9. **9. Last save, held at 30 frames**, if there is time: does it hold better than last time, also at the pool?
 
 The number for the longest frame in the corner now counts when the graphics chip has finished a frame, not when the game hands it
 over. It can be lower than before without anything being faster.

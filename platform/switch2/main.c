@@ -6,6 +6,7 @@
 //   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
 #include "bg3_cpu.h"
 #include "switch2.h"
+#include "../os/pieces.h"
 #include "../os/first_settings.h"
 #include "../os/os.h"
 #include "../os/starts.h"
@@ -154,6 +155,11 @@ int main(void) {
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);
         starts_use(start);
+    }
+    // With memory in pieces (platform/os/pieces.h) it may reserve much and give back what it doesn't use.
+    if (pieces_wanted()) {
+        setenv("MIMALLOC_ARENA_EAGER_COMMIT", "0", 0), setenv("MIMALLOC_EAGER_COMMIT", "0", 0);
+        setenv("MIMALLOC_PURGE_DELAY", "500", 0);
     }
     // The game's allocator. It asks for memory 1 GB at a time, which here is taken at once and in full; so 64 MB (in KB).
     // It also hands back what it doesn't use, which the system can't take in pieces; so not that (-1).

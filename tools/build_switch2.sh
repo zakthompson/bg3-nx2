@@ -7,7 +7,7 @@ source "$DEVKITPRO/switch2vars.sh"
 out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
-sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,log,gpu_cache,driver_times}.c platform/os/{sync,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place}.c
+sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,log,gpu_cache,driver_times}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place}.c
   runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,nxi_load,move_code,tweaks,spv_index,index_order,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_queue,vk_slow,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
 todo=()

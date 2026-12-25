@@ -56,6 +56,8 @@ int archive_id(const char *path) {
     return i;
 }
 
+size_t archive_cache_taken(void) { return (size_t)__atomic_load_n(&g_count, __ATOMIC_RELAXED) * SLOT; }
+
 static Slot *find(int file, int64_t at) {
     for (int i = 0; i < g_count; i++)
         if (g_slot[i].at == at && g_slot[i].file == file) return &g_slot[i];

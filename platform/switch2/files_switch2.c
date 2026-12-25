@@ -1,6 +1,7 @@
 // Files on the SD card. They go straight to the file service, which takes a position with each read: the game reads its
 // archives from many threads at once, and the C library's files would make them wait for each other.
 #include "../os/archive_cache.h"
+#include "../os/pieces.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
 #include <stdio.h>
@@ -116,9 +117,42 @@ int lx_file_close(int fd) {
     __atomic_store_n(&f->used, 0, __ATOMIC_RELEASE);
     return 0;
 }
+// The file service may refuse memory that was mapped in pieces. Then it goes through other memory.
+enum { STEP = 256 << 10 };
+static uint8_t *other_memory(const char *what, Result rc) {
+    static int told;
+    if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) fprintf(stderr, "[file] can't %s a piece directly: 0x%x\n", what, rc);
+    return malloc(STEP);
+}
 static ssize_t from_file(void *file, void *buf, size_t n, int64_t off) {
     u64 got = 0;
-    return R_FAILED(fsFileRead(file, off, buf, n, FsReadOption_None, &got)) ? fail(EIO) : (ssize_t)got;
+    Result rc = fsFileRead(file, off, buf, n, FsReadOption_None, &got);
+    if (R_SUCCEEDED(rc)) return (ssize_t)got;
+    uint8_t *by = pieces_owns(buf) ? other_memory("read into", rc) : NULL;
+    if (!by) return fail(EIO);
+    size_t done = 0;
+    while (done < n) {
+        const size_t want = n - done < STEP ? n - done : STEP;
+        if (R_FAILED(rc = fsFileRead(file, off + (s64)done, by, want, FsReadOption_None, &got))) break;
+        memcpy((uint8_t *)buf + done, by, got);
+        done += got;
+        if (got < want) break;
+    }
+    free(by);
+    return R_FAILED(rc) ? fail(EIO) : (ssize_t)done;
+}
+static Result to_file(FsFile *file, int64_t off, const void *buf, size_t n) {
+    Result rc = fsFileWrite(file, off, buf, n, FsWriteOption_None);
+    uint8_t *by = R_FAILED(rc) && pieces_owns(buf) ? other_memory("write from", rc) : NULL;
+    if (!by) return rc;
+    rc = 0;
+    for (size_t done = 0; done < n && R_SUCCEEDED(rc); done += STEP) {
+        const size_t want = n - done < STEP ? n - done : STEP;
+        memcpy(by, (const uint8_t *)buf + done, want);
+        rc = fsFileWrite(file, off + (s64)done, by, want, FsWriteOption_None);
+    }
+    free(by);
+    return rc;
 }
 ssize_t lx_file_pread(int fd, void *buf, size_t n, int64_t off) {
     File *f = get(fd);
@@ -137,7 +171,7 @@ ssize_t lx_file_write(int fd, const void *buf, size_t n) {
     File *f = get(fd);
     if (!f) return -1;
     if (f->flags & LX_O_APPEND) fsFileGetSize(&f->f, &f->at);
-    if (R_FAILED(fsFileWrite(&f->f, f->at, buf, n, FsWriteOption_None))) return fail(EIO);
+    if (R_FAILED(to_file(&f->f, f->at, buf, n))) return fail(EIO);
     f->at += (int64_t)n;
     return (ssize_t)n;
 }
