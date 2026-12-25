@@ -242,6 +242,12 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   With all three GameThread computes 26 to 28 ms per frame (32 to 33 without) and the cores are 60 to 69% busy (70 to 77%). So for about 10 ms
   of each frame GameThread waits for something: that is the next thing to find out. No crash, also not in the walk at the end.
 
+- What GameThread waits for (log 54, start 15, all three savings on, normal clocks, standing): of 37 to 38 ms per frame it computes 27 to 28 and waits 8;
+  1.7 are neither (ready without a core, or something that isn't measured). 7 of the 8 are one place, the end of its loop
+  (`142d1b695`): an event that job `142490ff0` sets when the job group of the drawing (`147d209a0`, opened by `1425fede0` on thread `main`) is done.
+  It runs again within 0.03 ms of being woken. While walking: 48 to 51 ms, of which it computes 34 to 37 and waits 10 to 11, again mostly there.
+  Start 7 (the old test of memory regions, long decided) now measures the thread `main` in the same way.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
