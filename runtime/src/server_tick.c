@@ -63,9 +63,11 @@ void bg3_server_frame(void) {
         object = clock, was = *shortest, ticks = *count, then = os_monotonic_ns(), frame = 0;
         const char *e = getenv("BG3_SERVER_US");
         want = e ? atoll(e) : was;
-        fprintf(stderr, "[server] shortest time between ticks: %lld us, to be %lld\n", (long long)was, (long long)want);
+        // It tells a tick of 0.2 s at most, so beyond that the game's time would run slower. This leaves room for a late one.
+        const int fits = want >= 0 && want <= 150000;
+        fprintf(stderr, "[server] shortest time between ticks: %lld us, to be %lld%s\n", (long long)was, (long long)want, fits ? "" : ": out of bounds, stays as it was");
+        if (!fits) want = was;
     }
-    if (want < 0 || want > 100000) want = was; // beyond that the game's time would run slower
     const int64_t now = bg3_ab_off("server") ? was : want;
     if (*shortest != now) *shortest = now;
     if (++frame % 300) return;

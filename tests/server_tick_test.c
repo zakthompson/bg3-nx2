@@ -40,5 +40,15 @@ int main(void) {
     bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
     g_off = 1, bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 33333);
     g_off = 0, bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
+    // Each game that is loaded has a server of its own. The longest that is allowed, and one beyond it.
+    static uint8_t others[2][0x128];
+    static const char *const us[2] = {"150000", "150001"};
+    static const int64_t becomes[2] = {150000, 33333};
+    for (int i = 0; i < 2; i++) {
+        shortest = 33333, memcpy(others[i] + 0xb0, &shortest, 8);
+        setenv("BG3_SERVER_US", us[i], 1);
+        bg3_server_clock = (uint64_t)(uintptr_t)(others[i] + 0xf8);
+        bg3_server_frame(), memcpy(&shortest, others[i] + 0xb0, 8), assert(shortest == becomes[i]);
+    }
     puts("ok");
 }
