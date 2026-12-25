@@ -8,7 +8,7 @@ out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
 sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,log,gpu_cache,driver_times,big_malloc}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place}.c
-  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,nxi_load,move_code,tweaks,spv_index,index_order,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_queue,vk_slow,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
+  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,nxi_load,move_code,tweaks,spv_index,index_order,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_queue,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
 todo=()
 for s in "${sources[@]}"; do
@@ -20,7 +20,7 @@ if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
     'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC -ffunction-sections -fdata-sections $CPPFLAGS -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
 fi
-aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=gsvGpuMap,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
+aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=gsvGpuMap,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size,--wrap=__libnx_exception_entry -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
   "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 "$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "0.1.0" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" >/dev/null

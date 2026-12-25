@@ -1,4 +1,5 @@
 // Files and memory for the Mac test harness, straight from macOS.
+#include "touch.h"
 #include "../os/archive_cache.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
@@ -52,6 +53,7 @@ static ssize_t from_file(void *file, void *buf, size_t n, int64_t off) {
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     static uint64_t card; // when it is done with everything so far
     if (speed < 0) speed = getenv("BG3_CARD_MBPS") ? atoi(getenv("BG3_CARD_MBPS")) : 0;
+    touch_all(buf, n);
     ssize_t r = pread((int)(intptr_t)file, buf, n, off);
     if (!speed || r <= 0) return r;
     pthread_mutex_lock(&one);
@@ -63,17 +65,17 @@ static ssize_t from_file(void *file, void *buf, size_t n, int64_t off) {
     return r;
 }
 ssize_t lx_file_pread(int fd, void *buf, size_t n, int64_t off) {
-    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return pread(fd, buf, n, off);
+    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return touch_all(buf, n), pread(fd, buf, n, off);
     return archive_read(g_archive[fd].id - 1, g_archive[fd].size, from_file, (void *)(intptr_t)fd, buf, n, off);
 }
 ssize_t lx_file_read(int fd, void *buf, size_t n) {
-    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return read(fd, buf, n);
+    if (fd < 0 || fd >= OPEN || !g_archive[fd].id) return touch_all(buf, n), read(fd, buf, n);
     int64_t at = lseek(fd, 0, SEEK_CUR);
     ssize_t r = lx_file_pread(fd, buf, n, at);
     if (r > 0) lseek(fd, at + r, SEEK_SET);
     return r;
 }
-ssize_t lx_file_write(int fd, const void *buf, size_t n) { return write(fd, buf, n); }
+ssize_t lx_file_write(int fd, const void *buf, size_t n) { return touch_all(buf, n), write(fd, buf, n); }
 int64_t lx_file_lseek(int fd, int64_t off, int whence) { return lseek(fd, off, whence); }
 int lx_file_ftruncate(int fd, int64_t size) { return ftruncate(fd, size); }
 int lx_file_sync(int fd) { return fsync(fd); }
@@ -109,14 +111,15 @@ static int whole_pages(void **at, size_t *len) {
     return *len != 0;
 }
 // BG3_PIECES=1: the same way of giving out memory as on the console, to test it. What isn't announced crashes here too.
-static int piece_back(void *at, size_t size) { return mprotect(at, size, PROT_READ | PROT_WRITE); }
-static void piece_unback(void *at, size_t size) { mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0); }
+static int piece_back(void *at, size_t size) { return touch_new(at, size), mprotect(at, size, PROT_READ | PROT_WRITE); }
+static void piece_unback(void *at, size_t size) { touch_gone(at, size), mmap(at, size, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0); }
 static void start_pieces(void) {
     const size_t size = 32ull << 30;
     uint8_t *p = pieces_wanted() ? mmap(NULL, size + PIECES_ALIGN, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0) : MAP_FAILED;
     if (p == MAP_FAILED) return;
     p = (uint8_t *)(((uintptr_t)p + PIECES_ALIGN - 1) & ~(uintptr_t)(PIECES_ALIGN - 1));
     fprintf(stderr, "[mem] in pieces from %p: %s\n", (void *)p, pieces_start(p, size, (PiecesHow){.back = piece_back, .unback = piece_unback}) ? "failed" : "on");
+    touch_start();
 }
 void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;

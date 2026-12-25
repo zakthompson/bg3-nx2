@@ -69,6 +69,36 @@ A save of Zak's from the Steam cloud, in a profile of its own: `BG3NX_PROFILE=ma
 
 How other games were brought to this console is in `research-ports.md`.
 
+## What fills the memory in Act 3, and what could go
+
+From a snapshot of the running game on the Mac (Lower City, low textures, memory in pieces; `tools/heap.py`): 4514 MiB in pieces, 4381
+of that announced by the game's allocator.
+
+| Part | MiB |
+|---|---|
+| In use by the game | 3784 |
+| of that blocks up to 1 KiB | 1498 |
+| 1 KiB to 1 MiB | 1476 |
+| larger ones | 811 |
+| Free blocks inside pages that are partly used | 207 |
+| Ends of pages into which no block fits | 141 |
+| Free spans that still have memory | 212 |
+
+- **The allocator wastes little.** The last three rows can't be avoided entirely, and there is no single setting that would bring more than
+  part of the 212 MiB.
+- **No kind of object stands out.** The most frequent one takes 45 MiB, then it goes on evenly through hundreds of kinds.
+- **Two maps of where people can walk** take 228 and 140 MiB. 40% of each is one entry repeated, but in pieces so small that only
+  51 MiB would be free if whole blocks of 64 KiB were shared.
+- **Little is there twice:** pages of 4 KiB that are zero 268 MiB, one repeated pattern 255, copies of another page 153. All of that is scattered.
+- **It compresses well:** a sample of 114 MiB in units of 64 KiB shrinks to 35% with LZ4. On the Mac packing one takes 47 us and unpacking 13.
+
+| Idea | Gain | State |
+|---|---|---|
+| A cache for streamed textures of 384 instead of 640 MiB (`BG3_TILE_CACHE_MB`) | 263 MiB wherever textures aren't at their lowest (measured: logs 28 and 29) | built, default on the console. The game means to choose by the size of the graphics memory, but takes the console's chip for an integrated one and then counts only heaps that aren't the chip's own. There are none, so it assumes 4096 MiB and takes 640 |
+| Smaller still | 256 MiB more with 128 MiB | on the Mac in Act 3 (lowest textures, one short walk) 128 looks the same as 384 and doesn't upload more: 3350 and 3354 million texels since the start. Not a default before a longer look |
+| Take what hasn't been used for long out of memory: packed with LZ4, or on the card | see below; the largest there is | needs a program that goes on after a fault; the console's memory test (start 8) now tries that |
+| Give graphics memory only to what the game puts into its blocks of 256 MiB | unknown | `BG3_VK_ROOM=<frames>` lists how much of them is empty |
+
 ## Frames that take too long
 
 | Idea | Gain | State |

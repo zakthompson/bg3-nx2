@@ -42,6 +42,7 @@
 #include "lua_lazy.h"
 #include "server_tick.h"
 #include "vk_slow.h"
+#include "vk_room.h"
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -195,6 +196,7 @@ DEF_VK_DIR5(vkCmdDraw)
 DEF_VK_DIR5(vkCmdDrawIndirect)
 DEF_VK_DIR5(vkCmdDrawIndexedIndirect)
 DEF_VK_DIR5(vkCmdBindVertexBuffers)
+static uint64_t g_copied_ever; /* texels, since the start */
 static uint64_t g_copied_buffer, g_copied_image; /* bytes, and texels */
 static VkFn5 g_vkd_vkCmdCopyBuffer = NULL;
 static int32_t vk_dir_vkCmdCopyBuffer(SeCpu *c) {
@@ -325,6 +327,7 @@ static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
     for (uint32_t i = 0; i < (uint32_t)SYSV_ARG4(c); i++)
         texels += (uint64_t)r[i].imageExtent.width * r[i].imageExtent.height * r[i].imageExtent.depth * r[i].imageSubresource.layerCount;
     __atomic_fetch_add(&g_copied_image, texels, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_copied_ever, texels, __ATOMIC_RELAXED);
     return sysv_ret(c, g_vkd_vkCmdCopyBufferToImage(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c), SYSV_ARG5(c)));
 }
 DEF_VK_DIR6(vkCmdCopyImageToBuffer)
@@ -4172,6 +4175,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
         }
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
+    if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -4774,6 +4778,7 @@ static int vk_read_adreno_gpu_busy(void) {
 
 static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
+    bg3_vk_room_frame();
     bg3_vk_index_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
@@ -4966,8 +4971,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
                 LOGI("%s frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
                      dt_ms > long_ms ? "LONG" : "USUAL", (unsigned long long)frames, dt_ms, (double)semaphore_ns / 1e6, (double)submit_ns / 1e6, threads, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
                      (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6);
-                LOGI("frame %llu, driver:%s; copies recorded: %.1f MiB to buffers, %.1f million texels to images", (unsigned long long)frames, driver,
-                     (double)copied / 1048576, (double)texels / 1e6);
+                LOGI("frame %llu, driver:%s; copies recorded: %.1f MiB to buffers, %.1f million texels to images, %.0f since the start", (unsigned long long)frames, driver,
+                     (double)copied / 1048576, (double)texels / 1e6, (double)__atomic_load_n(&g_copied_ever, __ATOMIC_RELAXED) / 1e6);
                 vk_done_print(frames, began_ns);
             }
             bg3_profile_frame(dt_ms, (double)submit_ns / 1e6);
@@ -5056,6 +5061,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
+    host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn)));
 
     pthread_mutex_lock(&g_vk_lock);

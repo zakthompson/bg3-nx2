@@ -6,6 +6,7 @@
 #include "../os/archive_cache.h"
 #include "../os/first_settings.h"
 #include "../os/os.h"
+#include <fcntl.h>
 #include <errno.h>
 #include <mach-o/dyld.h>
 #include <signal.h>
@@ -19,6 +20,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../os/pieces.h"
+#include "touch.h"
+
 extern char **environ;
 extern char g_bg3_nxi_path[512];
 const char *bg3_thread_name(void);
@@ -31,6 +35,18 @@ static void list(int sig) { // kill -USR1
     archive_report(text, sizeof text);
     fprintf(stderr, "[files] %s\n", text);
     bg3_list_threads();
+}
+
+static void snapshot(int sig) { // kill -USR2: the game's memory into BG3_SNAPSHOT, for tools/heap.py. It holds the game's data: never commit it
+    (void)sig;
+    const char *path = getenv("BG3_SNAPSHOT");
+    const int file = path ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600) : -1;
+    if (file < 0) return;
+    touch_end();
+    const uint64_t image = 0x140000000, size = 126 << 20; // first the game's own data, which says what kind an object is
+    const int bad = write(file, &image, 8) != 8 || write(file, &size, 8) != 8 || write(file, (void *)image, size) != (ssize_t)size || pieces_snapshot(file);
+    close(file);
+    fprintf(stderr, "[mem] snapshot: %s\n", bad ? "failed" : "written");
 }
 
 // The game's code only works at 0x140000000, which is free when macOS doesn't randomise addresses.
@@ -50,6 +66,7 @@ static int without_aslr(char **argv, int tries) {
 }
 
 static void crashed(int sig, siginfo_t *si, void *context) {
+    if ((sig == SIGSEGV || sig == SIGBUS) && touch_fault(si->si_addr)) return;
     static int busy;
     if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) for (;;) pause();
     const _STRUCT_ARM_THREAD_STATE64 *h = &((ucontext_t *)context)->uc_mcontext->__ss;
@@ -87,6 +104,9 @@ int main(int argc, char **argv) {
     const int fatal[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE};
     for (size_t i = 0; i < sizeof fatal / sizeof *fatal; i++) sigaction(fatal[i], &sa, NULL);
     signal(SIGUSR1, list);
+    signal(SIGUSR2, snapshot);
+    signal(SIGINFO, touch_order);
+    signal(SIGWINCH, touch_order);
     struct rlimit files = {760, 760};
     setrlimit(RLIMIT_NOFILE, &files);
 

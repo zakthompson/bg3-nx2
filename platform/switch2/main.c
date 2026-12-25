@@ -175,6 +175,9 @@ int main(void) {
     // blocks (gpu_cache.c), so a pass could take 28 ms instead of 2. The default is 2048, of which the budget is four fifths.
     setenv("BG3_VRAM_CAP_MB", "3840", 0);
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
+    // The cache for streamed textures: the game would take 640 MiB here, because it misjudges how much memory there is (tweaks.c).
+    // 384 is what it takes for a graphics card of up to 4 GB.
+    setenv("BG3_TILE_CACHE_MB", "384", 0);
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();

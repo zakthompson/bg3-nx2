@@ -12,14 +12,18 @@ enum { HEADER = 64 };
 static const struct {
     const char *name; // the environment variable with the number
     uint64_t fn;
-    uint32_t at, expected, with; // `with` is a movz; the number goes into it
-    int least, most;
+    uint32_t at, expected, with; // `with` is a movz; the number goes into it, times `unit`
+    int least, most, unit;
 } tweak[] = {
     // How many cascades the sun's shadow has. The level says 4; each is a map of 1024x1024 with its own pass over the models.
-    {"BG3_SUN_CASCADES", 0x143f06090, 0x24, 0x3941c000 /* ldrb w0, [x0, #112] */, 0x52800000 /* mov w0, #n */, 1, 4},
+    {"BG3_SUN_CASCADES", 0x143f06090, 0x24, 0x3941c000 /* ldrb w0, [x0, #112] */, 0x52800000 /* mov w0, #n */, 1, 4, 1},
     // The game's allocator (mimalloc) gives memory back with madvise and then uses it again without a word, as Linux allows. This
     // is where it says whether it has to announce the next use; with 1 it does, by mprotect. For platform/os/pieces.h.
-    {"BG3_PIECES", 0x1477bc190, 0x5cc, 0x52800005 /* mov w5, #0 */, 0x52800005, 0, 1},
+    {"BG3_PIECES", 0x1477bc190, 0x5cc, 0x52800005 /* mov w5, #0 */, 0x52800005, 0, 1, 1},
+    // MiB for the cache that streamed textures are drawn from. The game takes 384 or 640 (more on big cards) by the size of the
+    // heaps, but on a chip it takes for an integrated one it only counts heaps that are not the chip's own. The console has none
+    // such, so it guesses 4096 MiB and takes 640, whatever BG3_VRAM_CAP_MB says. This is the last step of that choice.
+    {"BG3_TILE_CACHE_MB", 0x143230840, 0xdc, 0x1a81a001 /* csel w1, w0, w1, ge */, 0x52a00001 /* mov w1, #n, lsl #16 */, 64, 640, 16},
 };
 
 void bg3_tweak_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size) {
@@ -33,7 +37,7 @@ void bg3_tweak_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t c
         if (i < fns && (uint64_t)f[i].off + tweak[t].at + 4 <= code_size) memcpy(&there, code + f[i].off + tweak[t].at, 4);
         int ok = there == tweak[t].expected && n >= tweak[t].least && n <= tweak[t].most;
         if (ok) {
-            uint32_t with = tweak[t].with | (uint32_t)n << 5;
+            uint32_t with = tweak[t].with | (uint32_t)(n * tweak[t].unit) << 5;
             memcpy(code + f[i].off + tweak[t].at, &with, 4);
         }
         else unsetenv(tweak[t].name); // so that nothing relies on it

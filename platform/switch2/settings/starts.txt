@@ -6,5 +6,6 @@
 5. Last save, scripts' garbage in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_LUA_LAZY=1 | BG3_AB=lua:20
 6. Last save, rules worked out half as often in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SERVER_US=66666 | BG3_SERVER_LOG=1 | BG3_AB=server:20
 7. Last save, other uploads in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_MERGE_UPLOADS=1 | BG3_AB=merge:20
-8. Last save, memory as before | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
+8. Memory test (a minute, then it closes) | BG3_MEMORY_TEST=1
+9. Last save, memory as before | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
 Main menu

@@ -27,5 +27,8 @@ void pieces_give_back(void *at, size_t size);   // reads as zero after the next 
 int pieces_protect(void *at, size_t size, int prot);
 int pieces_advise(void *at, size_t size, int advice);
 int pieces_replace(void *at, size_t size, int prot); // mmap over a part of it: reads as zero
+void pieces_each(void (*one)(void *at, void *with), void *with); // for every piece with memory, while none can come or go
+uint8_t *pieces_from(void);
+int pieces_snapshot(int file); // all of it as it is, for tools/heap.py; usable in a signal handler. 0: fine
 size_t pieces_taken(void), pieces_reserved(void); // bytes with memory, bytes of addresses
 #endif

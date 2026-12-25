@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { PAGE_SIZE_ = 0x1000, PER_PIECE = PIECE / PAGE_SIZE_ };
 typedef struct {
@@ -154,3 +155,20 @@ int pieces_replace(void *at, size_t size, int prot) {
     pieces_give_back(at, size);
     return pieces_protect(at, size, prot);
 }
+// For every piece with memory: its address, which of its pages were announced, and what is in it. The threads go on meanwhile.
+int pieces_snapshot(int file) {
+    for (size_t i = 0; pieces_on() && i < g_count; i++) {
+        if (!g_piece[i].backed) continue;
+        const uint64_t at = (uintptr_t)g_from + i * PIECE;
+        if (write(file, &at, sizeof at) != sizeof at || write(file, g_piece[i].used, sizeof g_piece[i].used) != sizeof g_piece[i].used
+            || write(file, (void *)(uintptr_t)at, PIECE) != PIECE) return -1;
+    }
+    return 0;
+}
+void pieces_each(void (*one)(void *at, void *with), void *with) {
+    pthread_mutex_lock(&g_lock);
+    for (size_t i = 0; i < g_count; i++)
+        if (g_piece[i].backed) one(g_from + i * PIECE, with);
+    pthread_mutex_unlock(&g_lock);
+}
+uint8_t *pieces_from(void) { return g_from; }
