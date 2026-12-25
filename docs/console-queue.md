@@ -221,6 +221,11 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Memory (start 11): 4096 lines spread over 16 MiB take 27 to 30 ns each, over 256 MiB 28 to 32, close together 16 to 21. So looking up pages costs
   next to nothing, and the large pages work, also for the code. An access that misses all caches takes 205 ns.
 
+- A faster processor (log 49, start 12, with Zak's consent): 1523 instead of 998 MHz in turns of 30 s within one run, standing still in Act 3, graphics
+  chip and memory unchanged at 1007 and 3200 MHz. Four turns each: 31.6 ms instead of 41.8 on average, 95% under 37.5 instead of 48.5, over
+  35 ms 13% instead of 99%. The system allows it (`clkrstSetClockRate`), and the rate was back at 998 MHz after each turn, before the game quit.
+  Calculated from it: about 29 of the 42 ms shrink with the processor's clock and 13 don't. Not measured: handheld mode, heat, power, walking.
+
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
 The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
