@@ -9,7 +9,7 @@ out="$BG3NX_FAST/build/mac"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-apple-darwin >&2
 sources=(platform/mac/{main,os_mac,files_mac,touch,vulkan_mac,devices_mac}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,events,pad,place}.c
-  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,shadow_parts,turns,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_fps,vk_queue,vk_far_shadow,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
+  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,shadow_parts,quick_boxes,turns,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_fps,vk_queue,vk_far_shadow,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
 objects=()
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"

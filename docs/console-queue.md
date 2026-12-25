@@ -271,6 +271,9 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   of the gain is due to which of the two wasn't measured apart.
   The longest way is now culling (about 5), `142608e70` (0.5), `142884800` (3.7), and that one is ready 2.4 ms before it begins, as the order
   "longest first" of log 56 now puts it behind the shadows.
+- The longest drawing job first, once the shadow map is split (log 58, start 7: `BG3_AB=first:30`, both changes of log 57 on throughout, otherwise the same): 32.6
+  against 33.0 ms, too little to tell from chance. It confirms the 32.6 of log 57. `142884800` begins 2.2 ms later with it and the shadows' parts 2.8 ms
+  earlier, and the section takes 13 ms either way: now it is the work altogether that counts, not one long job.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
