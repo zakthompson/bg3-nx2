@@ -15,7 +15,7 @@ int main(void) {
     starts_use(&s[1]); // nothing may be cut off
     assert(!strcmp(getenv("BG3_USER"), "act3") && !strcmp(getenv("BG3_PROFILE"), "2000") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
     starts_use(&s[6]);
-    assert(!strcmp(getenv("BG3_AB"), "tree:30") && !strcmp(getenv("BG3_SHADOW_PARTS"), "5") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
+    assert(!strcmp(getenv("BG3_AB"), "boxes:30") && !strcmp(getenv("BG3_SHADOW_PARTS"), "5") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
     starts_use(&s[11]);
     assert(!strcmp(getenv("BG3_SERVER_US"), "150000") && !strcmp(getenv("BG3_AB"), "server:30") && !getenv("BG3_CPU_TEST"));
     starts_use(&s[12]);
