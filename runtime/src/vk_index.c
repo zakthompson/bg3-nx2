@@ -14,7 +14,7 @@
 // Shadow maps get models with fewer triangles (shadow_model.c): half of a frame's triangles went into them, over a million into
 // maps of 256 pixels. That is for pipelines that take nothing but the position from a vertex and are used in a pass that
 // draws a shadow map. Those that cut holes with a texture read its coordinates, too, and sometimes a color that blends textures; they
-// get models on which the texture stays in its place (BG3_SHADOW_HOLES=0: they keep their own). Act 3 draws most of its walls that way.
+// get models on which the texture stays in its place (BG3_SHADOW_HOLES=0: they keep their own; BG3_AB=holes:<s>: in turns). Act 3 draws most of its walls that way.
 // Characters keep their models, as the graphics chip computes their positions. The vertex buffer is watched like the index buffer.
 // BG3_INDEX_STATS=1: how many of the triangles in shadow maps are drawn with which model, and why not with a simpler one.
 // BG3_SHADOW_MODELS=<mm> is how far the surface may move, on average around a vertex; 0 leaves the shadows as they are.
@@ -22,6 +22,7 @@
 #include "index_order.h"
 #include "order_cache.h"
 #include "shadow_model.h"
+#include "vk_ab.h"
 #include "../../platform/os/os.h"
 #include <math.h>
 #include <pthread.h>
@@ -340,7 +341,7 @@ uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, ui
         }
         if (s->shadow && s->pipeline & POSITIONS && count == x->count && s->bytes == x->bytes && shadow_error() > 0) {
             const int shadow = __atomic_load_n(&x->shadow.state, __ATOMIC_ACQUIRE);
-            if (shadow == READY) want = same_vertices(s, &x->shadow, vertex) ? SHADOW : want;
+            if (shadow == READY) want = same_vertices(s, &x->shadow, vertex) && !(s->pipeline & TEXTURE && bg3_ab_off("holes")) ? SHADOW : want;
             else if (shadow == NEW || shadow == WANTED) want_shadow(s, x, instances, vertex, first_instance);
         }
     }

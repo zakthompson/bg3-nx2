@@ -6,4 +6,5 @@
 5. Act 3, far shadows every other frame in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FAR_SHADOW=2 | BG3_AB=far:20 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 6. Last save, far shadows every other frame in turns | BG3_PIECES=1 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FAR_SHADOW=2 | BG3_AB=far:20
 7. Act 3, many regions of memory as before | BG3_HEAP_LEFT_MB=0 | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
+8. Act 3, simpler shadows of walls in turns | BG3_PIECES=1 | BG3_USER=act3 | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_AB=holes:20 | BG3_SETTINGS=TextureDetail=3 TerrainTextureDetail=3
 Main menu

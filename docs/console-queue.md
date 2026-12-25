@@ -207,6 +207,8 @@ turns every 20 seconds, so nobody has to judge that by eye. There, walk around a
    flicker or jump every other 20 seconds?
 6. **6. Last save, far shadows every other frame in turns**: the same on the Nautiloid.
 7. **7. Act 3, many regions of memory as before**: only if 1 doesn't start or crashes.
+8. **8. Act 3, simpler shadows of walls in turns** (in the next upload; not on the console yet on 2026-12-25, 11:10): walk around for two
+   minutes. Do the shadows of buildings change every 20 seconds?
 
 Tell me if textures stay blurry for long or change between blurry and sharp.
 
