@@ -166,6 +166,8 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Idea | Gain | State |
 |---|---|---|
 | Go below the game's lowest detail: `ModelDetail`, `DetailDistance` and `InstanceDistance` | guess: 1 to 4 ms, and less work for the processor | `DetailDistance` is the smallest size on the screen that is still drawn: 0.016, 0.018, 0.02. No gain for the processor from 0.05 in Act 3; triangles not compared yet. `BG3_SET` changes such numbers while the game runs |
+| Shadows of lamps drawn anew only every nth frame, and none for lamps whose light isn't in the picture | unknown; standing in Act 3, 990 of 2,430 draws per frame are for four maps that are probably lamps', 540 for the sun's, 900 for the picture (counted, log 64) | being worked on (branch `lamp-shadows`), as early in the chain as possible, so that culling and recording go away too |
+| Leave out what is hidden behind walls | unknown | the game contains a library for that (Masked Occlusion Culling) and models marked `IsOccluder`; whether it uses them isn't known yet |
 | Keep shadows of what doesn't move, and draw only the rest anew | guess: 2 to 6 ms, more with many lamps | open; best next step |
 | Throw away triangles that can't be seen in a compute pass, once for depth and G-buffer | Doom Eternal: up to 5 ms; AC Unity: under 10% in the main picture | open; first count on a captured frame how many would go |
 | Depth pass only with large things, the rest straight into the G-buffer | guess: 1 to 2 of 3.6 ms | open; perhaps the cheapest large test. Whatever reads the depth in between must be checked |
