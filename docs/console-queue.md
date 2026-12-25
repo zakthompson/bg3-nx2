@@ -188,6 +188,12 @@ Starts 1, 2, 3, 7 and 8 of the next list (logs 33 to 37, 2026-12-25):
 - **The memory test ended at the first fault** (log 37). No crash has ever reached our handler in 37 logs, so the console doesn't seem to
   pass faults on to the program. Memory can't be fetched back unnoticed that way.
 
+Start 1 of that list crashed twice while loading (logs 38 and 39). Our own fault: all but 1.5 GB had become one region, and only requests of
+16 MiB and more were served from it. The graphics driver also takes chunks of 4 MiB + 64 KiB, 195 of them (828 MiB) by the end of the
+menu, and those had to fit into the rest. About 90 MiB were left there while 5.4 GB lay unused in the region. Every other start would have had the
+same region. Now requests from 1 MiB on come from the region, 768 MiB stay outside, and small requests get room in the region if that is
+used up. `tests/console_heap_test.c` failed the same way before (82 MiB left) and checks it now.
+
 What to do now, all in handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
 turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
 

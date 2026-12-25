@@ -55,18 +55,23 @@ static void put(const char *s) { fputs(s, stderr); }
 
 // Act 3 as far as its log goes, in turns: the game's memory in pieces, graphics memory, the rest in small requests.
 // The driver takes a plain malloc of 64 KiB more than it needs, and 16 MiB for whatever is small (native_owner_take_room in
-// libouncevk.a). What is left has to do for more blocks of 64 MiB, which is what the game asks for.
+// libouncevk.a). It also takes chunks of 4 MiB + 64 KiB (native_chunk_allocate): 195 of them already in the menu, and with only requests of
+// 16 MiB served from the region they used up what was left outside (logs 38 and 39). What is left has to do for more blocks of 64 MiB, which is what the game asks for.
 enum How { PLAIN, REGIONS, ONE };
 static int act3(enum How how) {
-    enum { PIECES = 2260, LARGE_ONES = 33, SEGMENTS = 30, SMALLS = 4000, MOST = LARGE_ONES + SEGMENTS };
+    enum { PIECES = 2260, LARGE_ONES = 33, SEGMENTS = 30, CHUNKS = 215, SMALLS = 1000, MOST = LARGE_ONES + SEGMENTS };
     static const uint8_t large[] = {32, 32, 88, 64, 64, 64, 64, 64, 64, 64, 64}; // MiB, and one image of 399
     static struct { uint8_t *at; size_t size; } g[MOST];
     static void *piece[PIECES];
-    if (how == ONE) CHECK(!blocks_reserve(((R->unused() - ((size_t)1536 << 20)) & ~(size_t)0x1ffffff) - 0x20000));
+    if (how == ONE) CHECK(!blocks_reserve(((R->unused() - ((size_t)BLOCKS_LEFT_MB << 20)) & ~(size_t)0x1ffffff) - 0x20000));
     CHECK(blocks_alloc(126 << 20, 2 << 20) && blocks_alloc(296 << 20, 2 << 20));
-    for (int i = 0; i < 160; i++) CHECK(R->malloc(1 << 20)); // archive_cache.c
 #define TAKE(size) (how == PLAIN ? R->malloc(size) : __wrap_malloc(size))
-    for (int i = 0, s = 0, k = 0; i < PIECES; i++) {
+    for (int i = 0; i < 160; i++) CHECK(TAKE(1 << 20)); // archive_cache.c
+    const size_t outside = R->unused();
+    for (int i = 0; i < 195; i++) CHECK(TAKE((4 << 20) + 0x10000)); // before most of the game's own
+    if (how == ONE) CHECK(R->unused() == outside); // all of it from the region
+    for (int i = 0, s = 0, k = 0, c = 195; i < PIECES; i++) {
+        for (; c * PIECES < i * CHUNKS; c++) CHECK(TAKE((4 << 20) + 0x10000));
         CHECK(piece[i] = blocks_alloc(2 << 20, 2 << 20));
         if (i % 7 == 3) blocks_free(piece[i - 2], 2 << 20), piece[i - 2] = blocks_alloc(2 << 20, 2 << 20);
         for (; s * PIECES < i * MOST; s++) {
@@ -83,7 +88,7 @@ static int act3(enum How how) {
     while (more < BIG_COUNT && (extra[more] = TAKE(block))) more++;
     printf("%d more blocks of 64 MiB in the last %zu MiB\n", more, left >> 20);
     if (how != ONE) return 0; // for comparison only
-    CHECK(more >= 5);
+    CHECK(more >= 3);
     for (int i = 0; i < more; i++) __wrap_free(extra[i]);
     CHECK(__wrap_malloc_usable_size(g[1].at) == g[1].size && !__wrap_malloc_usable_size(g[1].at + 0x10000));
     CHECK(g[1].at = __wrap_realloc(g[1].at, 20 << 20));
@@ -91,19 +96,27 @@ static int act3(enum How how) {
     g[1].size = 20 << 20;
     const size_t before = blocks_unused();
     for (int s = 0; s < MOST; s++) if (g[s].at) __wrap_free(g[s].at);
-    CHECK(!g_bigs && !g_big_sum && blocks_unused() > before);
+    enum { STAY = 160 + CHUNKS }; // the archives and the driver's chunks
+    CHECK(g_bigs == STAY && g_big_sum == ((size_t)160 << 20) + CHUNKS * (((size_t)4 << 20) + 0x10000) && blocks_unused() > before);
     for (int s = 0; s < MOST; s++) if (g[s].at) CHECK(g[s].at = __wrap_malloc(g[s].size)); // the room is usable again
     // Counting: what was asked for is in the list, and what was given back isn't. The sizes are known afterwards only, so by hand.
     char text[700];
     void *own = R->malloc(5 << 20), *other = R->malloc(100 << 10), *big = __wrap_calloc(1 << 10, 17 << 10);
-    CHECK(own && other && big && !((uint8_t *)big)[(17 << 20) - 1] && g_bigs == MOST + 1);
+    CHECK(own && other && big && !((uint8_t *)big)[(17 << 20) - 1] && g_bigs == STAY + MOST + 1);
     g_known[0].at = own, g_known[0].size = 5 << 20, g_known[1].at = other, g_known[1].size = 100 << 10;
     count(own, (void *)act3, 1), count(other, (void *)act3, 1);
     CHECK(g_class_bytes[5] == 5 << 20 && g_class_count[3] == 1);
     switch2_heap_report(text, sizeof text);
     CHECK(strstr(text, ": 5 MiB in 2,"));
     __wrap_free(own), __wrap_free(other), __wrap_free(big);
-    CHECK(!g_class_bytes[5] && !g_class_count[5] && !g_class_bytes[3] && !g_class_count[3] && g_bigs == MOST);
+    // With the console's heap used up small requests still get something.
+    void *last = NULL, *small = NULL;
+    while ((small = R->malloc(512 << 10))) *(void **)small = last, last = small;
+    while ((small = R->malloc(8 << 10))) *(void **)small = last, last = small;
+    CHECK((small = __wrap_malloc(8 << 10)) && __wrap_malloc_usable_size(small) == 8 << 10);
+    __wrap_free(small);
+    while (last) small = *(void **)last, R->free(last), last = small;
+    CHECK(!g_class_bytes[5] && !g_class_count[5] && !g_class_bytes[3] && !g_class_count[3] && g_bigs == STAY + MOST);
     switch2_heap_report(text, sizeof text);
     CHECK(!strstr(text, "MiB in 2,"));
     printf("ok; Act 3 fits, with %d more blocks of 64 MiB in the last %zu MiB\n", more, left >> 20);

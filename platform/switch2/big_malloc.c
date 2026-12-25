@@ -1,8 +1,10 @@
-// The program's requests of 16 MiB and more, served from blocks.h instead of the console's allocator, and a count of the others.
+// The program's requests of 1 MiB and more, served from blocks.h instead of the console's allocator, and a count of the others.
 //
 // That allocator fits a request of 16 MiB or more into one of its 32 MiB chunks or begins a new one, so two of 16 MiB + 64 KiB,
 // which is what the graphics driver takes its memory in, need 64 MiB: of 8942 MiB only 4529 could be used like that
 // (tests/console_heap_test.c). Act 3 twice ended with "growth of 0x1000000 bytes failed", with 780 and 700 MiB free.
+// Since nearly all memory is one region (main.c) that allocator only has the rest, so all that adds up must come here. That includes the
+// driver's chunks of 4 MiB + 64 KiB, 830 MiB in the menu: with a limit of 16 MiB they used up the rest and the game crashed (logs 38, 39).
 // The linker sends the whole program's calls here (--wrap in tools/build_switch2.sh).
 #include "../os/blocks.h"
 #include <errno.h>
@@ -20,7 +22,7 @@ size_t __real_malloc_usable_size(void *at);
 size_t __real_heapGetFreeSize(void);
 #endif
 
-enum { BIG_LEAST = 16 << 20, BIG_COUNT = 4096 };
+enum { BIG_LEAST = 1 << 20, BIG_COUNT = 1 << 14 };
 static struct { void *at; size_t size; } g_big[BIG_COUNT];
 static int g_bigs;
 static size_t g_big_sum;
@@ -109,8 +111,19 @@ static void *big_alloc(size_t size) {
     pthread_mutex_unlock(&g_big_lock);
     return at;
 }
-// When the console's heap is used up there may still be room in the region.
-static void *or_block(void *at, size_t size) { return at || size < BLOCKS_STEP / 16 ? at : big_alloc(size); }
+// When the console's heap is used up there may still be room in the region. A small request then wastes most of a step, but gets something.
+static void *or_block(void *at, size_t size) {
+    static int64_t times;
+    if (at || !size) return at;
+    at = big_alloc(size);
+    const int64_t n = __atomic_add_fetch(&times, 1, __ATOMIC_RELAXED);
+    if (!at || !(n & (n - 1))) {
+        char text[120];
+        snprintf(text, sizeof text, "[mem] the console's heap has no room for %zu bytes (%lld times): %s\n", size, (long long)n, at ? "from the region" : "refused");
+        fputs(text, stderr);
+    }
+    return at;
+}
 static void *get(size_t size, const void *who) {
     void *at = size >= BIG_LEAST ? big_alloc(size) : NULL;
     if (at || !(at = __real_malloc(size))) return or_block(at, size);

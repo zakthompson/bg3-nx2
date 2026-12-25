@@ -190,8 +190,8 @@ int main(void) {
         os_exit(0);
     }
     // Nearly all memory in one region, before anything else is in the way (platform/os/blocks.h). What stays outside is for all
-    // requests below 16 MiB of our own and the driver's. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
-    const uint64_t left = (getenv("BG3_HEAP_LEFT_MB") ? strtoull(getenv("BG3_HEAP_LEFT_MB"), NULL, 10) : 1536) << 20, chunk = 32 << 20, all = os_free_memory();
+    // requests below 1 MiB of our own and the driver's: 320 MiB in the menu. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
+    const uint64_t left = (getenv("BG3_HEAP_LEFT_MB") ? strtoull(getenv("BG3_HEAP_LEFT_MB"), NULL, 10) : BLOCKS_LEFT_MB) << 20, chunk = 32 << 20, all = os_free_memory();
     if (left && all > left + chunk) {
         const uint64_t size = (all - left) / chunk * chunk - 0x20000;
         fprintf(stderr, "[mem] one region of %llu MiB: %s\n", (unsigned long long)size >> 20, blocks_reserve(size) ? "refused" : "taken");

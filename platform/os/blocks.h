@@ -11,7 +11,7 @@
 #define BG3_PLATFORM_BLOCKS_H
 #include <stddef.h>
 
-enum { BLOCKS_STEP = 0x10000, BLOCKS_REGION = 800 << 20 };
+enum { BLOCKS_STEP = 0x10000, BLOCKS_REGION = 800 << 20, BLOCKS_LEFT_MB = 768 }; // LEFT: what the console leaves to its allocator, see big_malloc.c
 
 void *blocks_alloc(size_t size, size_t align); // align: a power of two. NULL: out of memory
 void blocks_free(void *at, size_t size);       // with the size it was asked for
