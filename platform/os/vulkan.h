@@ -14,5 +14,12 @@ int plat_vk_gpu_cached(int on);
 VkImageUsageFlags bg3_shot_usage(void); // what the swapchain's images need for that; 0 when it's off
 void bg3_shot_swapchain(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, VkPhysicalDevice pd, VkDevice dev,
                         uint32_t queue_family, VkSwapchainKHR sc, const VkSwapchainCreateInfoKHR *ci);
-int bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi); // 1: it has waited for the semaphores in `pi`
+// If this isn't NULL, it waits for the semaphores in `pi`, and presenting must wait for the one it returns instead.
+const VkSemaphore *bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi);
+
+// The frame rate in a corner of the picture, with BG3_SHOW_FPS=1. See vk_fps.c.
+VkImageUsageFlags bg3_fps_usage(void);
+void bg3_fps_swapchain(PFN_vkGetDeviceProcAddr gdpa, VkDevice dev, uint32_t queue_family, VkSwapchainKHR sc, const VkSwapchainCreateInfoKHR *ci);
+void bg3_fps_destroy_swapchain(PFN_vkGetDeviceProcAddr gdpa, VkDevice dev, VkSwapchainKHR sc);
+const VkSemaphore *bg3_fps_present(VkQueue queue, const VkPresentInfoKHR *pi); // as above
 #endif

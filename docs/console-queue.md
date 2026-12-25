@@ -49,10 +49,16 @@ What to expect: standing on the Nautiloid takes 13.9 ms of core time per frame o
 Mac's time in the menu, so about 76 ms, or 13 ms on each of its six cores. In the menu 18 of 37 ms of the graphics chip's passes
 depend on the number of pixels, which upscaling cuts; 10 ms are shadow maps, which it doesn't. They are what to look at next.
 
+The top left corner now shows the frame rate of the last second and the longest frame of the last three (`BG3_SHOW_FPS=0` in
+`settings.txt` turns it off). Locked 30 would be 30 FPS or more with MAX at 33 to 34 ms. The game has no such display: its option
+`-stats` draws nothing. Log 7 also showed hitches of our own making: 170 ms for each picture of the screen (every 20 s) and 84 ms
+for each printed profile (every 10 s). Both are now done by threads; on the Mac the pictures' hitch of 79 ms is gone.
+
 What to do now, two starts of about 3 minutes each, in handheld mode:
 
 1. **Hold ZL** from choosing the program until the screen changes. It goes straight into the last save, without the menu. Walk
    around for two minutes, open the inventory once, then close the game with HOME. Is it smooth? Is the picture too soft?
+   Which FPS and MAX does it show, standing still and walking?
 2. The same with **ZR** held: the same save drawn at the full 1280x720, to compare the picture and the time.
 
 If it says that the system uses the addresses that the game needs, close the homebrew menu with HOME and open it again.

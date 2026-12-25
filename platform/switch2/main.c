@@ -126,6 +126,7 @@ int main(void) {
     setenv("BG3_SHOT_DIR", logs, 0);
     setenv("BG3_VK_PROFILE", "2", 0); // for as long as the graphics chip is what holds it back
     setenv("BG3_SHOT_EVERY", "20", 0);
+    setenv("BG3_SHOW_FPS", "1", 0); // while we measure
     setenv("BG3_VK_CHIP_ONLY", "1", 0);
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");

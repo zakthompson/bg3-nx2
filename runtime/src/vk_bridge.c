@@ -556,7 +556,7 @@ static float g_prof_ts_period = 1.0f;
 static PFN_vkCmdWriteTimestamp g_prof_cmd_ts = NULL;
 static PFN_vkResetQueryPool g_prof_reset_qp = NULL;
 static PFN_vkGetQueryPoolResults g_prof_get_qpr = NULL;
-static volatile int g_prof_state = 0; /* 0=idle, 1=capturing, 2=wait_readback */
+static volatile int g_prof_state = 0; /* 0=idle, 1=capturing, 2=wait_readback, 3=being printed */
 static uint64_t g_prof_next_ns = 0;
 static int g_prof_wait_frames = 0;
 static uint32_t g_prof_slot = 0;
@@ -2523,6 +2523,15 @@ static void prof_finish_and_dump(void) {
     }
 }
 
+#ifndef __ANDROID__
+/* On its own thread: the console takes 40 ms to write all these lines, which would be a hitch every 10 s. */
+static void prof_print(void *unused) {
+    (void)unused;
+    prof_finish_and_dump();
+    __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
+}
+#endif
+
 static int32_t vk_prof_AllocateCommandBuffers(SeCpu *c, void *ctx) {
     PFN_vkAllocateCommandBuffers fn = (PFN_vkAllocateCommandBuffers)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -4167,7 +4176,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (ci.minImageCount < 2) ci.minImageCount = 2;
-    ci.imageUsage |= bg3_shot_usage();
+    ci.imageUsage |= bg3_shot_usage() | bg3_fps_usage();
 #endif
     VkResult r = fn(dev, &ci, NULL, out_sc);
     LOGI("vkCreateSwapchainKHR (%ux%u fmt=%d cs=%d imgs=%u pm=%d usage=0x%x) -> %d",
@@ -4186,6 +4195,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     }
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
+    if (r == VK_SUCCESS) bg3_fps_swapchain(g_vk_gdpa, dev, g_swaprb_qfam, *out_sc, &ci);
 #endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
@@ -4197,6 +4207,9 @@ static int32_t vk_custom_DestroySwapchainKHR(SeCpu *c, void *ctx) {
     if (g_swaprb.ready && g_swaprb.swapchain == sc) {
         vk_swaprb_cleanup(dev);
     }
+#ifndef __ANDROID__
+    bg3_fps_destroy_swapchain(g_vk_gdpa, dev, sc);
+#endif
     fn(dev, sc, NULL);
     return sysv_ret_void(c);
 }
@@ -4516,9 +4529,18 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         }
     }
 #ifndef __ANDROID__
-    if (bg3_shot_present(queue, puse)) {
+    const VkSemaphore *drawn = bg3_fps_present(queue, puse);
+    if (drawn) {
         pi_mod = *puse;
-        pi_mod.waitSemaphoreCount = 0;
+        pi_mod.waitSemaphoreCount = 1;
+        pi_mod.pWaitSemaphores = drawn;
+        puse = &pi_mod;
+    }
+    drawn = bg3_shot_present(queue, puse);
+    if (drawn) {
+        pi_mod = *puse;
+        pi_mod.waitSemaphoreCount = 1;
+        pi_mod.pWaitSemaphores = drawn;
         puse = &pi_mod;
     }
 #endif
@@ -4592,8 +4614,13 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             g_prof_wait_frames = 5;
         } else if (st == 2) {
             if (--g_prof_wait_frames <= 0) {
+#ifndef __ANDROID__
+                __atomic_store_n(&g_prof_state, 3, __ATOMIC_RELEASE);
+                if (os_thread_start(prof_print, NULL, 0x40000)) __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
+#else
                 prof_finish_and_dump();
                 __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
+#endif
             }
         } else if (st == 0 && frames >= 30 && t_end >= g_prof_next_ns) {
             g_prof_next_ns = t_end + 10000000000ULL;
