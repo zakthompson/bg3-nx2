@@ -1,6 +1,7 @@
 // The parts of linux_api.h that need nothing special from the machine.
 #include "linux_api.h"
 #include "os.h"
+#include "waits.h"
 #include "sync.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -156,7 +157,7 @@ int64_t lx_futex(uint32_t *word, int op, uint32_t val, const struct timespec *ti
         ns = lx_until_ns(timeout, op & REALTIME ? LX_CLOCK_REALTIME : LX_CLOCK_MONOTONIC);
         break;
     case WAKE: case WAKE_BITSET:
-        os_futex_wake(word, (int)val);
+        waits_futex_wake(word, (int)val);
         return 0;
     default: errno = ENOSYS; return -1;
     }
@@ -164,7 +165,7 @@ int64_t lx_futex(uint32_t *word, int op, uint32_t val, const struct timespec *ti
         errno = EAGAIN;
         return -1;
     }
-    if (ns == 0 || os_futex_wait(word, val, ns) == OS_TIMED_OUT) {
+    if (ns == 0 || waits_futex_wait(word, val, ns) == OS_TIMED_OUT) {
         errno = ETIMEDOUT;
         return -1;
     }
@@ -300,7 +301,7 @@ int lx_clock_nanosleep(int clock, int flags, const struct timespec *t, struct ti
         lx_clock_gettime(clock, &now);
         ns -= now.tv_sec * 1000000000ll + now.tv_nsec;
     }
-    if (ns > 0) os_sleep_ns((uint64_t)ns);
+    if (ns > 0) waits_sleep((uint64_t)ns);
     if (rem) *rem = (struct timespec){0};
     return 0;
 }

@@ -5,6 +5,8 @@
 #include "../../platform/os/linux_api.h"
 #include "../../platform/os/os.h"
 #include "../../platform/os/sync.h"
+#include "../../platform/os/waits.h"
+#include "waits.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -124,7 +126,7 @@ static void run_dtors(SeCpu *c) {
 static void finish(Thread *t, uint64_t result) {
     t->result = result;
     __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
-    os_futex_wake(&t->done, INT_MAX);
+    waits_futex_wake(&t->done, INT_MAX);
     release(t);
 }
 static void entry(void *p) {
@@ -172,7 +174,8 @@ static int32_t s_join(SeCpu *c) {
     uint64_t *out = ARG(uint64_t *, 1);
     if (!t) return sysv_ret(c, L_ESRCH);
     if (t == self()) return sysv_ret(c, L_EDEADLK);
-    while (!__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) os_futex_wait(&t->done, 0, -1);
+    WAITS_FROM_CPU("join", c);
+    while (!__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) waits_futex_wait(&t->done, 0, -1);
     if (out) *out = t->result;
     release(t);
     return sysv_ret(c, 0);
@@ -253,6 +256,7 @@ void bg3_smart_yield(void) {
     else if (row < 64) os_yield();
     else os_sleep_ns(row < 256 ? 10000 : 50000);
     last = row < 64 ? now : os_monotonic_ns();
+    if (waits()) os_waits->spun(row, now);
 }
 void bg3_pin_render_thread(void) { self(); }
 
@@ -262,10 +266,10 @@ void bg3_pin_render_thread(void) { self(); }
 #define R(x) ((GuestRwlock *)(uintptr_t)(x))
 #define S(x) ((GuestSem *)(uintptr_t)(x))
 #define T(x) ((const struct timespec *)(uintptr_t)(x))
-static uint64_t f_mutex_lock(uint64_t m) { return (uint64_t)gm_lock(M(m)); }
+static uint64_t f_mutex_lock(uint64_t m) { WAITS_FROM("mutex"); return (uint64_t)gm_lock(M(m)); }
 static uint64_t f_mutex_trylock(uint64_t m) { return (uint64_t)gm_trylock(M(m)); }
 static uint64_t f_mutex_unlock(uint64_t m) { return (uint64_t)gm_unlock(M(m)); }
-static uint64_t f_mutex_timedlock(uint64_t m, uint64_t t) { return (uint64_t)gm_timedlock(M(m), T(t)); }
+static uint64_t f_mutex_timedlock(uint64_t m, uint64_t t) { WAITS_FROM("mutex"); return (uint64_t)gm_timedlock(M(m), T(t)); }
 static uint64_t f_mutex_init(uint64_t m, uint64_t attr) {
     memset(M(m), 0, sizeof(GuestMutex));
     if (attr) M(m)->kind = *(const int32_t *)(uintptr_t)attr & 3;
@@ -276,14 +280,14 @@ static uint64_t f_cond_init(uint64_t x, uint64_t attr) {
     if (attr) C(x)->clock = *(const int32_t *)(uintptr_t)attr;
     return 0;
 }
-static uint64_t f_cond_wait(uint64_t x, uint64_t m) { return (uint64_t)gc_wait(C(x), M(m), NULL); }
-static uint64_t f_cond_timedwait(uint64_t x, uint64_t m, uint64_t t) { return (uint64_t)gc_wait(C(x), M(m), T(t)); }
+static uint64_t f_cond_wait(uint64_t x, uint64_t m) { WAITS_FROM("signal"); return (uint64_t)gc_wait(C(x), M(m), NULL); }
+static uint64_t f_cond_timedwait(uint64_t x, uint64_t m, uint64_t t) { WAITS_FROM("timed signal"); return (uint64_t)gc_wait(C(x), M(m), T(t)); }
 static uint64_t f_cond_signal(uint64_t x) { return (uint64_t)gc_signal(C(x)); }
 static uint64_t f_cond_broadcast(uint64_t x) { return (uint64_t)gc_broadcast(C(x)); }
 static uint64_t f_rwlock_init(uint64_t r) { memset(R(r), 0, sizeof(GuestRwlock)); return 0; }
-static uint64_t f_rdlock(uint64_t r) { return (uint64_t)gr_rdlock(R(r)); }
+static uint64_t f_rdlock(uint64_t r) { WAITS_FROM("read lock"); return (uint64_t)gr_rdlock(R(r)); }
 static uint64_t f_tryrdlock(uint64_t r) { return (uint64_t)gr_tryrdlock(R(r)); }
-static uint64_t f_wrlock(uint64_t r) { return (uint64_t)gr_wrlock(R(r)); }
+static uint64_t f_wrlock(uint64_t r) { WAITS_FROM("write lock"); return (uint64_t)gr_wrlock(R(r)); }
 static uint64_t f_trywrlock(uint64_t r) { return (uint64_t)gr_trywrlock(R(r)); }
 static uint64_t f_rwunlock(uint64_t r) { return (uint64_t)gr_unlock(R(r)); }
 static uint64_t sem_result(int e) {
@@ -298,16 +302,17 @@ static uint64_t f_sem_init(uint64_t s, uint64_t shared, uint64_t value) {
     S(s)->value = (uint32_t)value;
     return 0;
 }
-static uint64_t f_sem_wait(uint64_t s) { return sem_result(gs_wait(S(s), NULL)); }
-static uint64_t f_sem_timedwait(uint64_t s, uint64_t t) { return sem_result(gs_wait(S(s), T(t))); }
+static uint64_t f_sem_wait(uint64_t s) { WAITS_FROM("semaphore"); return sem_result(gs_wait(S(s), NULL)); }
+static uint64_t f_sem_timedwait(uint64_t s, uint64_t t) { WAITS_FROM("timed semaphore"); return sem_result(gs_wait(S(s), T(t))); }
 static uint64_t f_sem_post(uint64_t s) { return sem_result(gs_post(S(s))); }
 static uint64_t f_spin_init(uint64_t s) { __atomic_store_n((uint32_t *)(uintptr_t)s, 0, __ATOMIC_RELEASE); return 0; }
 static uint64_t f_spin_lock(uint64_t s) {
+    WAITS_FROM("spin lock");
     for (int i = 0; __atomic_exchange_n((uint32_t *)(uintptr_t)s, 1, __ATOMIC_ACQUIRE); i++)
         if (i < 64) os_pause(); else bg3_smart_yield();
     return 0;
 }
-static uint64_t f_yield(void) { bg3_smart_yield(); return 0; }
+static uint64_t f_yield(void) { WAITS_FROM("yields"); bg3_smart_yield(); return 0; }
 static uint64_t f_self(void) { return (uint64_t)(uintptr_t)self(); }
 static uint64_t f_equal(uint64_t a, uint64_t b) { return a == b; }
 
@@ -317,12 +322,13 @@ static int32_t s_once(SeCpu *c) {
     if (__atomic_load_n(state, __ATOMIC_ACQUIRE) == 2) return sysv_ret(c, 0);
     if (__atomic_compare_exchange_n(state, &s, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
         bg3_call_guest(c, SYSV_ARG1(c), 0, 0, 0, 0, 0, 0);
-        if (__atomic_exchange_n(state, 2, __ATOMIC_RELEASE) == 3) os_futex_wake(state, INT_MAX);
+        if (__atomic_exchange_n(state, 2, __ATOMIC_RELEASE) == 3) waits_futex_wake(state, INT_MAX);
         return sysv_ret(c, 0);
     }
+    WAITS_FROM_CPU("once", c);
     while (s != 2) {
         if (s == 1 && !__atomic_compare_exchange_n(state, &s, 3, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) continue;
-        os_futex_wait(state, 3, -1);
+        waits_futex_wait(state, 3, -1);
         s = __atomic_load_n(state, __ATOMIC_ACQUIRE);
     }
     return sysv_ret(c, 0);
@@ -343,6 +349,7 @@ SLOW1(f_trywrlock) SLOW1(f_rwunlock) SLOW3(f_sem_init) SLOW1(f_sem_wait) SLOW2(f
 SLOW1(f_spin_init) SLOW1(f_spin_lock) SLOW0(f_yield) SLOW0(f_self) SLOW2(f_equal)
 
 void bg3_register_pthread_shims(void) {
+    bg3_waits_start();
 #define FAST(name, f) bg3_register_fast_trampoline(name, f##_slow, (const void *)f)
     FAST("pthread_getspecific", f_getspecific);
     FAST("pthread_setspecific", f_setspecific);

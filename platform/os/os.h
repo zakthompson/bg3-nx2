@@ -40,6 +40,7 @@ void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint
 size_t os_read_other(uint64_t from, void *out, size_t size); // memory that may be gone: how many bytes could be read
 uint64_t os_program_start(void);
 void os_driver_times(char *text, size_t size); // the same for the graphics driver; without a text it only starts again from zero
+uint64_t os_thread_cpu_ns(void); // how long the calling thread has computed
 void os_yield(void);
 void os_sleep_ns(uint64_t ns);
 static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }

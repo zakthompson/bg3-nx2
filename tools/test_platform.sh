@@ -47,3 +47,4 @@ done
 for t in "${tests[@]}"; do wait "$t"; done
 run vk_wait_test # by itself, as it measures times
 run profile_test # the same
+run waits_test

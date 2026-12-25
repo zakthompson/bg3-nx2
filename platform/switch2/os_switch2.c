@@ -455,6 +455,11 @@ void os_thread_name_other(void *thread, const char *name) {
 }
 void os_thread_name(const char *name) { os_thread_name_other(t_started, name); }
 void *os_thread_self(void) { return t_started; }
+uint64_t os_thread_cpu_ns(void) {
+    u64 ticks = 0;
+    svcGetInfo(&ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, (u64)-1);
+    return armTicksToNs(ticks);
+}
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 

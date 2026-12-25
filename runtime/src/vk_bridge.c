@@ -43,6 +43,7 @@
 #include "lua_lazy.h"
 #include "server_tick.h"
 #include "people_distance.h"
+#include "../../platform/os/waits.h"
 #include "vk_slow.h"
 #include "vk_room.h"
 #include "vk_wait.h"
@@ -258,7 +259,9 @@ DEF_VK_DIR5(vkUpdateDescriptorSets)
 static VkFn3 g_vkd_vkWaitSemaphoresKHR = NULL; /* how the game waits for the graphics chip */
 static int32_t vk_dir_vkWaitSemaphoresKHR(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
+    WAITS_BEGIN("graphics chip", c);
     uint64_t r = g_vkd_vkWaitSemaphoresKHR(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c));
+    WAITS_END();
     __atomic_fetch_add(&g_semaphore_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     vk_done('W', t0, 0, 0, 0, 0);
     return sysv_ret(c, r);
@@ -268,7 +271,9 @@ static VkFn4 g_vkd_submit[2]; /* vkQueueSubmit and vkQueueSubmit2KHR */
 static int32_t vk_timed_submit(SeCpu *c, int which) {
     uint64_t t0 = vk_now_ns();
     bg3_vk_far_hold = prof_measures();
+    WAITS_BEGIN("submit", c);
     uint64_t r = g_vkd_submit[which](SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c));
+    WAITS_END();
     __atomic_fetch_add(&g_submit_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     uint32_t count = 0, waits = 0, signals = 0;
     for (uint32_t i = 0; i < (uint32_t)SYSV_ARG1(c); i++) {
@@ -308,8 +313,10 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
         status = (PFN_vkGetFenceStatus)bg3_vk_slow_function("vkGetFenceStatus", g_vk_gdpa((VkDevice)(uintptr_t)SYSV_ARG0(c), "vkGetFenceStatus"));
         __atomic_store_n(&ask, status && e && atoi(e) && !bg3_vk_queue_on(), __ATOMIC_RELEASE); /* vk_queue.c does it itself */
     }
+    WAITS_BEGIN("graphics chip", c);
     uint64_t r = ask > 0 && !bg3_ab_off("fences") ? (uint64_t)(int64_t)bg3_vk_wait(status, (VkDevice)(uintptr_t)SYSV_ARG0(c), (uint32_t)SYSV_ARG1(c), (const VkFence *)(uintptr_t)SYSV_ARG2(c), (VkBool32)SYSV_ARG3(c), SYSV_ARG4(c))
                          : g_vkd_vkWaitForFences(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c));
+    WAITS_END();
     uint64_t dt = vk_now_ns() - t0;
     if (dt > 50000ULL) __atomic_fetch_add(&g_vk_fence_acc_ns, dt, __ATOMIC_RELAXED);
     vk_done('F', t0, 0, 0, 0, 0);
@@ -4508,12 +4515,14 @@ static int32_t vk_custom_DestroySwapchainKHR(SeCpu *c, void *ctx) {
 static int32_t vk_custom_AcquireNextImageKHR(SeCpu *c, void *ctx) {
     PFN_vkAcquireNextImageKHR fn = (PFN_vkAcquireNextImageKHR)ctx;
     uint64_t t0 = vk_now_ns();
+    WAITS_BEGIN("next picture", c);
     VkResult r = fn((VkDevice)(uintptr_t)SYSV_ARG0(c),
                     (VkSwapchainKHR)(uintptr_t)SYSV_ARG1(c),
                     SYSV_ARG2(c),
                     (VkSemaphore)(uintptr_t)SYSV_ARG3(c),
                     (VkFence)(uintptr_t)SYSV_ARG4(c),
                     (uint32_t *)(uintptr_t)SYSV_ARG5(c));
+    WAITS_END();
     __atomic_fetch_add(&g_vk_acq_acc_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;
     return sysv_ret(c, (uint64_t)(int64_t)r);
@@ -4522,9 +4531,11 @@ static int32_t vk_custom_AcquireNextImageKHR(SeCpu *c, void *ctx) {
 static int32_t vk_custom_AcquireNextImage2KHR(SeCpu *c, void *ctx) {
     PFN_vkAcquireNextImage2KHR fn = (PFN_vkAcquireNextImage2KHR)ctx;
     uint64_t t0 = vk_now_ns();
+    WAITS_BEGIN("next picture", c);
     VkResult r = fn((VkDevice)(uintptr_t)SYSV_ARG0(c),
                     (const VkAcquireNextImageInfoKHR *)(uintptr_t)SYSV_ARG1(c),
                     (uint32_t *)(uintptr_t)SYSV_ARG2(c));
+    WAITS_END();
     __atomic_fetch_add(&g_vk_acq_acc_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     if (r == VK_SUBOPTIMAL_KHR) r = VK_SUCCESS;
     return sysv_ret(c, (uint64_t)(int64_t)r);
@@ -4815,6 +4826,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         __atomic_store_n(&g_bg3_present_tid, (int)gettid(), __ATOMIC_RELAXED);
     }
 #endif
+    WAITS_BEGIN("present", c);
     uint64_t t_pre = vk_now_ns();
     VkQueue queue = (VkQueue)(uintptr_t)SYSV_ARG0(c);
     const VkPresentInfoKHR *pin = (const VkPresentInfoKHR *)(uintptr_t)SYSV_ARG1(c);
@@ -4972,6 +4984,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             __atomic_store_n(&g_prof_state, 1, __ATOMIC_RELEASE);
         }
     }
+    WAITS_END();
     if (win_start_ns == 0) {
         win_start_ns = t_end;
         last_ns = t_end;

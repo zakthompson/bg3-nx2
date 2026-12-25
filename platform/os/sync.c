@@ -1,5 +1,6 @@
 #include "sync.h"
 #include "os.h"
+#include "waits.h"
 #include <limits.h>
 
 #define L_EPERM 1
@@ -13,6 +14,7 @@
     __atomic_compare_exchange_n(p, old, new, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)
 
 enum { SPINS = 100 };
+const OsWaits *os_waits;
 
 static uint32_t self(void) {
     static __thread uint32_t tid;
@@ -38,12 +40,12 @@ static int lock_slow(uint32_t *state, const struct timespec *until) {
     while (__atomic_exchange_n(state, 2, __ATOMIC_ACQUIRE) != 0) {
         int64_t left = lx_until_ns(until, LX_CLOCK_REALTIME);
         if (left == 0) return L_ETIMEDOUT;
-        os_futex_wait(state, 2, left);
+        waits_futex_wait(state, 2, left);
     }
     return 0;
 }
 static void unlock_raw(uint32_t *state) {
-    if (__atomic_exchange_n(state, 0, __ATOMIC_RELEASE) == 2) os_futex_wake(state, 1);
+    if (__atomic_exchange_n(state, 0, __ATOMIC_RELEASE) == 2) waits_futex_wake(state, 1);
 }
 
 int gm_timedlock(GuestMutex *m, const struct timespec *until) {
@@ -98,7 +100,7 @@ int gc_wait(GuestCond *c, GuestMutex *m, const struct timespec *until) {
         return e;
     }
     int64_t left = lx_until_ns(until, c->clock);
-    if (left == 0 || os_futex_wait(&c->seq, seq, left) == OS_TIMED_OUT) e = L_ETIMEDOUT;
+    if (left == 0 || waits_futex_wait(&c->seq, seq, left) == OS_TIMED_OUT) e = L_ETIMEDOUT;
     __atomic_fetch_sub(&c->waiters, 1, __ATOMIC_SEQ_CST);
     gm_lock(m);
     m->count = depth;
@@ -106,7 +108,7 @@ int gc_wait(GuestCond *c, GuestMutex *m, const struct timespec *until) {
 }
 static int notify(GuestCond *c, int n) {
     uint64_t before = __atomic_fetch_add(&c->both, 1ull << 32, __ATOMIC_SEQ_CST);
-    if ((uint32_t)before) os_futex_wake(&c->seq, n);
+    if ((uint32_t)before) waits_futex_wake(&c->seq, n);
     return 0;
 }
 int gc_signal(GuestCond *c) { return notify(c, 1); }
@@ -139,7 +141,7 @@ static int rw_wait(GuestRwlock *r, int (*try)(GuestRwlock *), uint32_t busy) {
         uint32_t s = LOAD(&r->state);
         if (!(s & busy)) continue;
         if (!(s & WAITING) && !CAS(&r->state, &s, s | WAITING)) continue;
-        os_futex_wait(&r->state, s | WAITING, -1);
+        waits_futex_wait(&r->state, s | WAITING, -1);
     }
 }
 int gr_rdlock(GuestRwlock *r) { return gr_tryrdlock(r) ? rw_wait(r, gr_tryrdlock, WRITER) : 0; }
@@ -149,7 +151,7 @@ int gr_unlock(GuestRwlock *r) {
     do {
         n = s & WRITER ? 0 : (s & READERS) > 1 ? s - 1 : 0;
     } while (!__atomic_compare_exchange_n(&r->state, &s, n, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
-    if (n == 0 && s & WAITING) os_futex_wake(&r->state, INT_MAX);
+    if (n == 0 && s & WAITING) waits_futex_wake(&r->state, INT_MAX);
     return 0;
 }
 
@@ -173,13 +175,13 @@ int gs_wait(GuestSem *s, const struct timespec *until) {
             e = L_ETIMEDOUT;
             break;
         }
-        os_futex_wait(&s->value, 0, left);
+        waits_futex_wait(&s->value, 0, left);
     }
     __atomic_fetch_sub(&s->waiters, 1, __ATOMIC_SEQ_CST);
     return e;
 }
 int gs_post(GuestSem *s) {
     uint64_t before = __atomic_fetch_add(&s->both, 1, __ATOMIC_SEQ_CST);
-    if (before >> 32) os_futex_wake(&s->value, 1);
+    if (before >> 32) waits_futex_wake(&s->value, 1);
     return 0;
 }

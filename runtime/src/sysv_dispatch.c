@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "bg3_cpu.h"
+#include "../../platform/os/waits.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -472,6 +473,7 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
             res = 0; /* no-op for crashpad signal handlers */
             break;
         case 24: /* sched_yield */
+            WAITS_FROM_CPU("yields", c);
             bg3_smart_yield();
             res = 0;
             break;

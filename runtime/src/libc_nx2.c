@@ -3,6 +3,7 @@
 #include "bg3_cpu.h"
 #include "../../platform/os/linux_api.h"
 #include "../../platform/os/os.h"
+#include "../../platform/os/waits.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -46,10 +47,20 @@ static int32_t opened(SeCpu *c, const char *path, int flags, int mode) {
 static int32_t s_open(SeCpu *c) { return opened(c, ARG(const char *, 0), (int)SYSV_ARG1(c), (int)SYSV_ARG2(c)); }
 static int32_t s_creat(SeCpu *c) { return opened(c, ARG(const char *, 0), LX_O_CREAT | LX_O_TRUNC | 1, (int)SYSV_ARG1(c)); }
 static int32_t s_close(SeCpu *c) { return ret(c, lx_close((int)SYSV_ARG0(c))); }
-static int32_t s_read(SeCpu *c) { return ret(c, lx_read((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c))); }
+static int32_t s_read(SeCpu *c) {
+    WAITS_BEGIN("reading", c);
+    const int64_t r = lx_read((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c));
+    WAITS_END();
+    return ret(c, r);
+}
 static int32_t s_write(SeCpu *c) { return ret(c, lx_write((int)SYSV_ARG0(c), ARG(const void *, 1), SYSV_ARG2(c))); }
 static int32_t s_writev(SeCpu *c) { return ret(c, lx_writev((int)SYSV_ARG0(c), ARG(const struct lx_iovec *, 1), (int)SYSV_ARG2(c))); }
-static int32_t s_pread(SeCpu *c) { return ret(c, lx_pread((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c), (int64_t)SYSV_ARG3(c))); }
+static int32_t s_pread(SeCpu *c) {
+    WAITS_BEGIN("reading", c);
+    const int64_t r = lx_pread((int)SYSV_ARG0(c), ARG(void *, 1), SYSV_ARG2(c), (int64_t)SYSV_ARG3(c));
+    WAITS_END();
+    return ret(c, r);
+}
 static int32_t s_lseek(SeCpu *c) { return ret(c, lx_lseek((int)SYSV_ARG0(c), (int64_t)SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
 static int32_t s_ftruncate(SeCpu *c) { return ret(c, lx_ftruncate((int)SYSV_ARG0(c), (int64_t)SYSV_ARG1(c))); }
 static int32_t s_fdatasync(SeCpu *c) { return ret(c, lx_fdatasync((int)SYSV_ARG0(c))); }
@@ -124,7 +135,7 @@ static uint64_t now_or_nap(void) {
             const char *e = getenv("BG3_SPIN_NAP");
             nap = e ? atoll(e) : 50000;
         }
-        if (nap) os_sleep_ns((uint64_t)nap);
+        if (nap) waits_sleep((uint64_t)nap);
         streak = 24; // a few more looks, then the next nap
         now = os_monotonic_ns();
     }
@@ -133,6 +144,7 @@ static uint64_t now_or_nap(void) {
 static uint64_t f_clock_gettime(uint64_t clock, uint64_t ts) {
     struct timespec *t = (struct timespec *)(uintptr_t)ts;
     if (clock == 1) {
+        WAITS_FROM("clock");
         const uint64_t ns = now_or_nap();
         *t = (struct timespec){(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
         return 0;
@@ -160,12 +172,13 @@ static int32_t s_time(SeCpu *c) { return sysv_ret(c, f_time(SYSV_ARG0(c))); }
 static int32_t s_clock(SeCpu *c) { return sysv_ret(c, f_clock()); }
 static int32_t s_nanosleep(SeCpu *c) {
     const struct timespec *t = ARG(const struct timespec *, 0);
-    os_sleep_ns((uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec);
+    WAITS_FROM_CPU("sleep", c);
+    waits_sleep((uint64_t)t->tv_sec * 1000000000 + (uint64_t)t->tv_nsec);
     if (SYSV_ARG1(c)) memset(ARG(void *, 1), 0, sizeof *t);
     return sysv_ret(c, 0);
 }
-static int32_t s_usleep(SeCpu *c) { os_sleep_ns(SYSV_ARG0(c) * 1000); return sysv_ret(c, 0); }
-static int32_t s_sleep(SeCpu *c) { os_sleep_ns((uint32_t)SYSV_ARG0(c) * 1000000000ull); return sysv_ret(c, 0); }
+static int32_t s_usleep(SeCpu *c) { WAITS_FROM_CPU("sleep", c); waits_sleep(SYSV_ARG0(c) * 1000); return sysv_ret(c, 0); }
+static int32_t s_sleep(SeCpu *c) { WAITS_FROM_CPU("sleep", c); waits_sleep((uint32_t)SYSV_ARG0(c) * 1000000000ull); return sysv_ret(c, 0); }
 static struct lx_tm g_tm;
 static struct lx_tm *split(struct tm *(*how)(const time_t *, struct tm *), const int64_t *at, struct lx_tm *out) {
     time_t t = (time_t)*at;
@@ -246,6 +259,7 @@ static int32_t s_cpufree(SeCpu *c) { free(ARG(void *, 0)); return sysv_ret_void(
 static int32_t s_syscall(SeCpu *c) {
     uint64_t nr = SYSV_ARG0(c), a = SYSV_ARG1(c), b = SYSV_ARG2(c), d = SYSV_ARG3(c), e = SYSV_ARG4(c);
     void *p = (void *)(uintptr_t)b;
+    WAITS_FROM_CPU("syscall", c);
     switch (nr) {
     case 0: return ret(c, lx_read((int)a, p, d));
     case 1: return ret(c, lx_write((int)a, p, d));
@@ -307,8 +321,8 @@ static int32_t s_timerfd_create(SeCpu *c) { return ret(c, lx_timerfd_create((int
 static int32_t s_timerfd_settime(SeCpu *c) { return ret(c, lx_timerfd_settime((int)SYSV_ARG0(c), (int)SYSV_ARG1(c), ARG(const struct lx_itimerspec *, 2), ARG(struct lx_itimerspec *, 3))); }
 static int32_t s_epoll_create(SeCpu *c) { return ret(c, lx_epoll_create(0)); }
 static int32_t s_epoll_ctl(SeCpu *c) { return ret(c, lx_epoll_ctl((int)SYSV_ARG0(c), (int)SYSV_ARG1(c), (int)SYSV_ARG2(c), ARG(const struct lx_epoll_event *, 3))); }
-static int32_t s_epoll_wait(SeCpu *c) { return ret(c, lx_epoll_wait((int)SYSV_ARG0(c), ARG(struct lx_epoll_event *, 1), (int)SYSV_ARG2(c), (int)SYSV_ARG3(c))); }
-static int32_t s_poll(SeCpu *c) { return ret(c, lx_poll(ARG(struct lx_pollfd *, 0), SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
+static int32_t s_epoll_wait(SeCpu *c) { WAITS_FROM_CPU("epoll", c); return ret(c, lx_epoll_wait((int)SYSV_ARG0(c), ARG(struct lx_epoll_event *, 1), (int)SYSV_ARG2(c), (int)SYSV_ARG3(c))); }
+static int32_t s_poll(SeCpu *c) { WAITS_FROM_CPU("poll", c); return ret(c, lx_poll(ARG(struct lx_pollfd *, 0), SYSV_ARG1(c), (int)SYSV_ARG2(c))); }
 static int32_t s_select(SeCpu *c) { // timeval
     const int64_t *t = ARG(const int64_t *, 4);
     return ret(c, lx_select((int)SYSV_ARG0(c), ARG(uint64_t *, 1), ARG(uint64_t *, 2), ARG(uint64_t *, 3), t ? t[0] * 1000000000 + t[1] * 1000 : -1));
