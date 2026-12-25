@@ -35,7 +35,9 @@ void os_thread_name_other(void *thread, const char *name); // does nothing if it
 // The threads that computed most since the last call, for a line in the log; with NULL it only starts anew.
 void os_thread_times(char *text, size_t size);
 // Where each thread is that has computed since the last call, for profile.c. `got` is called while no thread is held.
-void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to);
+// x4 holds the game's stack pointer in translated code.
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to);
+size_t os_read_other(uint64_t from, void *out, size_t size); // memory that may be gone: how many bytes could be read
 uint64_t os_program_start(void);
 void os_driver_times(char *text, size_t size); // the same for the graphics driver; without a text it only starts again from zero
 void os_yield(void);

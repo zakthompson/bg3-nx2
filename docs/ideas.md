@@ -53,6 +53,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 
 | Idea | Gain | State |
 |---|---|---|
+| Collect the Lua scripts' garbage only when there is some (`lua_lazy.c`) | measured on the Mac: 17% less time in the game's own code, ServerWorker 28% less | built, on by default; the console is still to be measured |
 | Better translated code: flags, repeated address calculations, inlined calls | guess: 10 to 20% | open; needs a profile of the console |
 | Replace hot functions of the game by our own ARM code | guess: large for a few | open; needs the same profile |
 | Let the game's server think less often than every frame | guess: up to half of ServerWorker | open; must not change the rules of the game |

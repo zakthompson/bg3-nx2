@@ -1,5 +1,6 @@
 # What the program offers when it starts; see platform/os/starts.h. Without this file it starts the game at once.
-1. Last save | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0
-2. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_FPS_CAP=30 | BG3_SHOT_EVERY=0
-3. Last save, own queues for uploads | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_ONE_QUEUE=0
+1. Last save, old and new in turns | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_AB=fences+lua:20
+2. Last save, other uploads | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_MERGE_UPLOADS=1 | BG3_AB=merge:20
+3. Last save, measuring the processor | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_PROFILE=2000 | BG3_PROFILE_STACKS=1
+4. Last save, held at 30 frames | BG3_ARGS=-continueGame | BG3_SHOT_EVERY=0 | BG3_FPS_CAP=30
 Main menu

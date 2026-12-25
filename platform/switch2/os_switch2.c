@@ -254,10 +254,18 @@ static void running(Started *s, int is) {
 extern const char __start__[];
 uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)__start__; }
 // A thread is held for as long as it takes to read its registers. Nothing may be called in between that could wait for it.
-void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to) {
+size_t os_read_other(uint64_t from, void *out, size_t size) {
+    MemoryInfo m;
+    u32 page;
+    if (R_FAILED(svcQueryMemory(&m, &page, from)) || !(m.perm & Perm_R)) return 0;
+    if (size > m.addr + m.size - from) size = m.addr + m.size - from;
+    memcpy(out, (const void *)(uintptr_t)from, size);
+    return size;
+}
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to) {
     static uint64_t main_ticks;
     enum { MOST = 64 };
-    struct { char name[16]; uint64_t pc; } seen[MOST];
+    struct { char name[16]; uint64_t pc, x4; } seen[MOST];
     int n = 0;
     mutexLock(&g_threads);
     for (Started *s = g_running; n < MOST; s = s->older) {
@@ -270,13 +278,13 @@ void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), voi
             if (R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
                 const Result rc = svcGetThreadContext3(&c, h);
                 svcSetThreadActivity(h, ThreadActivity_Runnable);
-                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n++].pc = c.pc.x;
+                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n].x4 = c.cpu_gprs[4].x, seen[n++].pc = c.pc.x;
             }
         }
         if (!s) break;
     }
     mutexUnlock(&g_threads);
-    for (int i = 0; i < n; i++) got(to, seen[i].name, seen[i].pc);
+    for (int i = 0; i < n; i++) got(to, seen[i].name, seen[i].pc, seen[i].x4);
 }
 // The threads that computed most since the last call, in milliseconds for each of `frames`.
 void switch2_busy_threads(char *text, size_t size, double frames) {

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Turns the profile.txt of a run with BG3_PROFILE into names: where the processor's time goes.
 
-  tools/profile.py <profile.txt> [--host <the program it ran in>] [--thread GameThread] [--top 40] [--callers-of ...]
+  tools/profile.py <profile.txt> [--host <the program it ran in>] [--thread GameThread] [--top 40]
 
+With stacks.bin beside it (BG3_PROFILE_STACKS=1):
+  --all                 what each function takes together with all that it calls
+  --callers-of 14297e400   the chains of callers that lead there
 The names come from the game's own files on this computer, so don't commit the output."""
 import argparse, bisect, collections, os, re, struct, subprocess, sys
 
@@ -54,6 +57,57 @@ def demangle(names):
     return dict(zip(names, r))
 
 
+def called_before(code, at):
+    """Whether the instruction that ends at this offset of the image is a call."""
+    b = code[at - 7:at]
+    return b[2] == 0xE8 or any(b[7 - k] == 0xFF and b[8 - k] & 0x38 == 0x10 for k in (2, 3, 4, 6, 7)) if len(b) == 7 else False
+
+
+def stacks(a):
+    fns = nxi_functions(a.nxi)
+    offs, starts = [f[0] for f in fns], sorted(f[1] for f in fns)
+    sym = {0x140000000 + v: n for v, n in symbols(f"{FAST}/game-bin/bg3").items()}
+    raw = open(f"{FAST}/game-bin/bg3", "rb").read()
+    phoff, = struct.unpack_from("<Q", raw, 32)
+    size, n = struct.unpack_from("<HH", raw, 54)
+    code = [struct.unpack_from("<IIQQQQQQ", raw, phoff + i * size) for i in range(n)]
+    code = [(p[3], p[2], p[5]) for p in code if p[0] == 1 and p[1] & 1]  # address, place in the file, size
+    known = {}
+
+    def function(at):  # that a return address belongs to, or None
+        if at not in known:
+            known[at] = None
+            for va, off, size in code:
+                if va <= at < va + size and called_before(raw, off + at - va):
+                    known[at] = starts[bisect.bisect_right(starts, 0x140000000 + at) - 1]
+        return known[at]
+
+    names = {int(w[1]): " ".join(w[2:]) for w in map(str.split, open(a.file)) if w[0] == "name"}
+    d = open(os.path.join(os.path.dirname(a.file) or ".", os.path.basename(a.file).replace("profile.txt", "stacks.bin").replace(".txt", ".bin")), "rb").read()
+    d = struct.unpack(f"<{len(d) // 4}I", d)
+    i, total, by, chains, threads = 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
+    while i < len(d):
+        n, thread, at = d[i] & 255, names.get(d[i] >> 16, "?"), d[i + 1] * 4
+        chain = [fns[bisect.bisect_right(offs, at + 15) - 1][1]] + [f for f in map(function, d[i + 2:i + 2 + n]) if f]
+        i += n + 2
+        if a.thread and not thread.startswith(a.thread):
+            continue
+        total += 1
+        for f in set(chain):
+            by[f] += 1
+            threads[f][thread] += 1
+        if a.callers_of and chain[0] == a.callers_of:
+            chains[tuple(chain[:a.depth])] += 1
+    print(f"{total} samples in the game's code")
+    label = demangle([sym.get(f, "") for f, _ in by.most_common(a.top)]) if a.all else {}
+    if a.all:
+        for f, k in by.most_common(a.top):
+            where = " ".join(f"{t}:{v}" for t, v in threads[f].most_common(3))
+            print(f"  {100 * k / total:5.1f}%  {f:x}  {label.get(sym.get(f, ''), '')[:70]:70}  {where}")
+    for c, k in chains.most_common(a.top):
+        print(f"  {k:5}  " + " < ".join(f"{f:x}" for f in c))
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("file")
@@ -61,7 +115,12 @@ def main():
     a.add_argument("--nxi", default=f"{FAST}/aot/bg3.nxi")
     a.add_argument("--thread")
     a.add_argument("--top", type=int, default=40)
+    a.add_argument("--all", action="store_true")
+    a.add_argument("--callers-of", type=lambda x: int(x, 16))
+    a.add_argument("--depth", type=int, default=9)
     a = a.parse_args()
+    if a.all or a.callers_of:
+        return stacks(a)
     kinds, names, rows = [], {}, []
     for line in open(a.file):
         w = line.split()

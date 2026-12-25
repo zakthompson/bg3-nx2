@@ -6,6 +6,7 @@
 #include <os/clock.h>
 #include <os/os_sync_wait_on_address.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -109,7 +110,11 @@ void os_random(void *out, size_t size) { arc4random_buf(out, size); }
 int os_cpu_count(void) { return 6; } // as many as the console has
 extern const char _mh_execute_header[];
 uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)_mh_execute_header; }
-void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), void *to) {
+size_t os_read_other(uint64_t from, void *out, size_t size) {
+    mach_vm_size_t n = 0;
+    return mach_vm_read_overwrite(mach_task_self(), from, size, (mach_vm_address_t)(uintptr_t)out, &n) ? 0 : (size_t)n;
+}
+void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to) {
     thread_act_array_t t;
     mach_msg_type_number_t n;
     const thread_act_t self = mach_thread_self();
@@ -123,7 +128,7 @@ void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc), voi
             !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state)) {
             const pthread_t p = pthread_from_mach_thread_np(t[i]);
             if (p) pthread_getname_np(p, name, sizeof name);
-            got(to, name, arm_thread_state64_get_pc(s));
+            got(to, name, arm_thread_state64_get_pc(s), s.__x[4]);
         }
         mach_port_deallocate(mach_task_self(), t[i]);
     }

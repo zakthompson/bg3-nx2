@@ -39,6 +39,8 @@ int main(void) {
     g_family[0] = (VkQueueFamilyProperties){.queueFlags = all, .queueCount = 4, .timestampValidBits = 64};
     g_family[1] = (VkQueueFamilyProperties){.queueFlags = VK_QUEUE_COMPUTE_BIT, .queueCount = 2};
     g_family[2] = (VkQueueFamilyProperties){.queueFlags = VK_QUEUE_TRANSFER_BIT, .queueCount = 1};
+    check(3, 4); // off unless somebody asks for it
+    setenv("BG3_MERGE_UPLOADS", "1", 1);
     check(1, 1);
     g_family[0].queueFlags = VK_QUEUE_TRANSFER_BIT;
     check(3, 4);

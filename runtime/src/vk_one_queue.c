@@ -1,7 +1,7 @@
 // On the console the game takes three queues: one for the picture and two for what it loads. With this it sees only one, so
 // that all is done in order. It was meant to end the long frames, but didn't: 2.4% of the frames took over 45 ms with it (log
-// 23), against 0.9% without (log 24). Uploads do go together with long frames, but for another reason: see vk_wait.c. It stays
-// for merging uploads (vk_queue.c), which handles the first queue only. BG3_ONE_QUEUE=0 leaves the queues as they are.
+// 23), against 0.9% without (log 24). Uploads do go together with long frames, but for another reason: see vk_wait.c. So it is
+// off, except for merging uploads (vk_queue.c), which handles the first queue only. BG3_ONE_QUEUE=1 or 0 decides otherwise.
 #include "vk_one_queue.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +51,8 @@ PFN_vkVoidFunction bg3_vk_one_queue(const char *name, PFN_vkVoidFunction driver)
     static const char v1[] = "vkGetPhysicalDeviceQueueFamilyProperties";
     if (!driver || strncmp(name, v1, sizeof v1 - 1)) return driver;
     const char *e = getenv("BG3_ONE_QUEUE");
-    if (e && !atoi(e)) return driver;
+    if (!e) e = getenv("BG3_MERGE_UPLOADS");
+    if (!e || !atoi(e)) return driver;
     const char *rest = name + sizeof v1 - 1;
     if (!*rest) return g_list = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)driver, (PFN_vkVoidFunction)list;
     if (!strcmp(rest, "2") || !strcmp(rest, "2KHR")) return g_list2 = (PFN_vkGetPhysicalDeviceQueueFamilyProperties2)driver, (PFN_vkVoidFunction)list2;

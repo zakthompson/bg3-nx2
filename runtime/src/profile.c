@@ -4,6 +4,9 @@
 // Frames are kept apart by what they were like: usual ones; long ones in which the thread that draws waited for the graphics
 // chip; and long ones in which it didn't, so that the processor was too slow. Places are 16 bytes each, as offsets: g for the
 // game's translated code, h for the program itself, and x for the rest, which is not told apart.
+//
+// BG3_PROFILE_STACKS=1 also writes stacks.bin: for each place in the game, what on its stack looks like a return address into
+// the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
 #include "profile.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
@@ -14,6 +17,10 @@ enum { PLACES = 1 << 17, PENDING = 1 << 15, NAMES = 48, KINDS = 3 };
 typedef struct { uint64_t place; uint32_t n[KINDS]; } Count; // place: which code << 56 | name << 48 | offset / 16; 0: free
 static Count *g_count;
 static uint64_t g_pending[PENDING], g_code, g_code_size, g_lost;
+static uint32_t *g_stacks; // each: how many addresses | kind << 8 | name << 16; offset in the code / 4; the addresses - 0x140000000
+static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
+enum { STACKS = 4 << 20, DEPTH = 48, LOOK = 1024 };
+extern uint64_t g_bg3_moved;
 static uint32_t g_pending_n, g_frames[KINDS], g_samples[KINDS];
 static double g_ms[KINDS];
 static char g_name[NAMES][16];
@@ -31,7 +38,19 @@ static uint64_t name_of(const char *name) { // without the number at its end: wo
     memcpy(g_name[g_names], s, sizeof s);
     return g_names++;
 }
-static void got(void *unused, const char *name, uint64_t pc) { // while no other thread is held
+static void stack(uint64_t sp, uint32_t name, uint64_t at) {
+    static uint64_t word[LOOK];
+    if (g_stacks_n + DEPTH + 2 > STACKS) return;
+    uint32_t *to = g_stacks + g_stacks_n, n = 0;
+    const size_t have = os_read_other(sp, word, sizeof word) / sizeof *word;
+    for (size_t i = 0; i < have && n < DEPTH; i++) {
+        const uint64_t v = word[i] - g_bg3_moved - 0x140000000;
+        if (v - 0x2000000 < 0x5800000) to[2 + n++] = (uint32_t)v; // where the game's code is
+    }
+    to[0] = n | name << 16, to[1] = (uint32_t)(at >> 2);
+    g_stacks_n += n + 2;
+}
+static void got(void *unused, const char *name, uint64_t pc, uint64_t x4) { // while no other thread is held
     (void)unused;
     const uint64_t program = os_program_start();
     uint64_t which = 'x', at = 0;
@@ -39,8 +58,11 @@ static void got(void *unused, const char *name, uint64_t pc) { // while no other
     else if (pc - program < 64 << 20) which = 'h', at = pc - program;
     if (g_pending_n < PENDING) g_pending[g_pending_n++] = which << 56 | name_of(name) << 48 | at >> 4;
     else g_lost++;
+    if (g_stacks && which == 'g') stack(x4, (uint32_t)name_of(name), at);
 }
 static void count(int kind) {
+    for (uint32_t i = g_stacks_from; i < g_stacks_n; i += (g_stacks[i] & 255) + 2) g_stacks[i] |= (uint32_t)kind << 8;
+    g_stacks_from = g_stacks_n;
     for (uint32_t i = 0; i < g_pending_n; i++) {
         const uint64_t p = g_pending[i];
         uint32_t k = (uint32_t)((p ^ p >> 31) * 0xff51afd7ed558ccdull >> 40) % PLACES, tries = 0;
@@ -64,6 +86,11 @@ static void write_all(void) {
         const Count *c = &g_count[i];
         if (c->place) fprintf(f, "%c %u %llx %u %u %u\n", (char)(c->place >> 56), (uint32_t)(c->place >> 48 & 255), (unsigned long long)(c->place & 0xffffffffffffull) << 4, c->n[0], c->n[1], c->n[2]);
     }
+    fclose(f);
+    if (!g_stacks) return;
+    snprintf(path, sizeof path, "%s/stacks.bin", dir ? dir : ".");
+    if (!(f = fopen(path, "wb"))) return;
+    fwrite(g_stacks, sizeof *g_stacks, g_stacks_from, f);
     fclose(f);
 }
 static void sampler(void *every) {
@@ -94,7 +121,9 @@ void bg3_profile_frame(double ms, double submit_ms) {
         const char *e = getenv("BG3_PROFILE");
         const int us = e ? atoi(e) : 0;
         state = -1;
+        const char *stacks = getenv("BG3_PROFILE_STACKS");
         if (us < 100 || !(g_count = calloc(PLACES, sizeof *g_count))) return;
+        if (stacks && atoi(stacks)) g_stacks = malloc(STACKS * sizeof *g_stacks);
         if (os_thread_start(sampler, (void *)(uintptr_t)(us * 1000ull), 0x10000)) return;
         state = 1;
         fprintf(stderr, "[profile] looks at the threads every %d us\n", us);

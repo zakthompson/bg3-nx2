@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 volatile uint64_t bg3_played_from = 1;
+uint64_t g_bg3_moved;
 static volatile int g_stop;
 static volatile uint64_t g_sum;
 static void compute(void *unused) {
