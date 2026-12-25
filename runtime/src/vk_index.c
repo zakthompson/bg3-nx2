@@ -62,6 +62,7 @@ static struct { VkBuffer buffer; uint8_t *start; uint8_t used[BLOCK / UNIT]; } g
 static uint64_t g_pipe[PIPES];
 static uint64_t g_about[PIPES]; // of the pipeline at the same place
 static uint32_t g_frame, g_serial;
+static int g_no_holes; // asked once per frame, as asking takes a while
 static VkDevice g_dev;
 static PFN_vkGetDeviceProcAddr g_gdpa;
 static VkPhysicalDeviceMemoryProperties g_types;
@@ -341,7 +342,7 @@ uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, ui
         }
         if (s->shadow && s->pipeline & POSITIONS && count == x->count && s->bytes == x->bytes && shadow_error() > 0) {
             const int shadow = __atomic_load_n(&x->shadow.state, __ATOMIC_ACQUIRE);
-            if (shadow == READY) want = same_vertices(s, &x->shadow, vertex) && !(s->pipeline & TEXTURE && bg3_ab_off("holes")) ? SHADOW : want;
+            if (shadow == READY) want = same_vertices(s, &x->shadow, vertex) && !(s->pipeline & TEXTURE && __atomic_load_n(&g_no_holes, __ATOMIC_RELAXED)) ? SHADOW : want;
             else if (shadow == NEW || shadow == WANTED) want_shadow(s, x, instances, vertex, first_instance);
         }
     }
@@ -724,4 +725,7 @@ void bg3_vk_index_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr
     if (get) get(gpu, &g_types);
     if (!g_bind || !get || os_thread_start(worker, NULL, 0x10000)) fprintf(stderr, "[index] models stay as they are\n");
 }
-void bg3_vk_index_frame(void) { __atomic_fetch_add(&g_frame, 1, __ATOMIC_RELAXED); }
+void bg3_vk_index_frame(void) {
+    __atomic_fetch_add(&g_frame, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_no_holes, bg3_ab_off("holes"), __ATOMIC_RELAXED);
+}
