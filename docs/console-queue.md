@@ -158,9 +158,14 @@ Starts 1 to 5 of that list (logs 26 to 32, 2026-12-25):
 - **Two new ways are slightly worse here** (log 31, two turns of 20 s each): 28.9 instead of 28.4 ms on average, 2.2% instead of 0.3% of the
   frames over 35 ms. That was `vk_wait.c` and `lua_lazy.c` together. Both are off now, and starts 4 and 5 try each alone.
 
+- **The pool's long frames are not computing** (logs 28, 31, 32): in 319 of the 417 frames that the log calls long a thread waited more than
+  10 ms in the driver for another thread's submission. A small upload on one of the side queues is stuck for 26 to 32 ms, a whole
+  frame of the graphics chip, and the picture's own submission waits behind it. The game's main thread computes only about 15 ms
+  meanwhile. Start 7 is the remedy that exists for this.
+
 What to do now, all in handheld mode. In starts 4 to 7 an old and a new way take turns every 20 seconds, and the log has both, so
-nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes. The first three count
-most.
+nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes. Starts 1, 2, 3 and 7
+count most.
 
 1. **1. Act 3**: does it get past loading now? If it runs: walk around for a minute or two.
 2. **2. Act 3, measuring the processor**: only if 1 runs. Walk around for a minute; slightly slower than usual.
@@ -169,7 +174,8 @@ most.
 5. **5. Last save, scripts' garbage in turns.**
 6. **6. Last save, rules worked out half as often in turns**: the game's own server thinks 15 instead of 30 times per second. Do
    movement, clicks or people feel different every other 20 seconds?
-7. **7. Last save, other uploads in turns**: sends uploads along with the picture.
+7. **7. Last save, other uploads in turns**: sends uploads along with the picture. Load the old auto save and play the scene at the
+   pool, twice if possible: that is what this is for.
 8. **8. Last save, memory as before**: only if 3 crashes.
 
 The number for the longest frame in the corner now counts when the graphics chip has finished a frame, not when the game hands it

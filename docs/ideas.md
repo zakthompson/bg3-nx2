@@ -74,7 +74,7 @@ How other games were brought to this console is in `research-ports.md`.
 | Idea | Gain | State |
 |---|---|---|
 | Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | built; on a quiet Mac no difference (27.96 and 27.92 ms, no long frames either way), so only the console can tell |
-| Send uploads along with the picture (branch `merge-uploads`) | the uploads that take one of the driver's 8 places: 32 to 34 of about 95 | to be tried again: the Mac's model lacked the lockout |
+| Send uploads along with the picture (branch `merge-uploads`) | on the console 319 of 417 long frames contain a wait of over 10 ms for another thread's submission (logs 28, 31, 32) | built, start 7 on the console |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
 | One queue for everything (`vk_one_queue.c`) | none: 2.4% of frames over 45 ms, against 0.9 to 1.4% | tried; reconsider with the wait above |
 | Pool scene: find out what the threads compute | up to 28 ms in 17 frames | profiler written (`BG3_PROFILE`), not run on the console yet |
