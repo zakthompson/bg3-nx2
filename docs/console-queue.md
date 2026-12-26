@@ -426,3 +426,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   35 ms 18.9% instead of 24.6%. No crash. But that build could lose something: two of the three also ask what was added or removed in this very frame, and only one-frame
   requests had been checked. Since then a system runs whenever there is such news, and picking is out: it forgets what it knows about things to be picked when one dies or its
   tags or states change. `MSIdleSystem` (0.47 ms: where characters that stand still may stand) takes its place. To be measured again, start 14.
+- Log 110 (start 12, `prefer:3`): GameThread goes first for a core. Standing 0.64 ± 0.19 ms less (20 pairs of turns), walking 0.65 ± 0.39 less (97 pairs; 0.41 without the
+  outer tenths), frames over 45 ms 2.0% instead of 2.5%. So part of what makes GameThread slower while walking is waiting for a core, but not most of it. Only this one thread
+  should go first: on the first Switch threads of one priority take turns by the clock only at the lowest one (not checked on this one), so several that spin could keep each
+  other from running.
+- Other systems that could run every third frame, as they ask for nothing that is there for one frame only: `CharacterModeSystem` (0.15 ms), `RoomPortalFadeSystem` (0.09),
+  `SeeThroughSystem` (0.05), together about 0.2 ms less. Only if log 112 is good.
+- What GameThread waits for in the profile of log 100, by place in the code: `142d1e1b0` is the most expensive function (1.15 ms), but about 40% of that is the
+  queue where it asks for work, so it is idle there. Outside the loops over the kinds of entities no other place costs more than about 0.15 ms.
