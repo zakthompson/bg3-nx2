@@ -12,6 +12,7 @@
 //
 // When no picture comes for 10 s, the guard writes down twice where all threads are (stuck.txt beside the log), then puts them on one
 // step and looks again: pictures after that show that it was the priorities.
+//   BG3_STUCK_TEST=<s>  writes that file once, so long after the first picture of the world, though nothing is wrong: to see that it works.
 //   BG3_PREFER_GUARD=0  it only does that, and doesn't step in before: to find out what happens without it.
 #include "prefer.h"
 #include "vk_ab.h"
@@ -81,8 +82,12 @@ static void before_all(void *arg) {
         fprintf(stderr, "[prefer] the guard can't go before the others, so nobody does\n");
         os_thread_exit();
     }
-    for (;; os_sleep_ns(10 * MS))
+    const char *test = getenv("BG3_STUCK_TEST");
+    uint64_t test_at = test && atoi(test) > 0 ? os_monotonic_ns() + (uint64_t)atoi(test) * 1000 * MS : 0;
+    for (;; os_sleep_ns(10 * MS)) {
+        if (test_at && os_monotonic_ns() >= test_at) test_at = 0, os_stuck_report("only a test"), os_stuck_report("only a test, once more");
         guard(os_monotonic_ns(), __atomic_load_n(&g_beat, __ATOMIC_RELAXED), __atomic_load_n(&bg3_frames_presented, __ATOMIC_RELAXED));
+    }
 }
 void bg3_prefer_frame(void) {
     static uint32_t frame;
