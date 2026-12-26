@@ -9,6 +9,7 @@ static int g_off;
 int bg3_ab_off(const char *name) { return !strcmp(name, "fetch") && g_off; }
 enum { KINDS = 40 };
 static uint8_t g_kind[KINDS][0x400] __attribute__((aligned(64)));
+static uint64_t g_table[2] = {0x1234567890}; // what it points to isn't there; asking for it does no harm
 static uint64_t g_at[LOOPS];
 typedef struct { uint64_t info, entities, place, x28, kept; } Out;
 
@@ -61,11 +62,10 @@ int main(void) {
             for (uint64_t n = 1; n <= KINDS; n++) {
                 uint8_t *list = two + page - n * 64;
                 for (uint64_t i = 0; i < n; i++) {
-                    const uint64_t p = i % 7 == 3 ? 0x1234567890 : (uint64_t)(uintptr_t)g_kind[i]; // asking for an address that isn't there does no harm
-                    memcpy(list + i * 64 + 0x30, &p, 8), *(uint32_t *)(g_kind[i] + 0x1ec) = i % 3 ? (uint32_t)i : 0;
+                    const uint64_t p = (uint64_t)(uintptr_t)g_kind[i], table = i % 3 ? (uint64_t)(uintptr_t)g_table : i % 2 ? 0 : 0x1234567890; // without entities there may be no tables
+                    memcpy(list + i * 64 + 0x30, &p, 8), memcpy(g_kind[i] + 0x138, &table, 8), memcpy(g_kind[i] + 0x148, &table, 8), *(uint32_t *)(g_kind[i] + 0x1ec) = i % 3 ? (uint32_t)i : 0;
                 }
                 for (uint64_t i = 0; i < n; i++) {
-                    if (i % 7 == 3) continue;
                     const Out o = step(k, list, i, n);
                     assert(o.info == (uint64_t)(uintptr_t)g_kind[i] && o.entities == (i % 3 ? i : 0) && o.place == i * 64 && o.x28 == (uint64_t)(uintptr_t)list + i * 64 && !o.kept);
                     if (on) lists += !i, kinds += i ? 0 : (uint32_t)n, looked++, none += i % 3 == 0;

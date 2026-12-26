@@ -1,11 +1,15 @@
 // Each of the game's systems asks for all entities with certain components. The answer is a list of kinds of entities, and for each
 // kind a pointer to what is known about it: how many there are, where their components are. Three functions go from one kind to
-// the next that has any entities. That is one address after the other that can only be known from the last, all over the memory, and
+// the next that has any entities that will do. In Act 3 that is some 20000 kinds per frame in 3000 lists, nearly all with entities
+// (counted on the Mac, together with the game's server). That is one address after the other that can only be known from the last, all over the memory, and
 // one that is in no cache takes 205 ns on the console. In the profile of log 100 these functions alone take 1.3 ms per frame on
 // GameThread, 1.6 on the server's thread and 0.5 on the workers.
 //
 //   BG3_FETCH_AHEAD=1  asks for what is known about the kinds to come while the game is still busy with those before them. Nothing
-//                      but the caches changes. With BG3_AB=fetch:<seconds> in turns with the game's own way.
+//                      but the caches changes. With BG3_AB=fetch:<seconds> in turns with the game's own way. There are three
+//                      steps, one kind later each, as each needs an address from the one before: four kinds ahead what is known
+//                      about the kind, two ahead its two tables (0x138: components, 0x148: entities), one ahead what the first
+//                      entry of each points to. The last only if there are entities: without, the tables may not be there
 //                  =2  counts as well: how many kinds there are, and how many of them have no entities
 //
 // The hooks sit where the list (64 bytes for each kind, the pointer at 0x30), the place in it and its length are in registers. The
@@ -39,8 +43,13 @@ extern char bg3_fetch_hooks[];
 #define FETCH "prfm pldl1keep, [x17, #0x1c0]\n prfm pldl1keep, [x17, #0x100]\n prfm pldl1keep, [x17, #0x140]\n"
 #define LOOP(k, list, place, info, more) ".p2align 9\n" AT("x16", "bg3_fetch_on") "ldr w23, [x16]\n cbz w23, 3f\n cbnz w" place ", 1f\n" \
     "cmp w1, #2\n b.lt 3f\n ldr x17, [" list ", #0x70]\n" FETCH more "cmp w1, #3\n b.lt 3f\n ldr x17, [" list ", #0xb0]\n" FETCH more \
-    "cmp w1, #4\n b.lt 3f\n ldr x17, [" list ", #0xf0]\n" FETCH more \
-    "1: add w16, w" place ", #4\n cmp w16, w1\n b.ge 3f\n add x17, " list ", x16, lsl #6\n ldr x17, [x17, #0x30]\n" FETCH more \
+    "cmp w1, #4\n b.lt 3f\n ldr x17, [" list ", #0xf0]\n" FETCH more "b 7f\n" \
+    "1: add w16, w" place ", #1\n cmp w16, w1\n b.ge 3f\n add x17, " list ", x16, lsl #6\n ldr x17, [x17, #0x30]\n" \
+    "ldr w16, [x17, #0x1ec]\n cmp w16, #1\n b.lt 6f\n ldr x16, [x17, #0x148]\n ldr x17, [x17, #0x138]\n ldr x16, [x16]\n ldr x17, [x17]\n" \
+    "prfm pldl1keep, [x16]\n prfm pldl1keep, [x17]\n" \
+    "6: add w16, w" place ", #2\n cmp w16, w1\n b.ge 3f\n add x17, " list ", x16, lsl #6\n ldr x17, [x17, #0x30]\n" \
+    "ldr x16, [x17, #0x148]\n ldr x17, [x17, #0x138]\n prfm pldl1keep, [x16]\n prfm pldl1keep, [x17]\n" \
+    "7: add w16, w" place ", #4\n cmp w16, w1\n b.ge 3f\n add x17, " list ", x16, lsl #6\n ldr x17, [x17, #0x30]\n" FETCH more \
     "3: cmp w23, #2\n b.ne 4f\n" AT("x16", "bg3_fetch_did") "mov w17, #1\n add x16, x16, #8\n stadd w17, [x16]\n cbnz w" place ", 4f\n sub x16, x16, #8\n stadd w17, [x16]\n add x16, x16, #4\n stadd w1, [x16]\n" \
     "4: lsl x" place ", x" place ", #6\n add x28, " list ", x" place "\n ldr " info ", [x28, #0x30]\n ldr w22, [" info ", #0x1ec]\n" \
     "cmp w23, #2\n b.ne 5f\n cmp w22, #0\n b.gt 5f\n" AT("x16", "bg3_fetch_did") "mov w17, #1\n add x16, x16, #12\n stadd w17, [x16]\n" \
