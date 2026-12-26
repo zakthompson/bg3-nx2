@@ -5,6 +5,10 @@
 // same for both.
 #include "vk_ab.h"
 #include <stdint.h>
+//
+// BG3_AB=<name>/<name>[/…]:<seconds> measures several at once, up to 16: in every turn each is on or off by chance, and in the next each
+// the other way round, so that what changes slowly cancels out. Every turn gets a line in the log; tools/ab_many.py tells what each
+// of them brings by itself.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,8 +17,9 @@ extern volatile uint64_t bg3_played_from; // pad.c
 enum { BINS = 1000, SETTLE = 600 }; // of 0.25 ms; ms after a change that don't count
 typedef struct { unsigned bin[BINS], n, turns; double sum; } Side;
 static Side g_side[2];
-static char g_names[64];
+static char g_names[200];
 static double g_turn_ms;
+static uint32_t g_many, g_many_off; // how many are measured at once, and a bit for each that is off now
 static int g_off, g_on = -1, g_only; // g_only: nothing to compare, only to count
 
 static int on(void) {
@@ -24,15 +29,23 @@ static int on(void) {
     if (s && s - e < (long)sizeof g_names - 2 && atof(s + 1) >= 2) {
         snprintf(g_names, sizeof g_names, "+%.*s+", (int)(s - e), e);
         g_turn_ms = atof(s + 1) * 1000;
+        for (char *c = g_names; *c; c++) if (*c == '/') *c = '+', g_many += g_many ? 1 : 2;
+        if (g_many > 16) g_many = 0, g_only = 1;
     } else snprintf(g_names, sizeof g_names, "+frames+"), g_turn_ms = 10000, g_only = 1;
     __atomic_store_n(&g_on, v = g_turn_ms > 0, __ATOMIC_RELEASE);
     return v;
 }
 int bg3_ab_off(const char *name) {
-    if (!on() || !__atomic_load_n(&g_off, __ATOMIC_RELAXED)) return 0;
+    if (!on()) return 0;
+    const uint32_t many_off = __atomic_load_n(&g_many_off, __ATOMIC_RELAXED);
+    if (!many_off && !__atomic_load_n(&g_off, __ATOMIC_RELAXED)) return 0;
     char with[40];
     snprintf(with, sizeof with, "+%s+", name);
-    return strstr(g_names, with) != NULL;
+    const char *at = strstr(g_names, with);
+    if (!at || !g_many) return at != NULL;
+    uint32_t place = 0;
+    for (const char *c = g_names; c < at; c++) place += *c == '+';
+    return many_off >> place & 1;
 }
 static double part(const Side *s, double p) {
     unsigned seen = 0;
@@ -65,7 +78,19 @@ void bg3_ab_frame(double ms, unsigned long long world) {
         const int i = (int)(ms * 4);
         s->bin[i < 0 ? 0 : i < BINS ? i : BINS - 1]++, s->n++, s->sum += ms;
     }
-    if (turn < g_turn_ms) return;
+    static double many_sum;
+    static unsigned many_n, many_over;
+    if (g_many && settled > SETTLE) many_sum += ms, many_n++, many_over += ms > 35;
+    if (g_many && turn >= g_turn_ms) {
+        static uint32_t chance = 0x9e3779b9;
+        fprintf(stderr, "[many] %d off %x: %u frames, %.1f ms, %u over 35 ms;%s\n", turns, g_many_off, many_n, many_sum, many_over, g_names);
+        chance ^= chance << 13, chance ^= chance >> 17, chance ^= chance << 5;
+        const uint32_t all = (1u << g_many) - 1, next = turns++ % 2 ? chance >> 7 & all : ~g_many_off & all;
+        __atomic_store_n(&g_many_off, next, __ATOMIC_RELAXED);
+        turn = settled = many_sum = 0, many_n = many_over = 0;
+        return;
+    }
+    if (g_many || turn < g_turn_ms) return;
     g_side[g_off].turns++, turn = 0;
     const int now = (++turns + 1) / 2 % 2; // 0 1 1 0 0 1 1 0 …
     if (g_only) {
