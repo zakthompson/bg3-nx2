@@ -7,12 +7,16 @@
 //   BG3_QUICK_BOXES=1  tests sixteen boxes at a time, beginning with the plane that left out the last ones, as neighbours are often
 //                      out by the same; so there are fewer guesses and less arithmetic. With BG3_AB=boxes:<seconds> in turns
 //                      with the game's own way. Logs what it did every 300 frames.
-//   BG3_QUICK_BOXES=2  does it both ways and logs how many boxes came out differently, which should be none. Slower.
+//   BG3_QUICK_BOXES=2  does it both ways and logs how many boxes came out differently, which should be none. Slower. Also logs what
+//                      one box around each sixteen could decide, and how often the game changes its boxes.
 //
 // The result is the same to the bit. For a plane (n, d) the game works out max(lo.x n.x, hi.x n.x) + ... + d for a box from lo to hi,
 // which is the corner furthest along n. As long as lo <= hi, the larger product is always that of hi if n.x >= 0, else that of
-// lo, and rounding doesn't change that. So this takes the right corner to begin with. Sixteen boxes with one among them for
-// which lo <= hi isn't true (nor when it isn't a number) are tested the game's way, and so are all if a plane is infinite.
+// lo, and rounding doesn't change that. So this takes the right corner to begin with. Odd boxes, for which lo <= hi
+// isn't true (nor when it isn't a number), are tested the game's way with the three beside them. The others of their sixteen
+// aren't held up: an empty box, from +much to -much, is never out, so waiting for it would mean going through all planes. In
+// Act 3 a fifth of all boxes have an odd one among their sixteen. BG3_AB=odd:<seconds> tests all of those the game's way in turns.
+// So are all boxes if a plane is infinite or if there are fewer than sixteen.
 //
 // The game has this as a function (BOXES) and once more in the middle of another (LISTS). Both have checks of ours at the start
 // that do the work and go on behind it.
@@ -97,12 +101,16 @@ static uint32x4_t too_small(const Boxes *b, uint32_t i, float32x4_t near, float3
 }
 
 // ---- The quick way
-static uint32_t test(const Boxes *b) { // how many were tested the game's way
+static int g_odd_off;
+static inline uint32x4_t beyond(float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t d) { return vclezq_f32(vaddq_f32(vaddq_f32(z, d), vaddq_f32(y, x))); }
+static uint64_t test(const Boxes *b) { // how many were tested the game's way | how many were beside those, but weren't << 32
     typedef struct { const float *at[3]; float32x4_t n[3], d; } Plane;
     Plane plane[MOST_PLANES];
     uint8_t order[MOST_PLANES]; // the one that left out the last sixteen comes first
     const int planes = b->n_planes < 0 ? 0 : (int)(b->n_planes > MOST_PLANES ? 0 : b->n_planes);
-    uint32_t slow = b->n_planes > MOST_PLANES, plainly = 0;
+    uint32_t slow = b->n_planes > MOST_PLANES;
+    uint64_t did = 0;
+    const int odd_off = __atomic_load_n(&g_odd_off, __ATOMIC_RELAXED);
     for (int p = 0; p < planes; p++) {
         const float *n = b->planes + 16 * p;
         order[p] = (uint8_t)p;
@@ -121,44 +129,54 @@ static uint32_t test(const Boxes *b) { // how many were tested the game's way
         uint32x4_t out[4] = {0};
         const int fours = n - i < 16 ? (int)(n - i) / 4 : 4;
         if (!slow && fours == 4) {
-            uint32x4_t right = vdupq_n_u32(~0u);
+            uint32x4_t right[4] = {vdupq_n_u32(~0u), vdupq_n_u32(~0u), vdupq_n_u32(~0u), vdupq_n_u32(~0u)};
             for (int k = 0; k < 3; k++) {
                 const float32x4x4_t lo = vld1q_f32_x4(b->lo[k] + i), hi = vld1q_f32_x4(b->hi[k] + i);
                 __builtin_prefetch(b->lo[k] + i + 48), __builtin_prefetch(b->hi[k] + i + 48);
-                for (int q = 0; q < 4; q++) right = vandq_u32(right, vcleq_f32(lo.val[q], hi.val[q]));
+                for (int q = 0; q < 4; q++) right[q] = vandq_u32(right[q], vcleq_f32(lo.val[q], hi.val[q]));
             }
-            if (__builtin_expect(vminvq_u32(right) == 0, 0)) goto again;
+            const int odd = !vminvq_u32(vandq_u32(vandq_u32(right[0], right[1]), vandq_u32(right[2], right[3])));
+            if (__builtin_expect(odd, 0)) {
+                if (odd_off || !vmaxvq_u32(vorrq_u32(vorrq_u32(right[0], right[1]), vorrq_u32(right[2], right[3])))) goto again;
+                for (int q = 0; q < 4; q++) out[q] = vmvnq_u32(right[q]); // what comes out for these is replaced below
+            }
             for (int j = 0; j < planes; j++) {
                 const int p = order[j];
+                const float32x4_t *n = plane[p].n;
                 const float32x4x4_t x = vld1q_f32_x4(plane[p].at[0] + i), y = vld1q_f32_x4(plane[p].at[1] + i), z = vld1q_f32_x4(plane[p].at[2] + i);
-                for (int q = 0; q < 4; q++)
-                    out[q] = vorrq_u32(out[q], vclezq_f32(vaddq_f32(vaddq_f32(vmulq_f32(z.val[q], plane[p].n[2]), plane[p].d),
-                                                                    vaddq_f32(vmulq_f32(y.val[q], plane[p].n[1]), vmulq_f32(x.val[q], plane[p].n[0])))));
+                for (int q = 0; q < 4; q++) out[q] = vorrq_u32(out[q], beyond(vmulq_f32(x.val[q], n[0]), vmulq_f32(y.val[q], n[1]), vmulq_f32(z.val[q], n[2]), plane[p].d));
                 if (!vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))) continue;
-                for (int q = 0; q < 4; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
+                if (!odd) for (int q = 0; q < 4; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
                 for (int m = j; m; m--) order[m] = order[m - 1];
                 order[0] = (uint8_t)p;
-                goto out_of_it;
+                if (!odd) goto out_of_it;
+                break;
             }
+            if (odd)
+                for (int q = 0; q < 4; q++) {
+                    if (!vminvq_u32(right[q])) out[q] = plain(b, i + 4 * (uint32_t)q), did += 4;
+                    else did += 4ull << 32;
+                }
         } else
         again:
-            for (int q = 0; q < fours; q++) out[q] = plain(b, i + 4 * (uint32_t)q), plainly += 4;
+            for (int q = 0; q < fours; q++) out[q] = plain(b, i + 4 * (uint32_t)q), did += 4;
         if (b->sized && !(vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))))
             for (int q = 0; q < fours; q++)
                 if (!vminvq_u32(out[q])) out[q] = vorrq_u32(out[q], too_small(b, i + 4 * (uint32_t)q, near, least, half));
         for (int q = 0; q < fours; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
     out_of_it:;
     }
-    return plainly;
+    return did;
 }
 
 // ---- In the game
 uint64_t bg3_boxes_on, bg3_boxes_in_lists_on, bg3_boxes_in_lists_end;
 static int g_way, g_off; // 0: not asked for; 1: quick; 2: both, and compares
-static struct { uint32_t calls, in_lists, plainly, wrong; uint64_t boxes, boxes_in_lists, out, ns; } g_did;
+static struct { uint32_t calls, in_lists, plainly, spared, wrong; uint64_t boxes, boxes_in_lists, out, ns, ns_in_lists; } g_did;
 static __thread struct { uint32_t *out, room; Boxes b; } g_check;
 extern char bg3_boxes_hook[], bg3_boxes_in_lists_hook[];
 #define ADD(what, n) __atomic_fetch_add(&g_did.what, n, __ATOMIC_RELAXED)
+static void did(uint64_t n) { ADD(plainly, (uint32_t)n), ADD(spared, (uint32_t)(n >> 32)); }
 
 #ifdef __APPLE__
 #define SYM(s) "_" s
@@ -209,6 +227,51 @@ static void check(const Boxes *b, const uint32_t *is) {
     if (wrong && !__atomic_load_n(&g_did.wrong, __ATOMIC_RELAXED)) fprintf(stderr, "[boxes] %u of %u boxes come out differently\n", wrong, b->n);
     ADD(wrong, wrong);
 }
+// Would one box around every sixteen (or 64) be of use? If it is out, so are all in it, to the bit, as rounding keeps the order; if its
+// near corner is in for every plane, none of them is out by a plane.
+static struct { uint64_t groups[2], out[2], by_box[2], in[2], arrays, again, changed, changed_boxes; } g_around;
+static void around(const Boxes *b, const uint32_t *is) {
+    for (int w = 0; w < 2; w++) {
+        const uint32_t many = w ? 64 : 16;
+        for (uint32_t i = 0; i + many <= b->n; i += many) {
+            float lo[3], hi[3];
+            int all = 1, any = 0;
+            for (int k = 0; k < 3; k++) lo[k] = __builtin_inff(), hi[k] = -__builtin_inff();
+            for (uint32_t m = i; m < i + many; m++) {
+                if (!(b->lo[0][m] <= b->hi[0][m] && b->lo[1][m] <= b->hi[1][m] && b->lo[2][m] <= b->hi[2][m])) continue; // odd
+                any = 1, all &= is[m] != 0;
+                for (int k = 0; k < 3; k++) lo[k] = b->lo[k][m] < lo[k] ? b->lo[k][m] : lo[k], hi[k] = b->hi[k][m] > hi[k] ? b->hi[k][m] : hi[k];
+            }
+            if (!any) continue;
+            int out = 0, in = 1;
+            for (int64_t p = 0; p < b->n_planes; p++) {
+                const float *n = b->planes + 16 * p;
+                float far = n[12], near = n[12];
+                for (int k = 0; k < 3; k++) far += n[4 * k] * (n[4 * k] < 0 ? lo[k] : hi[k]), near += n[4 * k] * (n[4 * k] < 0 ? hi[k] : lo[k]);
+                out |= far <= 0, in &= near > 0;
+            }
+            __atomic_fetch_add(&g_around.groups[w], 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_around.out[w], (uint64_t)all, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&g_around.by_box[w], (uint64_t)out, __ATOMIC_RELAXED), __atomic_fetch_add(&g_around.in[w], (uint64_t)in, __ATOMIC_RELAXED);
+        }
+    }
+    // The same boxes as the last time they were tested? Two threads at the same place may count one wrongly now and then.
+    enum { PLACES = 4096 };
+    static struct { const float *at; uint32_t n; uint64_t sum; } seen[PLACES];
+    uint64_t sum = b->n;
+    for (int k = 0; k < 3; k++)
+        for (uint32_t i = 0; i < b->n; i++) {
+            uint32_t v[2];
+            memcpy(v, &b->lo[k][i], 4), memcpy(v + 1, &b->hi[k][i], 4);
+            sum = (sum ^ v[0] ^ (uint64_t)v[1] << 32) * 0x9e3779b97f4a7c15u, sum ^= sum >> 29;
+        }
+    const uint32_t p = (uint32_t)(((uint64_t)(uintptr_t)b->lo[0] * 0x9e3779b97f4a7c15u) >> 52);
+    __atomic_fetch_add(&g_around.arrays, 1, __ATOMIC_RELAXED);
+    if (seen[p].at == b->lo[0]) {
+        __atomic_fetch_add(&g_around.again, 1, __ATOMIC_RELAXED);
+        if (seen[p].sum != sum) __atomic_fetch_add(&g_around.changed, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_around.changed_boxes, b->n, __ATOMIC_RELAXED);
+    }
+    seen[p].at = b->lo[0], seen[p].n = b->n, seen[p].sum = sum;
+}
 static uint32_t *instead(uint32_t n) { // where the quick way writes when both are done
     if (g_check.room < n + 16) free(g_check.out), g_check.out = malloc((n + 16) * 4), g_check.room = g_check.out ? n + 16 : 0;
     return g_check.out;
@@ -235,16 +298,16 @@ __attribute__((used)) uint64_t bg3_boxes_begins(const Regs *r) { // 0: done; els
     if (g_way == 1 && __atomic_load_n(&g_off, __ATOMIC_RELAXED)) return since;
     if (g_way == 2) {
         g_check.b = b, b.out = instead(b.n);
-        if (b.out) ADD(plainly, test(&b));
+        if (b.out) did(test(&b));
         else g_check.b.n = 0;
         return since;
     }
-    ADD(plainly, test(&b));
+    did(test(&b));
     ADD(ns, os_monotonic_ns() - since);
     return 0;
 }
 __attribute__((used)) void bg3_boxes_ends(uint64_t since) {
-    if (g_way == 2) check(&g_check.b, g_check.b.out), outs(&g_check.b);
+    if (g_way == 2) check(&g_check.b, g_check.b.out), outs(&g_check.b), around(&g_check.b, g_check.b.out);
     else ADD(ns, os_monotonic_ns() - since);
 }
 __attribute__((used)) uint64_t bg3_boxes_in_lists(const Regs *r) { // whether it is done
@@ -257,15 +320,16 @@ __attribute__((used)) uint64_t bg3_boxes_in_lists(const Regs *r) { // whether it
     ADD(in_lists, 1), ADD(boxes_in_lists, b.n);
     if (g_way == 1 && __atomic_load_n(&g_off, __ATOMIC_RELAXED)) return 0;
     if (g_way == 1) {
-        ADD(plainly, test(&b));
+        const uint64_t since = os_monotonic_ns();
+        did(test(&b)), ADD(ns_in_lists, os_monotonic_ns() - since);
         return 1;
     }
     uint32_t *own = b.out;
     if ((b.out = instead(b.n))) {
-        ADD(plainly, test(&b)), b.out = own;
+        did(test(&b)), b.out = own;
         const float32x4_t near = vld1q_f32((const float *)(NEAR + g_bg3_moved)), least = vld1q_f32((const float *)(LEAST + g_bg3_moved)), half = vld1q_f32((const float *)(HALF + g_bg3_moved));
         for (uint32_t i = 0; i < b.n; i += 4) vst1q_u32(own + i, vorrq_u32(plain(&b, i), too_small(&b, i, near, least, half)));
-        check(&b, own), outs(&b);
+        check(&b, own), outs(&b), around(&b, own);
     }
     return 0; // the game does it again
 }
@@ -302,14 +366,22 @@ void bg3_quick_boxes_frame(void) {
     static uint32_t frame, off;
     if (!g_way) return;
     const int now = bg3_ab_off("boxes");
-    __atomic_store_n(&g_off, now, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_off, now, __ATOMIC_RELAXED), __atomic_store_n(&g_odd_off, bg3_ab_off("odd"), __ATOMIC_RELAXED);
     off += (uint32_t)now;
     if (++frame % 300) return;
 #define TAKE(what) __atomic_exchange_n(&g_did.what, 0, __ATOMIC_RELAXED)
-    const uint32_t calls = TAKE(calls), in_lists = TAKE(in_lists), plainly = TAKE(plainly);
-    const double boxes = TAKE(boxes) / 300.0, more = TAKE(boxes_in_lists) / 300.0, ms = TAKE(ns) / 300e6, out = TAKE(out) / 300.0;
-    fprintf(stderr, "[boxes] 300 frames, %u of them the game's way; per frame: %.1f times %.0f boxes in %.3f ms, and %.1f times %.0f boxes within the lists; %u boxes one by one", off,
-            calls / 300.0, boxes, ms, in_lists / 300.0, more, plainly);
+    const uint32_t calls = TAKE(calls), in_lists = TAKE(in_lists), plainly = TAKE(plainly), spared = TAKE(spared);
+    const double boxes = TAKE(boxes) / 300.0, more = TAKE(boxes_in_lists) / 300.0, ms = TAKE(ns) / 300e6, ms_in_lists = TAKE(ns_in_lists) / 300e6, out = TAKE(out) / 300.0;
+    fprintf(stderr, "[boxes] 300 frames, %u of them the game's way; per frame: %.1f times %.0f boxes in %.3f ms, and %.1f times %.0f boxes within the lists in %.3f ms; %.0f the game's way, %.0f beside such not", off,
+            calls / 300.0, boxes, ms, in_lists / 300.0, more, ms_in_lists, plainly / 300.0, spared / 300.0);
     if (g_way == 2) fprintf(stderr, "; %.0f out; %u came out differently", out, __atomic_load_n(&g_did.wrong, __ATOMIC_RELAXED));
     fprintf(stderr, "\n"), off = 0;
+    if (g_way != 2) return;
+#define EACH(what) (double)__atomic_exchange_n(&g_around.what, 0, __ATOMIC_RELAXED) / 300.0
+    for (int w = 0; w < 2; w++) {
+        const double groups = EACH(groups[w]), all_out = EACH(out[w]), by_box = EACH(by_box[w]), in = EACH(in[w]);
+        fprintf(stderr, "[boxes] of %.0f groups of %d, %.0f are out, %.0f of them by one box around it; %.0f are within all planes by it\n", groups, w ? 64 : 16, all_out, by_box, in);
+    }
+    const double arrays = EACH(arrays), again = EACH(again), changed = EACH(changed), changed_boxes = EACH(changed_boxes);
+    fprintf(stderr, "[boxes] %.1f arrays, %.1f seen before, of those %.2f with changes, %.0f boxes in them\n", arrays, again, changed, changed_boxes);
 }

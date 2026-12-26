@@ -328,6 +328,10 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   computes for its 5 ms. The profile of log 91 shows only a part of it: `main` has 8.4 to 9 ms of processor time per frame standing, the profile finds
   about 4. The profiler's thread had the same priority as all others and so had to queue while every core was busy; it now runs ahead of them
   and logs how late it is. **Shares taken from profiles up to log 91 are too low for what runs while all cores are busy.**
+- New profile (log 100, start 2, program `q-3/elf-100`): the profiler is now 0.006 ms late on average. The biggest part of `1424e8540` is the visibility test
+  `1428ac670` with our box test (`quick_boxes.c`) in it. The box test takes 4.2 ms of processor time per frame over all threads, 0.9 of them on `main`.
+  A fifth of the 129,000 boxes per frame went the slow way, because one odd box (an empty one, for example) sent all sixteen there. Now only the four with it
+  go there; same result to the bit. Start 14 compares both in turns (`BG3_AB=odd:3`, log 101). The game quit at the first press.
 - The new defaults (quick cloth, the interface's empty loop, `BG3_QUICK_LOADS=1`) on the Nautiloid, held at 30 (log 89, start 3): 33.33 ms, 1.1% of frames over 35 ms, none over 45; before them 1.0% (log 80). No change there, no trouble either.
 - **How much two identical runs differ** (logs 84 and 87, start 7): 27.09 and 27.32 ms standing, compared turn by turn; single turns by up to 0.9 ms. So a difference between two runs only counts from about half a millisecond on.
 - **The visible points of cloth, four at a time** (log 84, start 7, `BG3_QUICK_CLOTH=1` in turns, normal clocks, docked): 106 ns per point instead of 387, measured directly. Per frame that is 0.2 instead of 0.7 ms standing

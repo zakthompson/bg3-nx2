@@ -194,9 +194,15 @@ int main(void) {
     lists[0x1000 / 4] = lists_end[0], lists[0x1004 / 4] = ret, lists[IN_LISTS_END / 4 + 1] = ret;
     memcpy(g_place.rw, code, SIZE), assert(!os_code_seal(&g_place));
 
+    uint64_t spared = 0, plainly_new = 0, plainly_before = 0;
     for (int i = 0; i < 60000; i++) {
         Boxes b = some(i % 2);
-        const uint32_t plainly = test(&b);
+        g_odd_off = i % 4 == 3; // then odd ones are tested four at a time
+        const uint64_t slow = test(&b);
+        const uint32_t plainly = (uint32_t)slow;
+        assert(!(slow >> 32) || i % 4 == 1);
+        if (i % 4 == 1) spared += slow >> 32, plainly_new += plainly;
+        if (i % 4 == 3) plainly_before += plainly;
         right(&b);
         if (!(i % 2) && b.n_planes <= MOST_PLANES) assert(plainly == (b.n > 12 ? 0 : (b.n + 3) / 4 * 4)); // only when there are fewer
         if (i % 8 > 1) continue;
@@ -210,6 +216,9 @@ int main(void) {
         if (!g_ab_off) right(&b);
         else assert(g_got[0] == 0x12345678);
     }
+    printf("the game's way: %llu, before %llu; beside odd ones, but not: %llu\n", (unsigned long long)plainly_new, (unsigned long long)plainly_before, (unsigned long long)spared);
+    assert(spared > 100000 && plainly_new < plainly_before);
+    g_odd_off = 0;
     // Both ways: the game's does it, and ours is compared with it.
     g_way = 2, g_ab_off = 0, g_did.wrong = 0;
     Boxes b;
