@@ -421,3 +421,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   the current one, so the box test does help there.
 - While walking nearly all systems take about a quarter longer than standing, also those that have the same to do (log 106). Either the caches, which all cores share, or
   GameThread queues for a core, as all threads have the same priority. `BG3_PREFER=GameThread` lets it go first; start 12 compares, log 110.
+- Log 108 (the current program, start 15): the same as log 107 while walking; standing the drawing takes 9.5 instead of 10.5 ms.
+- Log 109 (start 14, `systems:3`): the three systems every third frame. Standing 0.56 ± 0.17 ms less (20 pairs of turns), walking 1.20 ± 0.29 less (110 pairs), frames over
+  35 ms 18.9% instead of 24.6%. No crash. But that build could lose something: two of the three also ask what was added or removed in this very frame, and only one-frame
+  requests had been checked. Since then a system runs whenever there is such news, and picking is out: it forgets what it knows about things to be picked when one dies or its
+  tags or states change. `MSIdleSystem` (0.47 ms: where characters that stand still may stand) takes its place. To be measured again, start 14.

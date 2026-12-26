@@ -6,7 +6,7 @@
 static int g_off;
 int bg3_ab_off(const char *name) { return !strcmp(name, "systems") && g_off; }
 static uint64_t g_stack[64], g_world[0x400 / 8], g_queries[4 * 0x58 / 8], g_kinds[2 * 0x40 / 8], g_runs;
-static uint32_t g_kind[2][0x200 / 4], g_numbers[2];
+static uint32_t g_kind[2][0x2a0 / 4], g_numbers[2], g_added[3 * 4], g_removed[3 * 4];
 static uint64_t g_at[SYSTEMS];
 
 // Calls it as the game does: the return address on the game's stack, too; it comes back in x16, with 0 in w17. All that the game wants to keep has to be the same afterwards.
@@ -32,7 +32,7 @@ int main(void) {
     OsCode code;
     assert(!os_code_alloc(&code, SIZE));
     uint8_t *w = code.rw;
-    const uint64_t at = (uint64_t)(uintptr_t)code.exec, moved = (uint64_t)(uintptr_t)g_numbers - place[1].requests[0];
+    const uint64_t at = (uint64_t)(uintptr_t)code.exec, moved = (uint64_t)(uintptr_t)g_numbers - place[1].news[0].query;
     memset(w, 0, SIZE);
     setenv("BG3_SLOW_SYSTEMS", "3", 1);
     assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && !w[STEP]); // something else is there
@@ -42,11 +42,9 @@ int main(void) {
         memcpy(p, place[k].is, 16);
         // the rest: counts, takes back what the beginning put on both stacks, and returns
         const uint32_t end[SYSTEMS][3] = {{0xa8c13c8e /* ldp x14, x15, [x4], #16 */, 0xf8408485 /* ldr x5, [x4], #8 */, 0xd503201f},
-                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xd503201f, 0xd503201f, 0xd503201f}};
+                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xa8c13083 /* ldp x3, x12, [x4], #16 */, 0xa8c1388d /* ldp x13, x14, [x4], #16 */, 0xa8c1148f /* ldp x15, x5, [x4], #16 */}};
         const uint32_t back[] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xf8408490 /* ldr x16, [x4], #8 */, 0x52800011 /* mov w17, #0 */, 0xd65f03c0 /* ret */};
-        const uint32_t from = k == 2 ? 0x13c : 0x10; // where the last one goes without queries; with them it counts twice
-        if (k == 2) memcpy(p + 0x10, count, 12), memcpy(p + 0x1c, count, 12), memcpy(p + 0x28, back, 16);
-        memcpy(p + from, count, 12), memcpy(p + from + 12, end[k], 12), memcpy(p + from + 24, back, 16);
+        memcpy(p + 0x10, count, 12), memcpy(p + 0x1c, end[k], 12), memcpy(p + 0x28, back, 16);
         g_at[k] = at + STEP * (uint64_t)(k + 1);
     }
     unsetenv("BG3_SLOW_SYSTEMS");
@@ -59,24 +57,38 @@ int main(void) {
     assert(!os_code_seal(&code));
 
     // Two queries, numbers 1 and 3. The first finds nothing in two kinds of things, the second knows of no kinds at all.
-    g_numbers[0] = 1;
-    g_request[1][1] = (uint64_t)(uintptr_t)&g_numbers[1], g_numbers[1] = 3;
+    assert(g_news[1][0].query == (uint64_t)(uintptr_t)g_numbers && g_news[1][3].list == REMOVED && g_news[1][5].query && !g_news[0][0].query && g_news[2][1].list == ALL && !g_news[2][2].query);
+    memset(g_news, 0, sizeof g_news);
+    g_numbers[0] = 1, g_numbers[1] = 3;
+    g_news[1][0] = (News){(uint64_t)(uintptr_t)g_numbers, ADDED}, g_news[1][NEWS - 1] = (News){(uint64_t)(uintptr_t)&g_numbers[1], REMOVED};
     g_world[0x198 / 8] = 0;
-    assert(runs(2) + runs(2) + runs(2) == 1); // without queries it goes the other way, but only in one frame of three
+    assert(runs(2) + runs(2) + runs(2) == 1); // this one asks for no news here
     for (int i = 0; i < 6; i++) assert(runs(1)); // not known whether there is a request
     g_world[0x198 / 8] = (uint64_t)(uintptr_t)g_queries;
     g_queries[(0x58 + 0x30) / 8] = (uint64_t)(uintptr_t)g_kinds, ((uint32_t *)g_queries)[(0x58 + 0x2c) / 4] = 2;
-    for (int i = 0; i < 2; i++) g_kinds[(i * 0x40 + 0x30) / 8] = (uint64_t)(uintptr_t)g_kind[i];
+    for (int i = 0; i < 2; i++) {
+        g_kinds[(i * 0x40 + 0x30) / 8] = (uint64_t)(uintptr_t)g_kind[i], g_kinds[(i * 0x40 + 0x38) / 8] = i ? 0xabcd0002 : 0xffff; // the first counts all, the second has its list 2
+        const uint64_t lists[2] = {(uint64_t)(uintptr_t)g_added, (uint64_t)(uintptr_t)g_removed};
+        memcpy((uint8_t *)g_kind[i] + ADDED, &lists[0], 8), memcpy((uint8_t *)g_kind[i] + REMOVED, &lists[1], 8);
+    }
+    g_kind[1][0x1ec / 4] = 5, g_added[4 + 3] = 1, g_removed[2 * 4 + 3] = 1; // no news: entities that were there before, another list, and removed ones that nobody asks for
     for (int k = 0; k < SYSTEMS; k++) g_calls[k] = g_left[k] = g_asked[k] = 0;
     for (int frame = 0; frame < 9; frame++) {
         const int a = runs(0), b = runs(1), c = runs(2);
-        assert(a == (frame % 3 == 0) && b == (frame % 3 == 2) && c == (frame % 3 == 1 ? 2 : 0)); // each in another frame
+        assert(a == (frame % 3 == 0) && b == (frame % 3 == 2) && c == (frame % 3 == 1)); // each in another frame
     }
     assert(g_left[0] == 6 && g_left[1] == 6 && g_left[2] == 6 && !g_asked[1]);
-    g_kind[1][0x1ec / 4] = 1; // a request
+    g_added[2 * 4 + 3] = 1; // something has been added
     for (int i = 0; i < 3; i++) assert(runs(1));
-    assert(g_asked[1] == 2 && !runs(0) + !runs(0) + !runs(0) == 2); // this one has none
-    g_kind[1][0x1ec / 4] = 0;
+    g_added[2 * 4 + 3] = 0, g_kind[0][0x1ec / 4] = 1; // a new kind with everything in it
+    for (int i = 0; i < 3; i++) assert(runs(1));
+    g_kind[0][0x1ec / 4] = 0;
+    assert(runs(1) + runs(1) + runs(1) == 1);
+    g_news[1][0].list = REMOVED; // and now what has been removed counts
+    for (int i = 0; i < 3; i++) assert(runs(1));
+    g_news[1][0].list = ALL, g_removed[2 * 4 + 3] = 0; // all of the entities, whatever the lists say
+    for (int i = 0; i < 3; i++) assert(runs(1));
+    assert(g_asked[1] == 8 && !runs(0) + !runs(0) + !runs(0) == 2); // this one has none
     g_off = 1, bg3_system_rate_frame();
     for (int i = 0; i < 4; i++) assert(runs(0) && runs(1)); // as the game does it
     g_off = 0;

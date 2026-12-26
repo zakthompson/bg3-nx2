@@ -4,9 +4,13 @@
 //   BG3_SLOW_SYSTEMS=<n>  runs the systems below only every n-th frame (2 to 10), each in another one. With BG3_AB=systems:<seconds>
 //                         in turns with the game's own way.
 //
-// None of them is told how much time has passed since its last run, and what they work out stays as it was meanwhile. Requests that
-// are there for one frame only would be lost: a system that takes such runs whenever there is one. Which ones it takes is known
-// from the queries that its code asks for, as the game's program has names for the numbers of those.
+// None of them needs to know how much time has passed since its last run, and what they work out stays as it was meanwhile. But the
+// game also tells a system what has been added and what has been removed, and it does so in one frame only: a sound that starts, a
+// request, the game going on after a pause. A system that asks for such things runs whenever there are any. Which ones it asks for is
+// known from its code, as the game's program has names for the numbers of the queries.
+//
+// Not here: 142e42b70, what is picked (0.3 ms). It keeps what it knows about things that can be picked and forgets it when one of them
+// dies or its tags or states change; without that news a dead character would go on as a living one.
 //
 // The hook sits at the beginning of a system's function, which then returns at once. The game runs whatever comes after the system
 // as always.
@@ -17,17 +21,21 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
-enum { HEADER = 64, SYSTEMS = 3, HOOK = 128, REQUESTS = 2 };
-static const struct { uint64_t fn, requests[REQUESTS]; uint32_t is[4]; const char *what; } place[SYSTEMS] = {
-    {0x142920ae0, {0, 0}, {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xf81f8c85 /* str x5, [x4, #-8]! */, 0xaa0403e5 /* mov x5, x4 */, 0xa9bf3c8e /* stp x14, x15, [x4, #-16]! */},
+enum { HEADER = 64, SYSTEMS = 3, HOOK = 128, NEWS = 6, ADDED = 0x280, REMOVED = 0x290, ALL = 0x1ec }; // where a kind of entities has its lists of what is new, or the number of all
+typedef struct { uint64_t query; uint32_t list; } News;
+static const struct { uint64_t fn; News news[NEWS]; uint32_t is[4]; const char *what; } place[SYSTEMS] = {
+    {0x142920ae0, {{0, 0}}, {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xf81f8c85 /* str x5, [x4, #-8]! */, 0xaa0403e5 /* mov x5, x4 */, 0xa9bf3c8e /* stp x14, x15, [x4, #-16]! */},
      "what stands between the camera and the characters"},
-    {0x14292b930, {0x147d57170, 0x147d571a0}, {0xa9bf7bfd, 0xd100a084 /* sub x4, x4, #0x28 */, 0xf94108c2 /* ldr x2, [x6, #0x210] */, 0xaa0403e0 /* mov x0, x4 */},
-     "which sounds are muffled"}, // requests: another quality of this, other settings
-    {0x142e42b70, {0, 0}, {0xa9bf7bfd, 0xf940ccc0 /* ldr x0, [x6, #0x198] */, 0xea00001f /* tst x0, x0 */, 0x54000980 /* b.eq, to 0x13c */}, "what is picked"},
+    {0x14292b930, {{0x147d57170, ADDED} /* another quality of this */, {0x147d571a0, ADDED} /* other settings */, {0x147d57230, ADDED} /* sounds that start */, {0x147d57210, REMOVED} /* that end */,
+                   {0x147d57270, ADDED} /* the filters of both */, {0x147d57250, REMOVED}},
+     {0xa9bf7bfd, 0xd100a084 /* sub x4, x4, #0x28 */, 0xf94108c2 /* ldr x2, [x6, #0x210] */, 0xaa0403e0 /* mov x0, x4 */},
+     "which sounds are muffled"},
+    {0x14263d5c0, {{0x147c0cfa8, ALL} /* characters that it doesn't know yet */, {0x147c0cfc8, ALL} /* what is left of those that are gone */},
+     {0xa9bf7bfd, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14, [x4, #-16]! */, 0xa9bf3083 /* stp x3, x12, [x4, #-16]! */}, "where characters that stand still may stand"},
 };
 uint64_t bg3_system_rate_on[SYSTEMS]; // where each goes on
 static uint32_t g_every, g_runs_all, g_calls[SYSTEMS], g_left[SYSTEMS], g_asked[SYSTEMS];
-static uint64_t g_request[SYSTEMS][REQUESTS]; // where the numbers of the queries are, 0: none
+static News g_news[SYSTEMS][NEWS]; // with the places where the numbers of the queries are, 0: none
 extern char bg3_system_rate_hooks[];
 
 #ifdef __APPLE__
@@ -44,7 +52,7 @@ extern char bg3_system_rate_hooks[];
 __asm__(".text\n.p2align 7\n.globl " SYM("bg3_system_rate_hooks") "\n" SYM("bg3_system_rate_hooks") ":\n"
         BEGIN("0") "stp x29, x30, [sp, #-16]!\n str x5, [x4, #-8]!\n mov x5, x4\n stp x14, x15, [x4, #-16]!\n br x16\n"
         BEGIN("1") "stp x29, x30, [sp, #-16]!\n sub x4, x4, #0x28\n ldr x2, [x6, #0x210]\n mov x0, x4\n br x16\n"
-        BEGIN("2") "stp x29, x30, [sp, #-16]!\n ldr x0, [x6, #0x198]\n tst x0, x0\n b.ne 2f\n add x16, x16, #0x12c\n2: br x16\n"
+        BEGIN("2") "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n br x16\n"
         ".p2align 7\n9: str x30, [sp, #16]\n stp x0, x1, [sp, #24]\n stp x2, x3, [sp, #40]\n stp x4, x5, [sp, #56]\n stp x6, x7, [sp, #72]\n"
         "stp x8, x9, [sp, #88]\n stp x10, x11, [sp, #104]\n stp x12, x13, [sp, #120]\n stp x14, x15, [sp, #136]\n mov w0, w17\n mov x1, x6\n bl " SYM("bg3_system_runs") "\n mov w16, w0\n"
         "ldp x0, x1, [sp, #24]\n ldp x2, x3, [sp, #40]\n ldp x4, x5, [sp, #56]\n ldp x6, x7, [sp, #72]\n ldp x8, x9, [sp, #88]\n ldp x10, x11, [sp, #104]\n ldp x12, x13, [sp, #120]\n ldp x14, x15, [sp, #136]\n"
@@ -52,21 +60,26 @@ __asm__(".text\n.p2align 7\n.globl " SYM("bg3_system_rate_hooks") "\n" SYM("bg3_
 
 static uint64_t at64(const uint8_t *p, uint64_t at) { uint64_t v; memcpy(&v, p + at, 8); return v; }
 static uint32_t at32(const uint8_t *p, uint64_t at) { uint32_t v; memcpy(&v, p + at, 4); return v; }
-static int any(const uint8_t *world, uint64_t number_at) { // does the query find anything? as the game looks, e.g. in 142e42b70
+static uint32_t at16(const uint8_t *p, uint64_t at) { uint16_t v; memcpy(&v, p + at, 2); return v; }
+static int any(const uint8_t *world, News news) { // has anything been added or removed? as the game looks in 142e42b70
     const uint8_t *queries = (const uint8_t *)(uintptr_t)at64(world, 0x198);
     int32_t number;
-    memcpy(&number, (const void *)(uintptr_t)number_at, 4);
+    memcpy(&number, (const void *)(uintptr_t)news.query, 4);
     if (!queries || number < 0) return 1; // not known: better run it
     const uint8_t *query = queries + (uint64_t)number * 0x58, *kinds = (const uint8_t *)(uintptr_t)at64(query, 0x30);
     const uint32_t n = kinds ? at32(query, 0x2c) : 0;
-    for (uint32_t i = 0; i < n; i++) if (at32((const uint8_t *)(uintptr_t)at64(kinds, i * 0x40ull + 0x30), 0x1ec)) return 1;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *kind = (const uint8_t *)(uintptr_t)at64(kinds, i * 0x40ull + 0x30);
+        const uint32_t which = at16(kinds, i * 0x40ull + 0x38); // of the kind's lists, one for each component; 0xffff: all of its entities count
+        if (news.list == ALL || which == 0xffff ? at32(kind, 0x1ec) : at32((const uint8_t *)(uintptr_t)at64(kind, news.list), which * 16ull + 12)) return 1;
+    }
     return 0;
 }
 __attribute__((used)) int bg3_system_runs(uint32_t k, const uint8_t *world) {
     const uint32_t call = __atomic_fetch_add(&g_calls[k], 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_runs_all, __ATOMIC_RELAXED) || (call + k) % g_every == 0) return 1;
-    for (int r = 0; r < REQUESTS; r++)
-        if (g_request[k][r] && any(world, g_request[k][r])) { __atomic_fetch_add(&g_asked[k], 1, __ATOMIC_RELAXED); return 1; }
+    for (int r = 0; r < NEWS; r++)
+        if (g_news[k][r].query && any(world, g_news[k][r])) { __atomic_fetch_add(&g_asked[k], 1, __ATOMIC_RELAXED); return 1; }
     __atomic_fetch_add(&g_left[k], 1, __ATOMIC_RELAXED);
     return 0;
 }
@@ -90,7 +103,7 @@ int bg3_system_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     for (int k = 0; k < SYSTEMS; k++) {
         const uint32_t jump[2] = {0x58000050 /* ldr x16, the next but one */, 0xd61f0200 /* br x16 */};
         const uint64_t to = (uint64_t)(uintptr_t)(bg3_system_rate_hooks + HOOK * k);
-        for (int r = 0; r < REQUESTS; r++) g_request[k][r] = place[k].requests[r] ? place[k].requests[r] + moved : 0;
+        for (int r = 0; r < NEWS; r++) g_news[k][r] = (News){place[k].news[r].query ? place[k].news[r].query + moved : 0, place[k].news[r].list};
         bg3_system_rate_on[k] = runs_at + at[k] + 16;
         memcpy(code + at[k], jump, 8), memcpy(code + at[k] + 8, &to, 8);
         fprintf(stderr, "[seldom] only every %d frames: %s\n", every, place[k].what);
@@ -105,7 +118,7 @@ void bg3_system_rate_frame(void) {
     char text[200];
     int l = 0;
     for (int k = 0; k < SYSTEMS; k++)
-        l += snprintf(text + l, sizeof text - (size_t)l, "%s %u of %u (%u for a request)", k ? "," : "", __atomic_exchange_n(&g_left[k], 0, __ATOMIC_RELAXED), __atomic_exchange_n(&g_calls[k], 0, __ATOMIC_RELAXED),
+        l += snprintf(text + l, sizeof text - (size_t)l, "%s %u of %u (%u more had news)", k ? "," : "", __atomic_exchange_n(&g_left[k], 0, __ATOMIC_RELAXED), __atomic_exchange_n(&g_calls[k], 0, __ATOMIC_RELAXED),
                       __atomic_exchange_n(&g_asked[k], 0, __ATOMIC_RELAXED));
     fprintf(stderr, "[seldom] 300 frames; left out:%s\n", text);
 }
