@@ -290,6 +290,14 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   17.3 ms with the measuring, 14.8 of it the update. The largest systems on the longest way: cloth 1.7 (GameThread waits for its jobs), `UISystem`
   1.65, `CharacterManager` 1.1 to 1.4, `VisualStreamSystem` 0.9, `TimelineSystem` 0.75, `TransformSystem` 0.6, `MSIdleSystem` 0.55. In other
   stretches, walking among them, the part takes 18 to 23 ms, and cloth 2.1 to 3.5. About 260 small systems add another 3 ms.
+- **A crash while walking** (log 66, start 2, all savings and the profiler on, docked): two minutes into a longer walk than any before. The system
+  noted 2168-0002, an access to an address that isn't there. Least free memory of all runs so far: 186 MiB, 131 of them in the blocks. Cause open.
+  What the system keeps about it is encrypted, except for time and code; every start now writes both into its log (`error_reports.c`). Tried with
+  crashes on purpose (logs 72, 73): after a fault nothing in the program runs any more, so it can't say where it happened. Warnings about
+  refused memory now reach the card before the program goes on.
+- Walking, per frame, compared with standing (logs 66 and 60, `BG3_PROFILE`; one run each, and log 60 without the later savings, so only roughly): the
+  game's code takes 22.8 ms on GameThread instead of 18.6, 23.7 on the workers instead of 22.6, and 20.7 on the server's thread instead of 16.1.
+  The largest single function is one around a figure's cloth (`1424801f0`): 3.6 ms over all threads, 1.3 more than while standing.
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 

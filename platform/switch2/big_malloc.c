@@ -7,6 +7,7 @@
 // driver's chunks of 4 MiB + 64 KiB, 830 MiB in the menu: with a limit of 16 MiB they used up the rest and the game crashed (logs 38, 39).
 // The linker sends the whole program's calls here (--wrap in tools/build_switch2.sh).
 #include "../os/blocks.h"
+#include "../os/os.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -121,6 +122,7 @@ static void *or_block(void *at, size_t size) {
         char text[120];
         snprintf(text, sizeof text, "[mem] the console's heap has no room for %zu bytes (%lld times): %s\n", size, (long long)n, at ? "from the region" : "refused");
         fputs(text, stderr);
+        if (!at) os_log_now(); // whoever asked may crash next
     }
     return at;
 }

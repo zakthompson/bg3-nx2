@@ -130,10 +130,10 @@ static void monitor(void *unused) {
                 mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld");
         // Pieces, pages, the game's image and all requests of 1 MiB and more, so also the archives' cache, are cut from blocks; the rest is in the console's heap.
         const size_t taken = os_total_memory() - os_free_memory(), region = blocks_taken(), blocks = region - blocks_unused(), cache = archive_cache_taken();
-        fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu of %zu in blocks (pieces %zu of %zu of addresses, small pages %zu, archives %zu) + %zd others; graphics %zu; outside the blocks %zd free\n",
+        fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu of %zu in blocks (pieces %zu of %zu of addresses, small pages %zu, archives %zu) + %zd others; graphics %zu; outside the blocks %zd free; largest free piece in the blocks %zu\n",
                 taken >> 20, blocks >> 20, region >> 20, pieces_taken() >> 20, pieces_reserved() >> 20, pages_taken() >> 20, cache >> 20,
                 ((ssize_t)taken - (ssize_t)blocks) / (1 << 20), (size_t)bg3_graphics_memory() >> 20,
-                (ssize_t)(os_free_memory() - blocks_unused()) >> 20);
+                (ssize_t)(os_free_memory() - blocks_unused()) >> 20, blocks_largest() >> 20);
         static char heap[700];
         switch2_heap_report(heap, sizeof heap);
         fprintf(stderr, "[monitor] heap: %s\n", heap);

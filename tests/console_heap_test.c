@@ -19,6 +19,7 @@ static struct {
 #define malloc(n) R->malloc(n)
 #define free(p) console_free(p)
 static void console_free(void *p);
+void os_log_now(void) {}
 #include "../platform/os/blocks.c"
 #undef malloc
 #undef free

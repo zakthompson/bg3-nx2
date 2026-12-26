@@ -33,6 +33,7 @@ alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
 
 // After a crash: say where, in the game's own addresses. The log is synced, because nothing runs after this.
+// The system hasn't called this once so far, and the FF7 port saw the same; what it noted itself is read at the next start (error_reports.c).
 void __libnx_exception_handler(ThreadExceptionDump *d) {
     switch2_clock_end();
     size_t off = 0;
@@ -184,6 +185,13 @@ int main(void) {
     setenv("BG3_TILE_CACHE_MB", "384", 0);
     // Graphics memory in blocks of 64 instead of 256 MiB: the last block was often nearly empty (vk_bridge.c, too_large_a_block).
     setenv("BG3_VK_BLOCK_MB", "64", 0);
+    const char *reports = getenv("BG3_REPORTS"); // only these, and more of them than usual
+    switch2_error_reports(reports ? atoi(reports) : 8, reports != NULL);
+    if (reports) {
+        switch2_log_flush();
+        show_end(text, "The system's notes about crashes are in the log. Nothing else runs in this start.");
+        os_exit(0);
+    }
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();

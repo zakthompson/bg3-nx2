@@ -4702,7 +4702,11 @@ static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) hold_memory(*(VkDeviceMemory *)(uintptr_t)SYSV_ARG3(c), in->allocationSize);
     if (vk_prof_enabled()) LOGI("memory: %llu KiB of type %u%s", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, cache ? ", cached by the graphics chip" : "");
     static uint64_t taken[VK_MAX_MEMORY_TYPES], total, reported;
-    if (r < 0) LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
+    static uint32_t refused;
+    if (r < 0) {
+        LOGW("vkAllocateMemory(%llu KiB, type %u) -> %d", (unsigned long long)in->allocationSize >> 10, in->memoryTypeIndex, (int)r);
+        if (__atomic_fetch_add(&refused, 1, __ATOMIC_RELAXED) < 8) os_log_now(); // the game may crash of it
+    }
     else __atomic_fetch_add(&taken[in->memoryTypeIndex], in->allocationSize, __ATOMIC_RELAXED);
     uint64_t now = r < 0 ? 0 : __atomic_add_fetch(&total, in->allocationSize, __ATOMIC_RELAXED), before = __atomic_load_n(&reported, __ATOMIC_RELAXED);
     if (now > before + (128ull << 20) && __atomic_compare_exchange_n(&reported, &before, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {

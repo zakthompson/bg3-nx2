@@ -105,6 +105,17 @@ void blocks_free(void *at, size_t size) {
 }
 size_t blocks_taken(void) { return g_taken; }
 size_t blocks_unused(void) { return g_unused; }
+size_t blocks_largest(void) {
+    size_t most = 0;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_count; i++)
+        for (size_t k = 0, n = 0; k < g_region[i].steps; k++) {
+            n = g_region[i].used[k] ? 0 : n + 1;
+            if (n > most) most = n;
+        }
+    pthread_mutex_unlock(&g_lock);
+    return most * BLOCKS_STEP;
+}
 int blocks_reserve(size_t size) {
     pthread_mutex_lock(&g_lock);
     const int r = region_add(size & ~(size_t)(BLOCKS_STEP - 1));

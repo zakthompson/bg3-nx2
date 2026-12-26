@@ -12,4 +12,5 @@ void switch2_memory_test(const char *file); // tells in the log which ways of ma
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
 void switch2_log_start(void); // from now on a thread writes stderr to its file
 void switch2_log_flush(void);
+void switch2_error_reports(int newest, int all_names); // what is about crashes among the system's newest reports, into the log
 #endif

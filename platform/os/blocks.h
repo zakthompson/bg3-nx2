@@ -17,5 +17,6 @@ void *blocks_alloc(size_t size, size_t align); // align: a power of two. NULL: o
 void blocks_free(void *at, size_t size);       // with the size it was asked for
 size_t blocks_taken(void);                     // bytes in regions
 size_t blocks_unused(void);                    // of these, not in use
+size_t blocks_largest(void);                   // the longest stretch of that in one piece
 int blocks_reserve(size_t size);               // a region of this size, now; -1: there is no room for it
 #endif

@@ -489,6 +489,7 @@ uint64_t os_realtime_ns(void) {
     return o + os_monotonic_ns();
 }
 void os_random(void *out, size_t size) { randomGet(out, size); }
+void os_log_now(void) { switch2_log_flush(); }
 
 // ---- BG3_MEMORY_TEST=1: which ways there are to back a range of addresses with memory only where it is used. The game's own
 // allocator reserves 64 MiB at a time and wants them aligned; today all of that is taken from the start.

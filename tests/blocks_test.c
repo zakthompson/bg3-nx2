@@ -43,6 +43,10 @@ int main(void) {
     void *large = blocks_alloc(100 << 20, BLOCKS_STEP), *small = blocks_alloc(2 << 20, 2 << 20), *next = blocks_alloc(100 << 20, BLOCKS_STEP);
     assert((char *)next + (100 << 20) == (char *)large && small < next);
     blocks_free(small, 2 << 20);
+    assert(blocks_unused() == ((size_t)1024 - 200) << 20 && blocks_largest() == blocks_unused());
+    void *middle = blocks_alloc(1 << 20, BLOCKS_STEP); // from the beginning, so the rest stays in one piece
+    assert(blocks_largest() == ((size_t)1024 - 201) << 20);
+    blocks_free(middle, 1 << 20);
     void *most = blocks_alloc((1024 - 200) << 20, BLOCKS_STEP);
     assert(most && (char *)most + ((1024 - 200) << 20) == (char *)next && !blocks_unused());
     puts("ok; one region is filled from both ends");
