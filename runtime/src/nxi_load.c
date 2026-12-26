@@ -9,6 +9,7 @@
 #include "people_rate.h"
 #include "shadow_parts.h"
 #include "quick_boxes.h"
+#include "quick_ranges.h"
 #include "systems.h"
 #include "tree_rate.h"
 #include "even_time.h"
@@ -85,6 +86,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_people_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_shadow_parts_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_quick_boxes_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_quick_ranges_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_even_time_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_beside_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);

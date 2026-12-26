@@ -538,4 +538,9 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - Calculated from log 142: by what the systems say they use, another order gains 0.5 ms at most, except for the interface.
 - The same again with the walks that pass over kinds (log 144, start 12, three by chance, 117 pairs walking): clothes 0.68 ± 0.26 ms, frames over 35 ms 2.5 ± 1.5 points fewer, so log 143 holds. `kinds`: nothing, 0.11 ± 0.26 ms more;
   taken out again (5076ae2 has it). That was the third try at these loops (logs 90 and 111). No hang.
+- **Single frames with today's defaults** (log 145, start 15, 32 frames standing, 45 walking; medians). Walking: 18.2 ms before GameThread's signal, 12.6 for the drawing. Before the signal 1.3 threads have a job besides GameThread, during the drawing
+  4.7 of 6. Nearly everything waits for the camera's visibility test (`1424e8540`, 4.3 ms on one thread, done at 5.9) and the sun's (`1423970d0`, done at 4.8); after that the two longest recording jobs (`142884800`, `1423aae30`, 4 to 5 ms each) decide.
+  Both visibility tests use `1428ac670`, about 4.4 ms of processor time per frame over all threads with what it calls (calculated from log 139's profile). Splitting the camera's alone would gain 1 ms at most, as the sun's is next.
+- In there the game goes over all boxes twice more for the distances from which and up to which things are shown, also over those that are out already. `BG3_QUICK_RANGES=1` (`quick_ranges.c`) leaves those out, with the same result to the bit
+  (40,000 random lists against the game's own loops). Next: log 146, start 12, `ranges:3`.
 

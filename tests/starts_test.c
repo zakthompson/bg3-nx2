@@ -20,7 +20,7 @@ int main(void) {
     starts_use(&s[10]);
     assert(!getenv("BG3_PROFILE") && !strcmp(getenv("BG3_TREE_RATE"), "4") && !strcmp(getenv("BG3_QUICK_BOXES"), "1") && !strcmp(getenv("BG3_QUICK_BIND"), "1") && !strcmp(getenv("BG3_SERVER_US"), "150000"));
     starts_use(&s[11]);
-    assert(!strcmp(getenv("BG3_AB"), "beside/nothing:3") && !strcmp(getenv("BG3_CLOTH_BESIDE"), "2") && !getenv("BG3_FPS_CAP") && !getenv("BG3_CPU_TEST"));
+    assert(!strcmp(getenv("BG3_AB"), "ranges/nothing:3") && !strcmp(getenv("BG3_CLOTH_BESIDE"), "2") && !getenv("BG3_FPS_CAP") && !getenv("BG3_CPU_TEST"));
     starts_use(&s[12]);
     assert(!strcmp(getenv("BG3_PREFER_GUARD"), "0") && !strcmp(getenv("BG3_FPS_CAP"), "30"));
     starts_use(&s[13]);
