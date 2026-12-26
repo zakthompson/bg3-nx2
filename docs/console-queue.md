@@ -462,3 +462,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   a row would happen by chance about one time in eight. The guard never saw the others without a core for more than 20 ms (it acts at 60), so nothing supports the
   suspicion yet. It acted 25 to 28 times in each run because no picture came for 300 ms, all of it normal for loading. Next: `stuck.txt`, and start 13, where the guard only watches.
 - Log 117, Act 3 held at 30, docked: standing 33.33 ms, 6.6% of the frames over 35 ms; walking 33.74 ms (29.6 per second), 21.2% over 35 ms, 1.1% over 45 ms. No gaps in the sound.
+- **A lead for the longest frames** (those the log writes out, 59 of about 20,000 in log 117, so the last 0.3%, not the 21% over 35 ms): in 28 of them the program waits more than 8 ms
+  for fences, 25 ms on average, and the driver's own counters name `join`, with single waits up to 18 ms. In the other 31 it is 0.8 ms. The same in logs 112 (140 of 338), 114 (94 of
+  276) and 115 (58 of 206), so the threads that go first didn't bring it. Not known yet: which thread waits there, and whether the frame waits for it.
+
