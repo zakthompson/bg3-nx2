@@ -20,11 +20,9 @@ static inline int clock_plan(ClockPlan *p, unsigned seconds, uint64_t now, int d
 }
 
 // BG3_HANDHELD_CLOCKS=1: docked, but with the clocks of handheld mode, to see how the game would run there without anybody holding the
-// console. Only rates that the system lists itself, and no others than these.
+// console. Only these rates, only if they lie in the range that the system names, and only if it then says that it has them.
 enum { HANDHELD_CLOCKS = 3 };
-static const uint32_t handheld_mhz[HANDHELD_CLOCKS] = {1100, 561, 2133}; // processor, graphics chip, memory, as logged in handheld mode
-static inline uint32_t clock_listed(const uint32_t *rates, int n, uint32_t mhz) { // 0: the system doesn't have it
-    for (int i = 0; i < n; i++) if (rates[i] / 1000000 == mhz) return rates[i];
-    return 0;
-}
+static const uint32_t handheld_hz[HANDHELD_CLOCKS] = {1100800000, 561000000, 2133000000}; // processor, graphics chip, memory: as logged in handheld mode (1100, 561, 2133 MHz)
+static inline int clock_in_range(const uint32_t *range, int n, uint32_t hz) { return n == 2 && range[0] <= hz && hz <= range[1]; }
+static inline int clock_is(uint32_t is, uint32_t wanted) { return is && (is > wanted ? is - wanted : wanted - is) < 2000000; } // the chip has steps
 #endif
