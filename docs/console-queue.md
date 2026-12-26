@@ -519,4 +519,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - The cloth's part of the update (logs 94 and 106 against the number of pieces close by): GameThread waits for `phx::PhysXSceneClothSolverUpdateSystem` (`1424830b0`), 1.1 ms on average and 0.07 to 0.15 more for each piece. The next system
   that only GameThread may run waits for it because of its place in the order, as the game links such systems to all before them, not necessarily because it needs the cloth. Start 8 now logs the order of all systems with what
   they share (`[order]`, log 140), to calculate what letting the cloth finish beside the others would bring.
+- **What people between 14 and 30 m cost** (log 139, start 2, `near:3` with the profiler): 0.93 ± 0.33 ms per frame walking, 0.87 ± 0.44 standing. There is no single place: about 0.4 ms of GameThread's drawing section (lists of what is drawn,
+  `14249bbe0`, `14249da60`, `14249fcf0`) and 1.3 ms spread over the drawing's workers.
+- **The order of the systems** (log 140, start 8): between the clothes' solver and the lights of the characters only the interface (`14240e980`) could use the clothes, and only as it says that it may use anything. GameThread stands
+  still for up to 1.3 ms before it, and the interface takes 0.9 to 1.0. `BG3_CLOTH_BESIDE=1` (`cloth_beside.c`) lets only the lights wait for the clothes. On the Mac it ran through loading, walking and the menus
+  without trouble, with no gain there. Start 12 has it in turns (`beside:3`), log 141.
+- The second gap: 0.88 ms before `ls::VisualLoaderSystem`, as `ls::VisualStreamSystem` (`1432a22a0`, 0.8 ms on one thread) has to be done first. It decides by distance what to load. Of its queries two are about news of one frame only
+  (a changed distance, things that have moved), so it could leave out frames without any.
 
