@@ -438,3 +438,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   +0.17 ± 0.33 (98 pairs). The profile shows that these places take time right behind a load, but not that the load itself is what takes it. Stays off.
 - The corrected `BG3_SLOW_SYSTEMS=3` in Act 3 on the Mac: up to 51 of 300 frames left out before had news about sounds, which the program of log 109 lost; now the system runs
   in those. Log 112 measures it (start 14); then start 13, which now has both (`systems+prefer:3`), log 113.
+- What makes the slow frames slow (72 single walking frames of logs 105, 107 and 108; the slowest quarter against the faster half): 14 ms more, 11 of them before the signal.
+  The largest difference is `14279b080` on the `WT/Low` threads, 1.1 against 11.5 ms before the signal: it loads what comes next, on up to four threads for as long as 50 ms.
+  With log 97 (97 frames): median 31.6 ms where it takes less than 0.5, 35.1 with 8 to 18 (3 frames only), 41.9 with more (4 frames only). All threads have one priority, so it
+  takes cores from the frame. The game means to put its `High` threads before its `Low` ones, but gives up on that at the start, as `nice()` has too small a range here ("performance
+  might degrade significantly"). Start 12 now lets GameThread, `main` and the four `High` threads go first, six threads for six cores; log 114. Sound has its own thread above all.
+- The end of the drawing (from when `142450da0` is ready, 3.9 ms standing, 5.4 walking), simulated from the same frames: `142450da0` waits 2.9 ms on average as it is in the lower
+  queue. Letting it go first makes things worse (+0.7), as the long jobs then end later. Only the longest first helps, 0.26 ± 0.05 ms standing and 0.43 ± 0.07 walking; for that
+  the queue would have to know how long each job takes. Splitting `142884800` in three alone gives 0.1 to 0.2. Not built.
