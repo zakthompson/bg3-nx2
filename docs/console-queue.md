@@ -448,3 +448,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   the queue would have to know how long each job takes. Splitting `142884800` in three alone gives 0.1 to 0.2. Not built.
 - Log 112 (start 14, `systems:3`, the corrected program): 0.56 ± 0.14 ms less standing (20 pairs of turns), 0.94 ± 0.31 walking (96 pairs), frames over 35 ms 21.5% instead of
   26.0%. No crash. Ready to become a default once log 113 (together with GameThread first) is good.
+- What the `WT/Low` threads compute while loading (log 100, the 363 long frames against the usual ones): half of it in two functions that hardly run otherwise. `1473acb90`
+  unpacks models and animations (Granny's BitKnit format), 2.55 samples per long frame against 0.22; `14323c310` works on entities under a shared lock, 2.06 against 0.04.
+  All of their work in the game's code is 9.6 samples per long frame against 1.5. Unpacking in native code would help only a little; first log 114. (The many samples at
+  `svcWaitForAddress` are threads that sleep, not work.)

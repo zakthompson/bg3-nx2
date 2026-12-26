@@ -167,7 +167,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | PhysX builds its search trees more slowly (`tree_rate.c`) | 2.6 ms per frame in Act 3 (measured, log 62: 30.6 instead of 33.2 ms) | `BG3_TREE_RATE=4`, not a default yet. PhysX steers towards a number of steps per tree (`14573a180`) and would undo it, so that number is multiplied too. A factor of 16 saves no more (2.0 ms, log 63). Open: walking, fights |
 | Let GameThread go on before the drawing's commands are recorded | rejected | The recording reads the positions and materials of the scene's objects themselves, not copies (read in the code), and GameThread changes them |
 | Larger pages for memory and code | none | measured on the console: they are large already |
-| Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | log 110: 0.64 ± 0.19 ms standing, 0.65 ± 0.39 walking | built, off: `BG3_PREFER=GameThread` (console only) |
+| Prefer the threads that hold up the frame. The game gives up on priorities at the start (`nice()` range too small) | log 110: 0.64 ± 0.19 ms standing, 0.65 ± 0.39 walking | built, off: `BG3_PREFER=GameThread` (console only). With `main` and the four `WT/High` threads as well, loading and the server get only what the frame leaves: log 114 |
 | A higher clock for the processor | 1523 instead of 1100 MHz would be 38% | only with Zak's consent: heat and battery |
 
 ## Graphics chip
