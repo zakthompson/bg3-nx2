@@ -11,6 +11,7 @@
 #include "quick_boxes.h"
 #include "systems.h"
 #include "tree_rate.h"
+#include "even_time.h"
 #include "sun_reach.h"
 #include "ui_loop.h"
 #include "system_rate.h"
@@ -84,6 +85,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_shadow_parts_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_quick_boxes_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_even_time_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_sun_reach_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_ui_loop_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_system_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);

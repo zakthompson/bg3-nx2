@@ -28,6 +28,8 @@ uint32_t bg3_buffer_images(uint32_t asked) { // one on the screen, those that wa
     const uint32_t need = pictures() ? (uint32_t)pictures() + 2 : 0;
     return asked > need ? asked : need;
 }
+static int g_rate_held;
+int bg3_buffer_rate(void) { return __atomic_load_n(&g_rate_held, __ATOMIC_RELAXED); }
 int bg3_buffer_holds(int cap) {
     static int now, refused;
     const int want = !refused && pictures() && cap > 0 && cap < 60 && !bg3_ab_off("buffer") ? cap : 0;
@@ -36,6 +38,7 @@ int bg3_buffer_holds(int cap) {
         static int said;
         if (!said++) fprintf(stderr, "[buffer] the screen shows %d per second, up to %d finished pictures wait: %s\n", want, pictures(), refused ? "refused" : "yes");
         now = refused ? 0 : want;
+        __atomic_store_n(&g_rate_held, now, __ATOMIC_RELAXED);
     }
     return now != 0;
 }
