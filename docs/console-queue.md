@@ -304,6 +304,12 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   tight: graphics memory grew from 2053 to 2459 MiB, and at the worst moment there was room for only 24 MiB more of the game's pieces. Five times
   the graphics driver got no block of 64 MiB, which the game coped with. 42 to 48 ms per frame while walking. Next: a texture cache of 128 instead of 384 MiB
   (`BG3_TILE_CACHE_MB`), and a list of what the graphics memory holds (`BG3_VK_ROOM`), both in start 14.
+- **Nearly all functions translated the direct way** (log 77, commit ef99de4): standing 29.0 ms against 31.3 in log 76 without the cloth change, which are otherwise the same
+  settings but another run, so the gain of 2.3 ms may be off by about 1. Start 14 has the older translation for a second comparison. Walking 38.6 ms against 40.2 (log 76, half of the time with less cloth)
+  and 43.0 (log 75); the ways differ.
+- **A texture cache of 128 MiB** (same run): at the worst moment of the walk there was room for 236 MiB more of the game's pieces, not 24 to 48; the driver was never refused memory.
+  Graphics memory: images 970 MiB, buffers 950, 132 of the blocks empty. Nothing looks different in the pictures.
+- Far people moved less often (same run, `BG3_PEOPLE_RATE=1` in turns): no gain, 29.1 with it and 29.0 without. 35 of 45 figures rested per frame.
 - Cloth less often (log 76, start 7: `BG3_CLOTH_RATE=0:2,15:4,25:10` in turns, all other savings on, normal clocks, docked): standing 30.1 ms with it and 31.3
   without; the four pairs of turns say 1.3, 1.1, 1.2 and 0.9. Walking the turns differ too much from each other to tell.
 - Of the main thread's update, 1.8 ms per frame standing and 2.4 walking are the update function `142d1e1b0` itself (logs 60 and 66). At least about half of that is a loop that looks
