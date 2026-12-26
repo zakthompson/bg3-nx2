@@ -410,3 +410,9 @@ Log: `~/.local/share/bg3-nx2/console/q-2/probe2.txt`. Vulkan, memory and card sp
 
 ## Q-1: capability probe (2026-12-24)
 Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
+- Log 105 (start 15, single frames, program of log 104; medians, 90% range in brackets) against log 97. Standing: `1424e8540` takes 3.4 (3.2 to 3.5) instead of 4.4 ms
+  (3.6 to 5.9), the drawing 9.5 instead of 10.7. Walking: the drawing takes the same, 13.5 against 13.8 ms, but what GameThread does before it 20.4 (18.8 to 20.9)
+  against 16.4 (15.2 to 18.4). Runs 102 to 105 were all slower while walking (31.2 to 31.6 ms) than 97 and 99 (28.7 to 29.2). Whether that is the program
+  or the walk is what logs 107 (program of log 97) and 108 (the current one) are for, both start 15.
+- `BG3_SLOW_SYSTEMS=3`: three of the update's systems run only every third frame, each in another one: what stands between the camera and the characters (0.48 ms), which
+  sounds are muffled (0.37), what is picked (0.31; all from log 94). All are on the longest way, so at most 0.77 ms of the frame (calculated). Measured next, start 14.

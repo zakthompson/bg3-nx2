@@ -50,6 +50,7 @@
 #include "tree_rate.h"
 #include "sun_reach.h"
 #include "ui_loop.h"
+#include "system_rate.h"
 #include "cloth_mesh.h"
 #include "turns.h"
 #include "hold_first.h"
@@ -4957,7 +4958,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
 
     bg3_frames_presented = ++frames;
-    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_systems_frame(), bg3_hold_first_frame();
+    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);

@@ -1,0 +1,87 @@
+// The hooks that leave out systems: stand-ins that begin like the game's and count their runs.
+#include "../platform/os/os.h"
+#include "../runtime/src/system_rate.c"
+#include <assert.h>
+
+static int g_off;
+int bg3_ab_off(const char *name) { return !strcmp(name, "systems") && g_off; }
+static uint64_t g_stack[64], g_world[0x400 / 8], g_queries[4 * 0x58 / 8], g_kinds[2 * 0x40 / 8], g_runs;
+static uint32_t g_kind[2][0x200 / 4], g_numbers[2];
+static uint64_t g_at[SYSTEMS];
+
+// Calls it as the game does: the return address on the game's stack, too; it comes back in x16, with 0 in w17. All that the game wants to keep has to be the same afterwards.
+static int runs(int k) {
+    const uint64_t before = g_runs;
+    uint64_t keep[7] = {g_at[k], (uint64_t)(uintptr_t)(g_stack + 40), (uint64_t)(uintptr_t)g_world, (uint64_t)(uintptr_t)&g_runs};
+    __asm__ volatile("mov x9, %0\n mov x20, x9\n ldp x16, x4, [x9]\n ldp x6, x10, [x9, #16]\n mov x21, sp\n"
+                     "mov x3, #103\n mov x5, #105\n mov x12, #112\n mov x13, #113\n mov x14, #114\n mov x15, #115\n mov x7, #107\n mov x2, #102\n"
+                     "mov x23, #77\n str x23, [x4, #-8]!\n blr x16\n sub x16, x16, #77\n orr x16, x16, x17\n mov x17, sp\n sub x17, x17, x21\n orr x16, x16, x17\n str x16, [x20, #32]\n"
+                     "sub x3, x3, #103\n sub x5, x5, #105\n sub x12, x12, #112\n sub x13, x13, #113\n sub x14, x14, #114\n sub x15, x15, #115\n"
+                     "orr x3, x3, x5\n orr x3, x3, x12\n orr x3, x3, x13\n orr x3, x3, x14\n orr x3, x3, x15\n str x3, [x20, #40]\n str x4, [x20, #48]\n"
+                     :: "r"(keep) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x20", "x21", "x22",
+                     "x23", "x27", "x28", "x30", "cc", "memory");
+    assert(!keep[4] && !keep[5] && keep[6] == (uint64_t)(uintptr_t)(g_stack + 40));
+    return (int)(g_runs - before);
+}
+int main(void) {
+    static uint8_t meta[HEADER + (SYSTEMS + 1) * sizeof(Fn)];
+    enum { SIZE = 0x4000, STEP = 0x400 };
+    Fn f[SYSTEMS + 1] = {{0x140001000, 0, 0}};
+    for (int k = 0; k < SYSTEMS; k++) f[k + 1] = (Fn){place[k].fn, (uint32_t)(STEP * (k + 1)), 0};
+    memcpy(meta + HEADER, f, sizeof f);
+    OsCode code;
+    assert(!os_code_alloc(&code, SIZE));
+    uint8_t *w = code.rw;
+    const uint64_t at = (uint64_t)(uintptr_t)code.exec, moved = (uint64_t)(uintptr_t)g_numbers - place[1].requests[0];
+    memset(w, 0, SIZE);
+    setenv("BG3_SLOW_SYSTEMS", "3", 1);
+    assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && !w[STEP]); // something else is there
+    const uint32_t count[] = {0xf9400150 /* ldr x16, [x10] */, 0x91000610 /* add x16, x16, #1 */, 0xf9000150 /* str x16, [x10] */};
+    for (int k = 0; k < SYSTEMS; k++) {
+        uint8_t *p = w + STEP * (k + 1);
+        memcpy(p, place[k].is, 16);
+        // the rest: counts, takes back what the beginning put on both stacks, and returns
+        const uint32_t end[SYSTEMS][3] = {{0xa8c13c8e /* ldp x14, x15, [x4], #16 */, 0xf8408485 /* ldr x5, [x4], #8 */, 0xd503201f},
+                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xd503201f, 0xd503201f, 0xd503201f}};
+        const uint32_t back[] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xf8408490 /* ldr x16, [x4], #8 */, 0x52800011 /* mov w17, #0 */, 0xd65f03c0 /* ret */};
+        const uint32_t from = k == 2 ? 0x13c : 0x10; // where the last one goes without queries; with them it counts twice
+        if (k == 2) memcpy(p + 0x10, count, 12), memcpy(p + 0x1c, count, 12), memcpy(p + 0x28, back, 16);
+        memcpy(p + from, count, 12), memcpy(p + from + 12, end[k], 12), memcpy(p + from + 24, back, 16);
+        g_at[k] = at + STEP * (uint64_t)(k + 1);
+    }
+    unsetenv("BG3_SLOW_SYSTEMS");
+    assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved)); // nobody asked for it
+    setenv("BG3_SLOW_SYSTEMS", "1", 1);
+    assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved));
+    setenv("BG3_SLOW_SYSTEMS", "3", 1);
+    assert(!bg3_system_rate_code(meta, SYSTEMS, w, SIZE, at, moved) && !memcmp(w + STEP, place[0].is, 16)); // one isn't there
+    assert(bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && memcmp(w + STEP, place[0].is, 16));
+    assert(!os_code_seal(&code));
+
+    // Two queries, numbers 1 and 3. The first finds nothing in two kinds of things, the second knows of no kinds at all.
+    g_numbers[0] = 1;
+    g_request[1][1] = (uint64_t)(uintptr_t)&g_numbers[1], g_numbers[1] = 3;
+    g_world[0x198 / 8] = 0;
+    assert(runs(2) + runs(2) + runs(2) == 1); // without queries it goes the other way, but only in one frame of three
+    for (int i = 0; i < 6; i++) assert(runs(1)); // not known whether there is a request
+    g_world[0x198 / 8] = (uint64_t)(uintptr_t)g_queries;
+    g_queries[(0x58 + 0x30) / 8] = (uint64_t)(uintptr_t)g_kinds, ((uint32_t *)g_queries)[(0x58 + 0x2c) / 4] = 2;
+    for (int i = 0; i < 2; i++) g_kinds[(i * 0x40 + 0x30) / 8] = (uint64_t)(uintptr_t)g_kind[i];
+    for (int k = 0; k < SYSTEMS; k++) g_calls[k] = g_left[k] = g_asked[k] = 0;
+    for (int frame = 0; frame < 9; frame++) {
+        const int a = runs(0), b = runs(1), c = runs(2);
+        assert(a == (frame % 3 == 0) && b == (frame % 3 == 2) && c == (frame % 3 == 1 ? 2 : 0)); // each in another frame
+    }
+    assert(g_left[0] == 6 && g_left[1] == 6 && g_left[2] == 6 && !g_asked[1]);
+    g_kind[1][0x1ec / 4] = 1; // a request
+    for (int i = 0; i < 3; i++) assert(runs(1));
+    assert(g_asked[1] == 2 && !runs(0) + !runs(0) + !runs(0) == 2); // this one has none
+    g_kind[1][0x1ec / 4] = 0;
+    g_off = 1, bg3_system_rate_frame();
+    for (int i = 0; i < 4; i++) assert(runs(0) && runs(1)); // as the game does it
+    g_off = 0;
+    for (int i = 1; i < 300; i++) bg3_system_rate_frame();
+    assert(!g_calls[0] && !g_left[1] && !g_asked[1] && runs(0) + runs(0) + runs(0) == 1);
+    puts("ok");
+    return 0;
+}
