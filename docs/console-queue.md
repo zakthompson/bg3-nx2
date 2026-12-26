@@ -337,7 +337,10 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   log 102 met no such plane, and no gain (so that change is out again). What is left: lists in which nearly every four boxes have an odd one, places where
   nothing is. The first odd box of a list is now tested once, and all that are the same to the bit get its result (log 103).
   No gain either: only 100 boxes per frame were like that. The one way there that no log had covered: views with more than 16 planes. Up to 64 now go the fast
-  way, and the log says for each reason how many boxes went the slow way (log 104). In `1424e8540` the tests within the lists take 0.5 ms (log 103). The Mac counted in Act 3: one box around each sixteen would decide 4452 of 8701 groups per frame, one around
+  way, and the log says for each reason how many boxes went the slow way (log 104). In `1424e8540` the tests within the lists take 0.5 ms (log 103).
+- Log 104: that was it. Some views have 17 planes, the fast way allowed 16; 23,000 to 25,000 boxes per frame belong to such views. Now 1,250 instead of 25,000 go
+  the slow way (nearly all because there are few), the same result in all reports on the Mac. The box test takes 3.1 instead of 4.2 ms of processor time per
+  frame over all threads. **Frame time: no gain to be seen**, standing -0.31 ± 0.33 ms (11 pairs), walking +0.15 ± 0.38 (50). It stays in, as it is exact. The Mac counted in Act 3: one box around each sixteen would decide 4452 of 8701 groups per frame, one around
   each 64 only 782 of 2109; per frame about 4 of 355 arrays change, but with 21,000 of 141,000 boxes in them.
 - **The stuck quitting (logs 96, 97, 99) came from the test script.** Pictures from log 101: the first press on "Quit Game" got lost, the second opened the
   question, the third answered it, and the game quit. The script used to press twice only. It now looks what is on the screen after each press.
