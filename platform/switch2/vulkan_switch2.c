@@ -11,6 +11,7 @@ int plat_vk_open(PFN_vkGetInstanceProcAddr *gipa, PFN_vkGetDeviceProcAddr *gdpa)
     *gdpa = vkGetDeviceProcAddr;
     return 1;
 }
+int plat_vk_frame_rate(int fps) { return nwindowSetFrameRates(nwindowGetDefault(), (u32)fps, (u32)fps, true) ? -1 : 0; }
 VkResult plat_vk_create_surface(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkSurfaceKHR *out) {
     (void)gipa;
     NWindow *w = nwindowGetDefault();

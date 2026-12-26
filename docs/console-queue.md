@@ -470,3 +470,19 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   65 without them went through. That fits the priorities as the cause, but chance would give the same often enough. **The cause is not known.** `stuck.txt` stays on in every start.
 - Logs 130 and 131: the hang report tried out during normal play (`BG3_STUCK_TEST=200`). It names what each thread waits for and the game's calls that led there, and the game goes on
   afterwards. The system gives no registers for a thread that sleeps, so both come from the threads' own stacks.
+- **How far comparisons in turns can be trusted** (log 133: 14 minutes of Act 3 with every frame's time and nothing switched, replayed as if something had been). False differences, typical and at worst:
+
+  | Turns | Standing | Walking |
+  |---|---|---|
+  | 3 s | ±0.07, 0.1 ms | ±0.15, 0.3 ms |
+  | 7 s | ±0.5, 0.7 | ±1.3, 2.0: they fall into step with the walk of the script |
+  | 10 s | ±0.2, 0.4 | ±0.1, 0.3 |
+  | 20 s | ±0.6, 0.9 | ±0.5, 1.2 |
+  | 30 s | ±0.9, 1.4 | ±0.5, 1.1 |
+
+  So from now on only 3 s. All of logs 101 to 115 have that. **Older results of about 1 ms, with turns of 20 and 30 s, are less certain than they read:** people up to 30 m (1.0), quick boxes (1.2), cloth
+  rate (1.1), the sun's reach (1.2), quick loads (1.1), quick cloth (0.8), the interface's loop (0.6). The large ones stand: shadow parts and quick bind 4.9, tree rate 2.6, server ticks 2.4.
+  To be measured again with 3 s.
+- **A picture in reserve** (calculated from log 133; `BG3_BUFFER`, see `ideas.md`): pictures that stay on the screen for longer than 33 ms, walking: 9.4% today, 2.4% with one in reserve, 2.0% with two, 1.7%
+  with three. Standing 4.1% and none. The calculation puts 14% of the frames over 35 ms for today's way, where logs 117 and 132 measured 16 to 21, so it is a little too good.
+

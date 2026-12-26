@@ -19,6 +19,7 @@ int plat_vk_open(PFN_vkGetInstanceProcAddr *gipa, PFN_vkGetDeviceProcAddr *gdpa)
     return *gipa && *gdpa;
 }
 
+int plat_vk_frame_rate(int fps) { (void)fps; return -1; } // there is no screen
 VkResult plat_vk_create_surface(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkSurfaceKHR *out) {
     PFN_vkCreateHeadlessSurfaceEXT create = (PFN_vkCreateHeadlessSurfaceEXT)gipa(instance, "vkCreateHeadlessSurfaceEXT");
     if (!create) return VK_ERROR_EXTENSION_NOT_PRESENT;

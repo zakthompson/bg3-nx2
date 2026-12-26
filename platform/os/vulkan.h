@@ -6,6 +6,7 @@
 int plat_vk_open(PFN_vkGetInstanceProcAddr *gipa, PFN_vkGetDeviceProcAddr *gdpa); // 0 if there is no driver
 extern const char *const plat_vk_surface_ext; // takes the place of VK_KHR_xlib_surface
 VkResult plat_vk_create_surface(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkSurfaceKHR *out);
+int plat_vk_frame_rate(int fps); // how long the screen shows each picture, from the next on. 0: it does
 // Between 1 and 0, memory that this thread takes is the game's own, and the graphics chip may cache it. Returns 0 if nothing
 // comes of that. See platform/switch2/gpu_cache.c.
 int plat_vk_gpu_cached(int on);

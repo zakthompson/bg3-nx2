@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "spv_index.h"
+#include "vk_buffer.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -4088,6 +4089,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     ci.ppEnabledExtensionNames = exts;
     ci.enabledLayerCount = 0;
     ci.ppEnabledLayerNames = NULL;
+    ci.enabledExtensionCount = bg3_shown_device(g_vk_gipa, g_vk_instance, pd, exts, ec, sizeof exts / sizeof *exts, &ci.pNext);
 
     VkResult r = fn(pd, &ci, NULL, out_dev);
     if (bda_patched_field) *bda_patched_field = bda_saved_val;
@@ -4484,6 +4486,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (ci.minImageCount < 2) ci.minImageCount = 2;
+    ci.minImageCount = bg3_buffer_images(ci.minImageCount);
     ci.imageUsage |= bg3_shot_usage() | bg3_fps_usage();
 #endif
     VkResult r = fn(dev, &ci, NULL, out_sc);
@@ -4507,6 +4510,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
     if (r == VK_SUCCESS) bg3_fps_swapchain(g_vk_gdpa, dev, g_swaprb_qfam, *out_sc, &ci);
+    if (r == VK_SUCCESS) bg3_shown_swapchain(g_vk_gdpa, dev, *out_sc);
 #endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
@@ -4520,6 +4524,7 @@ static int32_t vk_custom_DestroySwapchainKHR(SeCpu *c, void *ctx) {
     }
 #ifndef __ANDROID__
     bg3_fps_destroy_swapchain(g_vk_gdpa, dev, sc);
+    bg3_shown_destroy(g_vk_gdpa, dev, sc);
 #endif
     fn(dev, sc, NULL);
     return sysv_ret_void(c);
@@ -4909,6 +4914,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         pi_mod.pWaitSemaphores = drawn;
         puse = &pi_mod;
     }
+    puse = bg3_shown_present(puse);
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
@@ -4953,7 +4959,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     uint64_t t_end = t_post;
     static uint64_t t_end_before = 0;
     pace_log(frames + 1, t_end_before ? t_post - t_end_before : 0);
-    if (pace_period_ns > 0) {
+    if (pace_period_ns > 0 && !bg3_buffer_holds((int)((1000000000ULL + pace_period_ns / 2) / pace_period_ns))) {
         if (next_pace_ns == 0 || t_post >= next_pace_ns) {
             next_pace_ns = t_post + pace_period_ns;
         } else {
