@@ -6,9 +6,9 @@
 #include <assert.h>
 
 volatile uint64_t bg3_frames_presented;
-static int g_off, g_calls, g_on, g_started;
+static int g_off, g_waker_off, g_calls, g_on, g_started;
 static char g_names[1000];
-int bg3_ab_off(const char *name) { return !strcmp(name, "prefer") && g_off; }
+int bg3_ab_off(const char *name) { return (!strcmp(name, "prefer") && g_off) || (!strcmp(name, "waker") && g_waker_off); }
 int told_to(const char *name, int on) {
     g_calls++, g_on = on;
     strcat(strcat(g_names, name), ";");
@@ -52,6 +52,16 @@ int main(void) {
     assert(!after(13000, 1, 0) && g_reports == 4 && !after(60000, 1, 0) && g_reports == 5);
     assert(!after(10, 1, 1) && g_reports == 6 && strstr(g_why, "PICTURES AGAIN"));
     assert(!after(30000, 1, 1) && !after(30000, 1, 0) && g_reports == 6); // for good, and nothing more to say
+    // What wakes the workers: only if asked for, only while the others go first, and in turns
+    setenv("BG3_WAKER_FIRST", "1", 1), g_calls = 0, *g_names = 0;
+    bg3_prefer_frame(), assert(g_waker);
+    tell(1, 0), assert(g_calls == 4 && g_on && strstr(g_names, "WorkerThreadSch;"));
+    tell(0, 0), assert(g_calls == 8 && !g_on);
+    tell(0, 0), assert(g_calls == 11); // it goes with the others already
+    const uint32_t again = g_again;
+    tell(1, 0), g_waker_off = 1, bg3_prefer_frame(), assert(!g_waker && g_again == again + 1);
+    tell(1, 0), assert(g_calls == 19 && !g_on); // the others still go first; it was told last
+    bg3_prefer_frame(), assert(g_again == again + 1);
     puts("ok");
     return 0;
 }
