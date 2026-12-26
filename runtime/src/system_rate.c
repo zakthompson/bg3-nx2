@@ -83,7 +83,7 @@ int bg3_system_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     int fits = found == (1u << SYSTEMS) - 1;
     for (int k = 0; fits && k < SYSTEMS; k++) fits = at[k] + 16 <= code_size && !memcmp(code + at[k], place[k].is, 16);
     if (!fits) {
-        fprintf(stderr, "[rate] the systems aren't what was expected; all run in every frame\n");
+        fprintf(stderr, "[seldom] the systems aren't what was expected; all run in every frame\n");
         return 0;
     }
     g_every = (uint32_t)every;
@@ -93,7 +93,7 @@ int bg3_system_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
         for (int r = 0; r < REQUESTS; r++) g_request[k][r] = place[k].requests[r] ? place[k].requests[r] + moved : 0;
         bg3_system_rate_on[k] = runs_at + at[k] + 16;
         memcpy(code + at[k], jump, 8), memcpy(code + at[k] + 8, &to, 8);
-        fprintf(stderr, "[rate] only every %d frames: %s\n", every, place[k].what);
+        fprintf(stderr, "[seldom] only every %d frames: %s\n", every, place[k].what);
     }
     return 1;
 }
@@ -107,5 +107,5 @@ void bg3_system_rate_frame(void) {
     for (int k = 0; k < SYSTEMS; k++)
         l += snprintf(text + l, sizeof text - (size_t)l, "%s %u of %u (%u for a request)", k ? "," : "", __atomic_exchange_n(&g_left[k], 0, __ATOMIC_RELAXED), __atomic_exchange_n(&g_calls[k], 0, __ATOMIC_RELAXED),
                       __atomic_exchange_n(&g_asked[k], 0, __ATOMIC_RELAXED));
-    fprintf(stderr, "[rate] 300 frames; left out:%s\n", text);
+    fprintf(stderr, "[seldom] 300 frames; left out:%s\n", text);
 }
