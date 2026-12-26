@@ -8,7 +8,7 @@ int plat_vk_frame_rate(int fps) { return g_calls++, g_rate = fps, g_no ? -1 : 0;
 int plat_vk_free_images(uint64_t *set) { return (void)set, -1; }
 int main(void) {
     setenv("BG3_BUFFER", "2", 1);
-    assert(bg3_buffer_images(3) == 4 && bg3_buffer_images(6) == 6);
+    assert(bg3_buffer_images(3, 0) == 4 && bg3_buffer_images(6, 8) == 6 && pictures() == 2);
     assert(!bg3_buffer_holds(60) && !g_calls); // no limit that is worth it
     assert(bg3_buffer_holds(30) && g_rate == 30 && bg3_buffer_holds(30) && g_calls == 1);
     g_off = 1, assert(!bg3_buffer_holds(30) && g_rate == 60 && g_calls == 2);
@@ -29,6 +29,8 @@ int main(void) {
     assert(!look(&before, 0x0, 1, 0) && g_tally[0].n == n); // the driver took it
     assert(look(&before, 0x1, (uint64_t)(t += two), 0) && !look(&before, 0x1, 3, 0) && g_tally[0].n == n + 1); // 1 took the place of 0
     assert(look(&before, 0x2, (uint64_t)(t += two), 0) && g_tally[0].n == n + 2 && g_tally[0].late == 1); // 0 was taken and 1 became free in between
+    assert(bg3_buffer_images(3, 3) == 3 && pictures() == 1); // the console's driver allows no fourth
+    assert(bg3_buffer_images(2, 2) == 2 && pictures() == 0);
     puts("ok");
     return 0;
 }

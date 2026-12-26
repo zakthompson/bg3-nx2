@@ -492,4 +492,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   shown for longer than 33 ms 4.7 instead of 7.7%, for less 0.1 instead of 5.4%. So 1 picture in 21 is uneven instead of 1 in 8. Standing: 0.4 instead of 5.5% uneven. The frame rate is the same
   (29.3 and 29.7 per second). Less than calculated (2.4%), as a finished frame needs another 20 to 25 ms on the graphics chip, which takes up most of the reserve; with that in the calculation it is 3.2 to 8%. A fourth
   picture (`BG3_BUFFER=2`, 4 MiB, one more frame of delay) should bring 2.2%: log 136. Starts 3 and 14 have `BG3_BUFFER=1` from now on.
+- Log 136 (start 10, `BG3_BUFFER=2`): **the game ended while starting**, as the driver refuses a chain of four pictures (`-3`) and the game doesn't look whether it got one. Three is the most, so one can wait. The
+  program now asks for the limit and keeps to it. A second one in reserve would need pictures of our own and a copy for each; the calculation gives 2.2 instead of 3.2% shown too long for it.
+- `BG3_EVEN_TIME=1` (`even_time.c`): the game moves everything by the time between two looks at the clock (`142d1b730`), and with a reserve those are less even than the pictures on the screen. Calculated from log 133 with
+  one in reserve, walking: the step and the time on the screen differ by 1.3 ms on average, 0.9 with the smoothed clock. So the reserve hardly makes movement uneven even without it. Start 12 (`time:3`), log 137.
 

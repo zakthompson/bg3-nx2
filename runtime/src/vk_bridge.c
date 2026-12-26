@@ -4485,7 +4485,11 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (ci.minImageCount < 2) ci.minImageCount = 2;
-    ci.minImageCount = bg3_buffer_images(ci.minImageCount);
+    VkSurfaceCapabilitiesKHR limits = {0};
+    PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR ask = (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    if (!ask || ask(g_vk_phys_dev, ci.surface, &limits)) limits.maxImageCount = ci.minImageCount; // the game doesn't look whether it got a chain
+    LOGI("the screen's chain: %u to %u images", limits.minImageCount, limits.maxImageCount);
+    ci.minImageCount = bg3_buffer_images(ci.minImageCount, limits.maxImageCount);
     ci.imageUsage |= bg3_shot_usage() | bg3_fps_usage();
 #endif
     VkResult r = fn(dev, &ci, NULL, out_sc);

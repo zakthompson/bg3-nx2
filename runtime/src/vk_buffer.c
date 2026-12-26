@@ -3,7 +3,7 @@
 //
 //   BG3_BUFFER=<1..3>     with BG3_FPS_CAP: so many finished pictures may wait. The system shows each for as long as the rate says, and
 //                         the game waits only when no picture is free. Each costs one frame of delay between a button and the screen.
-//                         1 needs no more memory than before. BG3_AB=buffer:<seconds> takes turns with the pacer.
+//                         1 needs no more memory than before, and the console's driver allows no more: it refuses a chain of 4 (log 136). BG3_AB=buffer:<seconds> takes turns with the pacer.
 //   BG3_SHOWN_LOG=1       how long each picture really stayed on the screen. The driver doesn't tell (it has no VK_KHR_present_wait here), but
 //                         the system gives an image free again when the next one has taken its place, and that can be looked up.
 #include "vk_buffer.h"
@@ -19,12 +19,16 @@ static int number(const char *name, int most) {
     const int v = e ? atoi(e) : 0;
     return v < 0 ? 0 : v > most ? most : v;
 }
+static int g_most = 3;
 static int pictures(void) {
     static int v = -1;
     if (v < 0) v = number("BG3_BUFFER", 3);
-    return v;
+    return v < g_most ? v : g_most;
 }
-uint32_t bg3_buffer_images(uint32_t asked) { // one on the screen, those that wait, and the one being drawn
+uint32_t bg3_buffer_images(uint32_t asked, uint32_t most) { // one on the screen, those that wait, and the one being drawn
+    const int wanted = pictures();
+    if (most) g_most = most > 5 ? 3 : most > 2 ? (int)most - 2 : 0;
+    if (pictures() < wanted) fprintf(stderr, "[buffer] the driver allows %u pictures, so %d can wait instead of %d\n", most, pictures(), wanted);
     const uint32_t need = pictures() ? (uint32_t)pictures() + 2 : 0;
     return asked > need ? asked : need;
 }
