@@ -488,4 +488,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - Log 134 (start 10, `buffer:3`): the system holds the rate of 30, with the same three pictures as before. How long they stay on the screen isn't known, as the driver has no `VK_KHR_present_wait`; so
   this run proves nothing yet. Frames were finished at almost the same distances as with the pacer (14.6 instead of 17.6% over 35 ms), which says little about what is seen. Again as log 135,
   with the freed image slots as the clock.
+- **A picture in reserve, measured on the screen** (log 135, start 10, `buffer:3`, docked, the system's freed image slots as the clock; the first numbers of this kind). Walking, with against without:
+  shown for longer than 33 ms 4.7 instead of 7.7%, for less 0.1 instead of 5.4%. So 1 picture in 21 is uneven instead of 1 in 8. Standing: 0.4 instead of 5.5% uneven. The frame rate is the same
+  (29.3 and 29.7 per second). Less than calculated (2.4%), as a finished frame needs another 20 to 25 ms on the graphics chip, which takes up most of the reserve; with that in the calculation it is 3.2 to 8%. A fourth
+  picture (`BG3_BUFFER=2`, 4 MiB, one more frame of delay) should bring 2.2%: log 136. Starts 3 and 14 have `BG3_BUFFER=1` from now on.
 
