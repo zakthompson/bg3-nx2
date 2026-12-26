@@ -49,5 +49,16 @@ int main(void) {
     blocks_free(middle, 1 << 20);
     void *most = blocks_alloc((1024 - 200) << 20, BLOCKS_STEP);
     assert(most && (char *)most + ((1024 - 200) << 20) == (char *)next && !blocks_unused());
+    blocks_free(most, (1024 - 200) << 20);
+    // The game's pieces and the driver's odd chunks, in turns until nothing fits: hardly any room may be left between them.
+    int pieces = 0, chunks = 0;
+    const size_t chunk = (4 << 20) + BLOCKS_STEP, size = 2 << 20;
+    assert(blocks_room(size) <= (1024 - 200) / 2 && blocks_room(size) >= (1024 - 200) / 2 - 2); // the region itself may start anywhere
+    while (blocks_room(size) >= 4) {
+        assert(blocks_alloc(size, size) && ++pieces);
+        if (pieces % 10 == 1) assert(blocks_alloc(chunk, BLOCKS_STEP) && ++chunks);
+    }
+    printf("%d pieces and %d chunks; %zu MiB unused\n", pieces, chunks, blocks_unused() >> 20);
+    assert(chunks > 30 && blocks_unused() <= 12 << 20);
     puts("ok; one region is filled from both ends");
 }

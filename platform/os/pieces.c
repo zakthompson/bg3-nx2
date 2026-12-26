@@ -1,4 +1,5 @@
 #include "pieces.h"
+#include "os.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,14 @@ static void tell(void) {
     __atomic_store_n(&g_told, now, __ATOMIC_RELAXED);
     fprintf(stderr, "[mem] in pieces: %zu MiB, of which %zu announced; %zu MiB of addresses\n", now >> 20, __atomic_load_n(&g_pages, __ATOMIC_RELAXED) >> 8, pieces_reserved() >> 20);
 }
+// The game doesn't expect to get no memory and may crash next, so this has to be on the card before.
+static void tell_refused(size_t size) {
+    static size_t times;
+    const size_t n = __atomic_add_fetch(&times, 1, __ATOMIC_RELAXED);
+    if (n & (n - 1)) return;
+    fprintf(stderr, "[mem] in pieces: no room for %zu KiB of the game's (%zu times)\n", size >> 10, n);
+    os_log_now();
+}
 // Announcing takes in every page that is touched, giving back only whole ones.
 static int range(void *start, size_t size, int on) {
     size_t a = (size_t)((uint8_t *)start - g_from), b = a + size;
@@ -113,6 +122,7 @@ void *pieces_map(size_t size, int usable) {
         }
     }
     pthread_mutex_unlock(&g_lock);
+    if (!p) tell_refused(size);
     tell();
     return p;
 }
@@ -136,6 +146,7 @@ int pieces_use(void *at, size_t size) {
     pthread_mutex_lock(&g_lock);
     const int r = size ? range(at, size, 1) : 0;
     pthread_mutex_unlock(&g_lock);
+    if (r) tell_refused(size);
     tell();
     return r;
 }

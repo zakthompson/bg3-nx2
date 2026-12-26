@@ -291,10 +291,15 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   1.65, `CharacterManager` 1.1 to 1.4, `VisualStreamSystem` 0.9, `TimelineSystem` 0.75, `TransformSystem` 0.6, `MSIdleSystem` 0.55. In other
   stretches, walking among them, the part takes 18 to 23 ms, and cloth 2.1 to 3.5. About 260 small systems add another 3 ms.
 - **A crash while walking** (log 66, start 2, all savings and the profiler on, docked): two minutes into a longer walk than any before. The system
-  noted 2168-0002, an access to an address that isn't there. Least free memory of all runs so far: 186 MiB, 131 of them in the blocks. Cause open.
+  noted 2168-0002, an access to an address that isn't there. Least free memory of all runs so far: 186 MiB, 131 of them in the blocks.
   What the system keeps about it is encrypted, except for time and code; every start now writes both into its log (`error_reports.c`). Tried with
   crashes on purpose (logs 72, 73): after a fault nothing in the program runs any more, so it can't say where it happened. Warnings about
   refused memory now reach the card before the program goes on.
+- **The cause is memory** (log 74, start 11: the same walk without the profiler, crashed after about two minutes, too). Just before the end the game wrote
+  "Allocation failed. Out of Memory." twice, with 186 MiB free. While walking, graphics memory grows from 2053 to 2309 MiB, and the longest free
+  stretch shrank from 317 to 22 MiB. The game's pieces need boundaries of 2 MiB, and the graphics driver's chunks of 4 MiB + 64 KiB lay between them; each could
+  leave a gap that no piece fits into. In a simulation with Act 3's amounts that left about 350 MiB unusable. Now the two are cut from opposite ends
+  (`blocks.c`), and the log says how much room there still is for the game's pieces.
 - Walking, per frame, compared with standing (logs 66 and 60, `BG3_PROFILE`; one run each, and log 60 without the later savings, so only roughly): the
   game's code takes 22.8 ms on GameThread instead of 18.6, 23.7 on the workers instead of 22.6, and 20.7 on the server's thread instead of 16.1.
   The largest single function is one around a figure's cloth (`1424801f0`): 3.6 ms over all threads, 1.3 more than while standing.

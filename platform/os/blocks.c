@@ -44,7 +44,7 @@ static void *region_cut(Region *r, size_t steps, size_t align) {
     while (r->high && r->used[r->high - 1]) r->high--;
     if (r->low + steps > r->high) return NULL;
     const uintptr_t first = r->from + r->low * BLOCKS_STEP, end = r->from + r->high * BLOCKS_STEP, size = steps * BLOCKS_STEP;
-    const int large = steps >= LARGE;
+    const int large = steps >= LARGE || align <= BLOCKS_STEP; // goes to the end
     uintptr_t at = large ? (end - size) & ~(uintptr_t)(align - 1) : (first + align - 1) & ~(uintptr_t)(align - 1);
     while (at >= first && at + size <= end) {
         const size_t i = (at - r->from) / BLOCKS_STEP;
@@ -115,6 +115,17 @@ size_t blocks_largest(void) {
         }
     pthread_mutex_unlock(&g_lock);
     return most * BLOCKS_STEP;
+}
+size_t blocks_room(size_t size) {
+    size_t n = 0;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_count; i++) {
+        const Region *r = &g_region[i];
+        for (size_t k = ((r->from + size - 1) / size * size - r->from) / BLOCKS_STEP, steps = size / BLOCKS_STEP; k + steps <= r->steps; k += steps)
+            n += !memchr(r->used + k, 1, steps);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return n;
 }
 int blocks_reserve(size_t size) {
     pthread_mutex_lock(&g_lock);
