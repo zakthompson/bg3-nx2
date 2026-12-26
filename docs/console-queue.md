@@ -502,4 +502,21 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   would be 4%, with 4 ms 2%. What goes along with them is the number of figures with cloth close by: 8.3 in the slowest quarter, 3.2 in the fastest, about 0.6 ms for each, whether its cloth is
   moved in that frame or rests. Together with the number of times that boxes are tested and the length of the lists that explains 87% of the differences. **It doesn't show a cause yet.** Next: start 2 with
   `BG3_AB=near:3 | BG3_PEOPLE_NEAR=14`, people further than 14 m from the camera left out in every other turn, and a profile that keeps the turns apart (`tools/profile.py --sides`); log 139.
+- **Seven savings measured again in one run** (log 138, start 7, each on or off by chance every 3 s, `tools/ab_many.py`; ms less per frame, docked, Act 3 without a limit):
+
+  | Saving | Standing (19 pairs) | Walking (99 pairs) | Frames over 35 ms, walking | Before |
+  |---|---|---|---|---|
+  | Quick cloth points (`mesh`) | 0.24 ± 0.65 | **2.30 ± 0.32** | -18 points | 0.8 to 1.3 |
+  | Tree rate (`tree`) | 1.45 ± 0.73 | **2.01 ± 0.29** | -15 | 2.6 |
+  | People up to 30 m (`people`) | 1.14 ± 0.48 | **1.61 ± 0.33** | -13 | 1.0 |
+  | Cloth rate (`cloth`) | 0.43 ± 0.50 | **0.88 ± 0.30** | -7 | 1.1 |
+  | The sun's reach (`reach`) | 0.63 ± 0.66 | 0.16 ± 0.32 | -1 | 1.2 |
+  | Quick boxes (`boxes`) | 0.90 ± 0.45 | 0.00 ± 0.33 | 0 | 1.2 |
+  | The interface's empty loop (`empty`) | 0.13 ± 0.50 | -0.13 ± 0.30 | -1 | 0.6 |
+
+  So `BG3_SUN_REACH`, which leaves out some far shadows, isn't worth it for the processor while walking; it stays in Act 3's starts until handheld mode has told whether the graphics chip needs it. The other two change
+  nothing in the picture and stay on.
+- The cloth's part of the update (logs 94 and 106 against the number of pieces close by): GameThread waits for `phx::PhysXSceneClothSolverUpdateSystem` (`1424830b0`), 1.1 ms on average and 0.07 to 0.15 more for each piece. The next system
+  that only GameThread may run waits for it because of its place in the order, as the game links such systems to all before them, not necessarily because it needs the cloth. Start 8 now logs the order of all systems with what
+  they share (`[order]`, log 140), to calculate what letting the cloth finish beside the others would bring.
 
