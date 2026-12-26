@@ -16,7 +16,7 @@
 //   who was last   which job was the last to end in the group that GameThread waits for
 //   the threads    how much each worked meanwhile, and how much of that for jobs of the game's server
 //
-// BG3_TURNS=2 also logs one whole frame per report, from the end of the drawing before it: a line for each job with its thread, when it
+// BG3_TURNS=2 also logs three whole frames per report (without jobs under 0.01 ms), each from the end of the drawing before it: a line for each job with its thread, when it
 // began, ended and was ready (- if not known), how deep in another job, its function, group and queue, and who added it.
 // tools/timeline.py draws it.
 //
@@ -344,7 +344,7 @@ static void look(const Frame *f) {
     }
     hold(g_last_seen, last_run);
 }
-static int g_lines; // 1: a whole frame with each report
+static int g_lines; // 1: three whole frames with each report
 static void tell_lines(const Frame *f, uint64_t from) { // from: the end of the drawing before
     const uint64_t a = f->signal, z = f->goes_on;
     fprintf(stderr, "[line] frame from %.3f to %.3f, opens %.3f, last begins %.3f\n", -ms(from, a), ms(a, z), ms(a, f->opens), ms(a, f->last_begins));
@@ -422,7 +422,7 @@ void bg3_turns_frame(void) {
     static uint64_t last_end;
     const uint32_t had = g_frames;
     look(&f);
-    if (g_lines && g_frames > had && g_frames == EVERY && last_end && f.signal > last_end && f.signal - last_end < 100000000) tell_lines(&f, last_end);
+    if (g_lines && g_frames > had && g_frames % (EVERY / 3) == 0 && last_end && f.signal > last_end && f.signal - last_end < 100000000) tell_lines(&f, last_end);
     last_end = f.goes_on;
     if (g_frames >= EVERY) tell();
 }

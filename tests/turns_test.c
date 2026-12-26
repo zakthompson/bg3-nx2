@@ -213,6 +213,8 @@ int main(void) {
     forget(), g_lines = 1;
     frame(), bg3_turns_frame();
     assert(g_frames == 1);
+    g_frames = EVERY / 3 - 1;
+    frame(), bg3_turns_frame(), assert(g_frames == EVERY / 3); // the first of three in a report
     g_frames = EVERY - 1;
     frame(), bg3_turns_frame();
     fflush(stderr), dup2(was, 2);
@@ -232,6 +234,6 @@ int main(void) {
         }
     }
     fclose(r), unlink(path);
-    assert(heads == 1 && jobs >= 3 && lasts == 1);
+    assert(heads == 2 && jobs >= 6 && lasts == 2);
     puts("ok");
 }
