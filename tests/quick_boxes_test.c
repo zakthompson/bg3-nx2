@@ -70,6 +70,12 @@ static Boxes some(int odds) {
         g_radius[i] = fabsf(number(5)), g_any[i] = rnd() % 4 == 0;
         g_got[i] = 0x12345678;
     }
+    if (odds && rnd() % 2) { // many places where nothing is, all alike
+        const float lo = rnd() % 3 ? 3e38f : odd(), hi = rnd() % 3 ? -3e38f : odd();
+        const uint32_t share = 1 + rnd() % 8;
+        for (int i = 0; i < MANY + 16; i++)
+            if (rnd() % 8 < share) for (int k = 0; k < 3; k++) g_lo[k][i] = lo, g_hi[k][i] = hi;
+    }
     for (int k = 0; k < 3; k++) b.lo[k] = g_lo[k], b.hi[k] = g_hi[k];
     return b;
 }
@@ -216,7 +222,7 @@ int main(void) {
         if (!g_ab_off) right(&b);
         else assert(g_got[0] == 0x12345678);
     }
-    printf("the game's way: %llu, before %llu; beside odd ones, but not: %llu\n", (unsigned long long)plainly_new, (unsigned long long)plainly_before, (unsigned long long)spared);
+    printf("the game's way: %llu, before %llu; with odd ones all alike: %llu\n", (unsigned long long)plainly_new, (unsigned long long)plainly_before, (unsigned long long)spared);
     assert(spared > 100000 && plainly_new < plainly_before);
     g_odd_off = 0;
     // Both ways: the game's does it, and ours is compared with it.
