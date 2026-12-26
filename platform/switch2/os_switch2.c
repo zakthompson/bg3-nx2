@@ -472,11 +472,18 @@ int os_thread_prefer(const char *name, int on) {
 }
 static int g_stuck = -1;
 void switch2_stuck_file(const char *path) { g_stuck = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+static int game_calls(char *line, int n, size_t size, uint64_t at) { // the places in the game's code that stand on the stack there
+    uint64_t words[128];
+    const size_t have = !at || at & 7 ? 0 : os_read_other(at, words, sizeof words) / sizeof *words;
+    for (size_t i = 0, shown = 0; i < have && shown < 20; i++)
+        if (words[i] >= 0x140000000 && words[i] < 0x14a000000) n += snprintf(line + n, size - (size_t)n, " %llx", (unsigned long long)words[i]), shown++;
+    return n;
+}
 // Any lock may be held by a thread that has stopped, so this waits for none: not for the log's, not for
 // the list of threads, and not for the heap's (printing a number with a fraction allocates).
 void os_stuck_report(const char *why) {
     static uint64_t main_ticks;
-    static char line[1500];
+    static char line[4000];
     if (g_stuck < 0) return;
     int locked = 0;
     for (int i = 0; i < 50 && !(locked = mutexTryLock(&g_threads)); i++) svcSleepThread(1000000);
@@ -504,11 +511,23 @@ void os_stuck_report(const char *why) {
             uint64_t frame[2], at = c.fp;
             for (int i = 0; i < 8 && at && !(at & 7) && os_read_other(at, frame, sizeof frame) == sizeof frame; i++, at = frame[0])
                 n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)frame[1]);
-            uint64_t words[128];
-            const size_t have = c.cpu_gprs[4].x & 7 ? 0 : os_read_other(c.cpu_gprs[4].x, words, sizeof words) / sizeof *words;
-            n += snprintf(line + n, sizeof line - (size_t)n, "; the game's stack");
-            for (size_t i = 0, shown = 0; i < have && shown < 20; i++)
-                if (words[i] >= 0x140000000 && words[i] < 0x14a000000) n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)words[i]), shown++;
+            n += snprintf(line + n, sizeof line - (size_t)n, "; the game's calls:");
+            n = game_calls(line, n, sizeof line, c.cpu_gprs[4].x);
+            // A thread that sleeps in the kernel comes without its registers. What it waits for and the game's stack are on its own stack then.
+            static uint64_t own[200];
+            const size_t have = c.sp & 7 ? 0 : os_read_other(c.sp, own, sizeof own) / sizeof *own;
+            line[n++] = '\n', write(g_stuck, line, (size_t)n), n = snprintf(line, sizeof line, "    own stack at %lx:", c.sp);
+            for (size_t i = 0; i < have && i < 40; i++) {
+                n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)own[i]);
+                if (own[i] > 0x10000 && os_read_other(own[i] & ~3ull, &word, sizeof word) == sizeof word) n += snprintf(line + n, sizeof line - (size_t)n, "(%x)", word);
+            }
+            for (size_t i = 0, shown = 0; i < have && shown < 2; i++) {
+                const int before_it = n;
+                n += snprintf(line + n, sizeof line - (size_t)n, "\n    word %zu, %llx:", i, (unsigned long long)own[i]);
+                const int title = n;
+                if (own[i] > 0x10000) n = game_calls(line, n, sizeof line, own[i]);
+                if (n > title + 24) shown++; else n = before_it; // two calls or more
+            }
         }
         line[n++] = '\n';
         write(g_stuck, line, (size_t)n);
