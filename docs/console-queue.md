@@ -371,21 +371,13 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
-The list from before, for handheld mode. Starts 1 to 6 count, in this order. In starts 5 and 6 an old and a new way take
-turns every 20 seconds, so nobody has to judge that by eye. There, walk around and turn the camera all the time, for about two minutes.
+**For handheld mode, by hand (from 2026-12-26 on; replaces the older list).** The program and the start list are on the card.
 
-1. **1. Act 3**: how many frames per second now, and does it stay up? Close the message about avatars, then walk around for two minutes.
-2. **2. Act 3, measuring the processor**: only if 1 runs. Walk around for a minute or more; measuring begins with the first button.
-3. **3. Last save, held at 30 frames**: does it hold better, also at the pool? One loading is enough: `models.bin` from the Mac
-   is on the card.
-4. **4. Last save, held at 30 frames, uploads together with the picture**: the same walk and the same pool scene as in 3. Which of the two
-   is steadier?
-5. **5. Act 3, far shadows every other frame in turns**: only if 1 runs. Walk around for two minutes. Do shadows in the distance
-   flicker or jump every other 20 seconds?
-6. **6. Last save, far shadows every other frame in turns**: the same on the Nautiloid.
-7. **7. Act 3, many regions of memory as before**: only if 1 doesn't start or crashes.
-8. **8. Act 3, simpler shadows of walls in turns** (in the next upload; not on the console yet on 2026-12-25, 11:10): walk around for two
-   minutes. Do the shadows of buildings change every 20 seconds?
+1. **14. Act 3 with all savings, held at 30 frames**: close the message about avatars, then walk through the city for three minutes, also where you
+   haven't been. How often does it drop below 30, and does it feel steady? Do houses, people or textures appear late, now that loading comes last?
+2. The same start, if there is time: a conversation, a trade, a fight. Does anything react late? The game's server ticks 6.7 times per second in
+   this start (`BG3_SERVER_US=150000`) instead of up to 30.
+3. **3. Last save, held at 30 frames**: the Nautiloid with the pool scene, as before. Does it still dip?
 
 Tell me if textures stay blurry for long or change between blurry and sharp.
 
