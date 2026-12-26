@@ -300,6 +300,12 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   stretch shrank from 317 to 22 MiB. The game's pieces need boundaries of 2 MiB, and the graphics driver's chunks of 4 MiB + 64 KiB lay between them; each could
   leave a gap that no piece fits into. In a simulation with Act 3's amounts that left about 350 MiB unusable. Now the two are cut from opposite ends
   (`blocks.c`), and the log says how much room there still is for the game's pieces.
+- **With that change the walk lasts** (log 75, start 11): five and a half minutes of walking without a crash, twice as long as before. But memory is still too
+  tight: graphics memory grew from 2053 to 2459 MiB, and at the worst moment there was room for only 24 MiB more of the game's pieces. Five times
+  the graphics driver got no block of 64 MiB, which the game coped with. 42 to 48 ms per frame while walking. Next: a texture cache of 128 instead of 384 MiB
+  (`BG3_TILE_CACHE_MB`), and a list of what the graphics memory holds (`BG3_VK_ROOM`), both in start 14.
+- Of the main thread's update, 1.8 ms per frame standing and 2.4 walking are the update function `142d1e1b0` itself (logs 60 and 66). At least about half of that is a loop that looks
+  into three queues for jobs: it waits there for jobs of others, such as those for cloth.
 - Walking, per frame, compared with standing (logs 66 and 60, `BG3_PROFILE`; one run each, and log 60 without the later savings, so only roughly): the
   game's code takes 22.8 ms on GameThread instead of 18.6, 23.7 on the workers instead of 22.6, and 20.7 on the server's thread instead of 16.1.
   The largest single function is one around a figure's cloth (`1424801f0`): 3.6 ms over all threads, 1.3 more than while standing.
