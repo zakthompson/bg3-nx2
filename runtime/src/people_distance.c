@@ -150,21 +150,24 @@ __attribute__((used)) void bg3_people_lists(const View *v, int rest) {
     }
     __atomic_fetch_add(&g_things, all, __ATOMIC_RELAXED), __atomic_fetch_add(&g_things_out, out, __ATOMIC_RELAXED);
 }
-float bg3_people_apart(const float *at) {
+static float nearest(const float *at, int flat) {
     float least = -1;
     for (int s = 0; s < 3; s++) {
         const uint32_t n = __atomic_load_n(&g_cameras[s].n, __ATOMIC_ACQUIRE);
         for (uint32_t i = 0; i < n; i++) {
-            const float d = apart(at, g_cameras[s].at[i]);
+            const float *c = g_cameras[s].at[i], up = flat ? c[1] : at[1];
+            const float d = apart((const float[3]){at[0], up, at[2]}, c);
             if (least < 0 || !(d >= least)) least = d;
         }
     }
     return least;
 }
-// Whether a figure is to be left out.
+float bg3_people_apart(const float *at) { return nearest(at, 0); }
+// Whether a figure is to be left out. Only the way along the ground counts (y points up): the camera of the view from above is about
+// 50 m over the ground, and by the straight line everyone would be gone, those who play as well.
 __attribute__((used)) int bg3_people_rests(const Picture *p) {
     const float far = bg3_people_far;
-    int rests = far > 0 && bg3_people_apart(p->at) > far;
+    int rests = far > 0 && nearest(p->at, 1) > far;
     for (int a = 0; a < 3; a++) rests &= p->greatest[a] - p->least[a] < TALL;
     rests = rests && note(p);
     __atomic_fetch_add(&g_figures, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_figures_out, (uint32_t)rests, __ATOMIC_RELAXED);

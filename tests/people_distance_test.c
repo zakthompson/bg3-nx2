@@ -139,6 +139,10 @@ int main(void) {
 
     view.at[0] = 160, rest(&view), assert(moves(1, &close.p) && moves(1, &distant.p)); // another camera that is near it
     view.at[0] = 100;
+    // From 50 m above, as in the view from above: the one below the camera stays, the other goes.
+    view.at[1] = 60, bg3_people_frame(), bg3_people_frame(), bg3_people_frame(), rest(&view);
+    assert(moves(1, &close.p) && !moves(1, &distant.p));
+    view.at[1] = 10, bg3_people_frame(), bg3_people_frame(), bg3_people_frame(), rest(&view);
     for (int i = 0; i < 3; i++) bg3_people_frame(), rest(&view);
     FILL, bones(&view), assert(parts.n == 7); // what was noted is forgotten
     assert(!moves(1, &distant.p)), bones(&view), assert(parts.n == 4); // and that camera is gone
