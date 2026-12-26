@@ -185,6 +185,10 @@ int main(void) {
     setenv("BG3_TILE_CACHE_MB", "384", 0);
     // Graphics memory in blocks of 64 instead of 256 MiB: the last block was often nearly empty (vk_bridge.c, too_large_a_block).
     setenv("BG3_VK_BLOCK_MB", "64", 0);
+    // What saves time without changing the picture; measured standing in Act 3 (docs/console-queue.md, logs 57, 62 and 64). 0 turns one off.
+    setenv("BG3_SHADOW_PARTS", "5", 0), setenv("BG3_QUICK_BIND", "1", 0); // 4.9 ms per frame together
+    setenv("BG3_TREE_RATE", "4", 0);                                      // 2.6 ms
+    setenv("BG3_QUICK_BOXES", "1", 0);                                    // 1.2 ms
     const char *reports = getenv("BG3_REPORTS"); // only these, and more of them than usual
     switch2_error_reports(reports ? atoi(reports) : 8, reports != NULL);
     if (reports) {

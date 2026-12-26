@@ -304,6 +304,13 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   tight: graphics memory grew from 2053 to 2459 MiB, and at the worst moment there was room for only 24 MiB more of the game's pieces. Five times
   the graphics driver got no block of 64 MiB, which the game coped with. 42 to 48 ms per frame while walking. Next: a texture cache of 128 instead of 384 MiB
   (`BG3_TILE_CACHE_MB`), and a list of what the graphics memory holds (`BG3_VK_ROOM`), both in start 14.
+- What throws no shadow into the picture left out of the sun's maps (log 79, start 7: `BG3_SUN_REACH=40` in turns, all other savings on, normal clocks, docked): standing at the
+  start 27.6 ms with it and 28.7 without (two pairs: 1.2 and 1.1). At a second place, the camera down a lane, 33.0 and 32.8: there the second map has 1,010 instead of 1,150 things. Elsewhere it was 1,660
+  instead of 2,690 and 1,340 instead of 3,490; what that saves while walking can't be told from so few turns.
+- The profile of walking with all savings (log 78): 37.8 ms per frame. The main thread waits for 6.2 ms of that outright and spends 2.4 in the update function that looks for jobs.
+- Four savings that don't change the picture are on in every start now (`BG3_TREE_RATE=4`, `BG3_QUICK_BOXES=1`, `BG3_SHADOW_PARTS=5`, `BG3_QUICK_BIND=1`; `main.c`). Nautiloid, held at 30, docked (log 80): 33.3 ms
+  throughout, standing and walking, one frame of 59 ms. With the camera against the wall near X 31, Y -422 the picture is almost black; it is the same with the savings off (log 81, start 4, in turns). In those turns 1.1% of the frames took over 35 ms with the savings and 3.2% without. Whether
+  the game should cut the wall away there isn't known.
 - **Nearly all functions translated the direct way** (log 77, commit ef99de4): standing 29.0 ms against 31.3 in log 76 without the cloth change, which are otherwise the same
   settings but another run, so the gain of 2.3 ms may be off by about 1. Start 14 has the older translation for a second comparison. Walking 38.6 ms against 40.2 (log 76, half of the time with less cloth)
   and 43.0 (log 75); the ways differ.
