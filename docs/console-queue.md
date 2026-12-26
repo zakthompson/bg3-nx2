@@ -458,3 +458,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   less (96 pairs). Over 35 ms 14.5% of the frames instead of 30.8%, over 45 ms 0.8% instead of 2.4%; 95% under 39.0 instead of 42.5 ms, 99% under 44.5 instead of 48.5. No crash,
   no more gaps in the sound than before. Default instead of GameThread alone. To be looked at: whether the game's server still gets its share. If more than 0.2 s lie between
   two of its ticks, the game's time runs slower; `BG3_SERVER_LOG=1` now counts that, for both ways apart (start 13, log 115).
+- Log 115 (start 13, `systems+prefer:3` with the six threads): standing 2.28 ± 0.20 ms less (20 pairs of turns), walking 2.78 ± 0.32 less (95 pairs). Over 35 ms 10.0% of the
+  frames instead of 22.3%, 95% under 37.8 instead of 41.2 ms. The game's server ticks as often as before, 152 against 151 ms apart (150 asked for with `BG3_SERVER_US`), but 20
+  of 2343 ticks come more than 0.2 s after the last instead of 1 of 2355, so the game's time loses a little there. Loading takes as long as without, to within 5 s.
