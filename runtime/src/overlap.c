@@ -1,5 +1,9 @@
 // BG3_OVERLAP: GameThread works out the next frame while the last one is still being drawn.
 //
+// RESULT: this gains nothing, and is kept for measuring only (docs/overlap.md). The animations of who is seen may only begin after the last
+// job of the drawing, as that reads their bones, and the update's fifth system already needs what they produce. So with the wait for them,
+// which can't be left out, the update never runs beside the drawing.
+//
 // In the game's own order GameThread updates the level, lets the drawing start, and stands still (or helps) until the last of the drawing's
 // jobs has ended. Only then does it begin the next update. But the first part of an update changes nothing that is drawn. So:
 //
@@ -191,8 +195,8 @@ __attribute__((used)) uint64_t bg3_overlap_last(uint64_t job) {
 // Three things that GameThread does early in its loop have to wait for the drawing too, so each is held back until that is through:
 //   sync     first of all GameThread waits for every group of the drawing (at once, in the game's order), tidies up after it, and lets
 //            the jobs run that update what was seen. Only its first wait stays where it was: for the jobs of the animations (14249bbe0,
-//            in the group at 147d200c8), which run during the drawing and mark what they moved. Many systems go through what is marked,
-//            and would miss what is marked after them. GameThread helps with those jobs, and most of the drawing comes after them
+//            in the group at 147d200c8), which mark what they moved. Many systems go through what is marked, and would miss what is
+//            marked after them. The game lets that group begin only after the one with the drawing's last job (147d200c0)
 //   effects  before its graph of systems the update lets the jobs begin that move all lamps and particles on, and waits for them
 //   queues   GameThread also works off what other threads have left for it to do, which can be anything: one queue at the start of its loop,
 //            one before the graph. Both come right before the signal, as if it had been left there a little later and this were already the
