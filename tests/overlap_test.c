@@ -9,13 +9,14 @@ static unsigned long long g_test_now = 1000000000;
 
 volatile uint64_t bg3_played_from = 1;
 uint64_t g_bg3_moved, bg3_turns_on[16];
+void (*bg3_turns_begins)(uint64_t run);
 static int g_off;
 static unsigned char g_group[3][16];
 static int g_readers = 2;
 int bg3_view_readers(unsigned char *to[BG3_VIEW_READERS]) { to[0] = g_group[0], to[1] = g_group[1]; return g_readers; }
 int bg3_ab_off(const char *name) { return !strcmp(name, "overlap") && g_off; }
 
-enum { SIZE = 0x40000, LOOP_AT = 0, UPDATE_AT = 0x1000, SYSTEM_AT = 0x3000, WAITS_AT = 0x3400, GROUP_AT = 0x3500, LAST_AT = 0x3c00, DRAWS_AT = 0x4000, SYNC_AT = 0x6f00, EFFECTS_AT = 0x7000, QUEUE_AT = 0x7100, READERS_AT = 0x10000, PLAIN = 0x20000 };
+enum { SIZE = 0x40000, LOOP_AT = 0, UPDATE_AT = 0x1000, SYSTEM_AT = 0x3000, WAITS_AT = 0x3400, GROUP_AT = 0x3500, LAST_AT = 0x3c00, DRAWS_AT = 0x4000, SYNC_AT = 0x6f00, EFFECTS_AT = 0x7000, QUEUE_AT = 0x7100, CALLS_AT = 0x7200, READERS_AT = 0x10000, PLAIN = 0x20000 };
 typedef struct { uint64_t x[31], sp, v[32][2], guest[64]; } State; // sp: how far the thread's stack is from where it was
 void go(const uint8_t *code, State *s);
 __asm__(".text\n.p2align 4\n"
@@ -69,7 +70,7 @@ __asm__(".text\n.p2align 4\ntest_waits:\n"
         "mov x12, #1\n mov x13, #1\n mov x14, #1\n mov x15, #1\n mov x22, #1\n mov x23, #1\n mov x25, #1\n mov x27, #1\n mov x28, #1\n"
         "movi v0.16b, #1\n movi v7.16b, #1\n movi v8.16b, #1\n movi v15.16b, #1\n movi v31.16b, #1\n ret\n");
 
-static uint64_t g_literals[3], g_job_at[4];
+static uint64_t g_literals[3], g_job_at[4], g_back, g_with; // where a function returns to and its argument, if not the usual
 static State after(const uint8_t *code, int k) {
     static uint64_t guest[64];
     static State s;
@@ -79,7 +80,8 @@ static State after(const uint8_t *code, int k) {
     memset(guest, 0x55, sizeof guest);
     s.x[3] = (uint64_t)(uintptr_t)g_loop, s.x[4] = (uint64_t)(uintptr_t)(guest + 33);
     if (k == SYSTEM) s.x[7] = (uint64_t)(uintptr_t)&g_node;
-    if (k >= SYNC) s.x[7] = (uint64_t)(uintptr_t)g_loop;
+    if (k >= SYNC) s.x[7] = g_with ? g_with : (uint64_t)(uintptr_t)g_loop;
+    if (g_back) guest[33] = g_back;
     if (k == LAST) s.x[7] = (uint64_t)(uintptr_t)g_job_at + 0x10;
     if (k == OPENED) guest[33 + 0x78 / 8] = (uint64_t)(uintptr_t)g_job_at;
     s.x[22] = s.x[28] = 0; // these are free at all places
@@ -96,11 +98,11 @@ int main(void) {
     OsCode place_;
     assert(!os_code_alloc(&place_, SIZE));
     uint8_t *const code = place_.rw, *const runs_at = (uint8_t *)(uintptr_t)place_.exec;
-    enum { FUNCTIONS = 10 + READERS };
+    enum { FUNCTIONS = 11 + READERS };
     static uint8_t meta[HEADER + FUNCTIONS * sizeof(Fn)], before[SIZE];
-    Fn fns[FUNCTIONS] = {{LOOPS, LOOP_AT, 0}, {UPDATE, UPDATE_AT, 0}, {place[SYSTEM].fn, SYSTEM_AT, 0}, {WAITS, WAITS_AT, 0}, {LAST_JOB, LAST_AT, 0}, {DRAWS, DRAWS_AT, 0}, {WAITS_GROUP, GROUP_AT, 0}, {place[EFFECTS].fn, EFFECTS_AT, 0}, {place[QUEUE].fn, QUEUE_AT, 0}, {place[SYNC].fn, SYNC_AT, 0}};
-    for (int i = 0; i < READERS; i++) fns[10 + i] = (Fn){reader[i].fn, READERS_AT, 0};
-    static const uint32_t begins[PLACES] = {[LOOP] = LOOP_AT, [SIGNAL] = LOOP_AT, [WAIT] = LOOP_AT, [SYSTEM] = SYSTEM_AT, [LAST] = LAST_AT, [OPENED] = DRAWS_AT, [SYNC] = SYNC_AT, [EFFECTS] = EFFECTS_AT, [QUEUE] = QUEUE_AT};
+    Fn fns[FUNCTIONS] = {{LOOPS, LOOP_AT, 0}, {UPDATE, UPDATE_AT, 0}, {place[SYSTEM].fn, SYSTEM_AT, 0}, {WAITS, WAITS_AT, 0}, {LAST_JOB, LAST_AT, 0}, {DRAWS, DRAWS_AT, 0}, {WAITS_GROUP, GROUP_AT, 0}, {place[EFFECTS].fn, EFFECTS_AT, 0}, {place[QUEUE].fn, QUEUE_AT, 0}, {place[SYNC].fn, SYNC_AT, 0}, {place[CALLS_LEFT].fn, CALLS_AT, 0}};
+    for (int i = 0; i < READERS; i++) fns[11 + i] = (Fn){reader[i].fn, READERS_AT, 0};
+    static const uint32_t begins[PLACES] = {[LOOP] = LOOP_AT, [SIGNAL] = LOOP_AT, [WAIT] = LOOP_AT, [SYSTEM] = SYSTEM_AT, [LAST] = LAST_AT, [OPENED] = DRAWS_AT, [SYNC] = SYNC_AT, [EFFECTS] = EFFECTS_AT, [QUEUE] = QUEUE_AT, [CALLS_LEFT] = CALLS_AT};
     memcpy(meta + HEADER, fns, sizeof fns);
     const uint32_t back = 0xd61f0340 /* br x26 */, keeps = 0xaa1e03fa /* mov x26, x30 */;
     const uint32_t body[] = {0xd2800f6b /* mov x11, #123 */, 0xd28009b0 /* mov x16, #77 */, 0xd2800051 /* mov x17, #2 */, 0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xd65f03c0 /* ret */};
@@ -115,6 +117,8 @@ int main(void) {
             memcpy(c + at, place[k].is, 16);
             if (k == SYSTEM || k == LAST || k >= SYNC) memcpy(c + at + 16, body, sizeof body);
             else memcpy(c + at + 16, &back, 4);
+            const uint32_t equal = 0x9a9f17eb /* cset x11, eq */;
+            if (k == EFFECTS) memcpy(c + at + 16, &equal, 4); // the game's code goes on with a branch on the last comparison
             memcpy(c + ENTRIES + 16 * k, entry, 8);
         }
         const uint32_t ends[2] = {0xd2800fcb /* mov x11, #126 */, back};
@@ -144,7 +148,7 @@ int main(void) {
 
     g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2], g_game[1] = 0x5678;
     uint64_t *const clock = (uint64_t *)(uintptr_t)(CLOCK + g_bg3_moved);
-    g_runs_held[HOLDS_SYNC] = g_runs_held[HOLDS_EFFECTS] = g_runs_held[HOLDS_QUEUE] = waits;
+    g_runs_held[HOLDS_SYNC] = g_runs_held[HOLDS_EFFECTS] = g_runs_held[HOLDS_QUEUE] = g_runs_held[HOLDS_CALLS] = waits;
     g_node.system = &g_system, g_system.run = THIS + g_bg3_moved, g_ways = LATER;
     const void *event = g_event_here;
     memcpy(g_loop + 0x28, &event, 8);
@@ -178,11 +182,22 @@ int main(void) {
     const uint64_t with = (uint64_t)(uintptr_t)g_loop, moves = 0x5678;
     // Of the sync it does the first wait, for the animations, in its place: called as the game would, and back to where the sync goes.
 #define ONLY_WAITS() ({ const State b = MINE(SYNC), a = PLAIN_(OPENED); assert(b.x[17] == 2 && b.x[16] == b.guest[33] && b.x[4] == a.x[4] + 8 && test_waited[1] == 1); })
-    test_waited[0] = 0, SAME(SYNC), SAME(EFFECTS), SAME(QUEUE), SAME(SYSTEM), SAME(SIGNAL), CALLED();
+    test_waited[0] = 0, SAME(SYNC), SAME(EFFECTS), SAME(QUEUE), SAME(CALLS_LEFT), SAME(SYSTEM), SAME(SIGNAL), CALLED();
     GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), HOLDS_BACK(QUEUE), SAME(SYSTEM), CALLED(0x1234, with), SAME(EFFECTS), SAME(QUEUE), SAME(SYSTEM), CALLED();
     SAME(SIGNAL), CALLED(with), SAME(SIGNAL), CALLED();
     SAME(SYSTEM), GOES_ON_EARLY(), ONLY_WAITS(), HOLDS_BACK(EFFECTS), HOLDS_BACK(QUEUE), CALLED(moves), SAME(SYSTEM), CALLED(0x1234, with, with), SAME(SYNC), SAME(SIGNAL), CALLED(with);
     GOES_ON_EARLY(), HOLDS_BACK(QUEUE), HOLDS_BACK(EFFECTS), SAME(SIGNAL), CALLED(0x1234, with, with); // the system doesn't come
+    g_loop[48] = 0, SAME(EFFECTS), assert(MINE(EFFECTS).x[11] == 1), g_loop[48] = 1, SAME(EFFECTS), assert(MINE(EFFECTS).x[11] == 0), g_loop[48] = 0; // the flags are right too
+    // The queue at the start of the loop, but only that call of the function; and nothing is lost if one of them comes more than once.
+#define WITH(w, k) ({ const uint64_t was = with; g_with = (w); { const uint64_t with = g_with; HOLDS_BACK(k); } g_with = 0, (void)was; })
+    SAME(SYSTEM), GOES_ON_EARLY(), SAME(CALLS_LEFT), CALLED();
+    g_back = LOOPS_CALL + g_bg3_moved, HOLDS_BACK(CALLS_LEFT), g_back = 0;
+    WITH(0x501, EFFECTS), WITH(0x502, QUEUE), WITH(0x503, EFFECTS), WITH(0x504, QUEUE), assert(g_sum.again == 2);
+    SAME(SYSTEM), CALLED(0x1234, 0x501, 0x503), assert(g_holds == 5), SAME(SIGNAL), CALLED(with, 0x502, 0x504), assert(!g_holds && !g_done);
+    SAME(SYSTEM), GOES_ON_EARLY();
+    for (uint64_t i = 0; i < MANY; i++) WITH(0x600 + i, EFFECTS);
+    g_taken = 1, SAME(EFFECTS), assert(g_sum.full == 1); // no room: it runs, once the drawing is through
+    SAME(SYSTEM), assert(test_waited[0] == 1 + MANY && test_first[1] == 0x600 && test_first[MANY] == 0x600 + MANY - 1 && !g_holds), test_waited[0] = 0, SAME(SIGNAL), CALLED();
     SAME(SYSTEM), GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), g_system.run = ADDS_EFFECTS + g_bg3_moved, SAME(SYSTEM), CALLED(0x1234, with), SAME(SYSTEM), CALLED(); // the one that adds the next effects does
     g_system.run = THIS + g_bg3_moved, SAME(SYSTEM), CALLED(), SAME(SIGNAL), CALLED();
     test_waited[0] = 1, g_sum.early = 1, g_sum.late = 0;

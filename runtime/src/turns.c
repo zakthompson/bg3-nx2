@@ -161,7 +161,9 @@ static uint64_t of_job(const uint64_t *job) { // its function, without where the
     if (run - g_bg3_moved == WRAPS && job[2]) run = ((const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)job[2])[2];
     return run - g_bg3_moved;
 }
+void (*bg3_turns_begins)(uint64_t run);
 static void begins(const uint64_t *job, const void *group, uint64_t now) {
+    if (bg3_turns_begins) bg3_turns_begins(of_job(job));
     Thread *t = self();
     if (!t || t->depth++ >= DEPTH) return;
     Job *j = &t->now[t->depth - 1];
