@@ -50,5 +50,11 @@ int main(void) {
         bg3_server_clock = (uint64_t)(uintptr_t)(others[i] + 0xf8);
         bg3_server_frame(), memcpy(&shortest, others[i] + 0xb0, 8), assert(shortest == becomes[i]);
     }
+    // How far apart the ticks are: the first is only remembered; one that is late; two between frames; loading doesn't count.
+    setenv("BG3_AB", "server+more:3", 1), g_off = 0;
+    note_gap(7, 1000000000), note_gap(7, 1100000000), note_gap(8, 1150000000), note_gap(9, 1400000000);
+    assert(g_gaps[1].n == 2 && g_gaps[1].late == 1 && g_gaps[1].most == 250 && g_gaps[1].sum == 400 && !g_gaps[0].n);
+    g_off = 1, note_gap(11, 1700000000), note_gap(12, 9000000000), note_gap(40, 9100000000);
+    assert(g_gaps[0].n == 2 && !g_gaps[0].late && g_gaps[0].most == 150 && g_gaps[1].n == 2);
     puts("ok");
 }

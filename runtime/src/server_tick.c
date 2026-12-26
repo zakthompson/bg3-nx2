@@ -3,7 +3,8 @@
 // (0.2 s at most). In Act 3 that thread is the busiest of all.
 //
 //   BG3_SERVER_US=<µs>  the shortest time between two ticks. With BG3_AB=server:<seconds> in turns with the game's own.
-//   BG3_SERVER_LOG=1    every 300 frames how many ticks there were
+//   BG3_SERVER_LOG=1    every 300 frames how many ticks there were, and how far apart, as seen once per frame. With BG3_AB apart for
+//                       both ways: does the server still get its share when others go first?
 //
 // Its loop hands each tick a clock that lies inside the thread's object. A jump at the start of the tick keeps its address.
 #include "server_tick.h"
@@ -50,6 +51,23 @@ int bg3_server_tick_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     memcpy(code + f[i].off, jump, 8), memcpy(code + f[i].off + 8, &to, 8);
     return 1;
 }
+typedef struct { uint32_t n, late; double sum, most; } Gaps; // ms; late: over 200, where the game's time runs slower
+static Gaps g_gaps[2]; // with BG3_AB: off, on. The second one without
+static void note_gap(uint32_t count, uint64_t now) {
+    static uint32_t seen;
+    static uint64_t at;
+    if (count == seen) return;
+    const double ms = (double)(now - at) / 1e6;
+    if (at && count - seen < 5 && ms < 5000) { // not the first, nor after loading
+        char name[32];
+        const char *ab = getenv("BG3_AB");
+        snprintf(name, sizeof name, "%.*s", ab ? (int)strcspn(ab, "+:") : 0, ab ? ab : "");
+        Gaps *g = &g_gaps[!bg3_ab_off(name)];
+        const uint32_t n = count - seen; // more than one since the last frame: they share the time
+        g->n += n, g->sum += ms, g->late += ms / n > 200, g->most = ms / n > g->most ? ms / n : g->most;
+    }
+    seen = count, at = now;
+}
 void bg3_server_frame(void) {
     static uint64_t object;
     static int64_t was, want;
@@ -70,8 +88,13 @@ void bg3_server_frame(void) {
     }
     const int64_t now = bg3_ab_off("server") ? was : want;
     if (*shortest != now) *shortest = now;
-    if (++frame % 300) return;
     const uint64_t t = os_monotonic_ns();
+    if (getenv("BG3_SERVER_LOG")) note_gap(*count, t);
+    if (++frame % 300) return;
     if (getenv("BG3_SERVER_LOG")) fprintf(stderr, "[server] %.1f ticks per second, %.1f frames\n", (*count - ticks) * 1e9 / (double)(t - then), 300e9 / (double)(t - then));
+    for (int on = 0; on < 2 && getenv("BG3_SERVER_LOG"); on++) {
+        const Gaps g = g_gaps[on];
+        if (g.n) fprintf(stderr, "[server] since the start, %s: %u ticks, %.0f ms apart, the longest %.0f, %u over 200\n", on ? "on" : "off", g.n, g.sum / g.n, g.most, g.late);
+    }
     ticks = *count, then = t;
 }

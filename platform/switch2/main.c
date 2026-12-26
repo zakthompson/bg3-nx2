@@ -191,8 +191,11 @@ int main(void) {
     setenv("BG3_QUICK_BOXES", "1", 0);                                    // 1.2 ms
     setenv("BG3_QUICK_LOADS", "1", 0);                                    // 1.1 ms (log 85 against 84)
     setenv("BG3_QUICK_CLOTH", "1", 0), setenv("BG3_UI_EMPTY", "1", 0);    // 0.8 and 0.6 ms (logs 83 and 84)
-    // Three of the game's systems every third frame unless there is news for them, and GameThread first for a core: 1.4 ms together (log 113).
-    setenv("BG3_SLOW_SYSTEMS", "3", 0), setenv("BG3_PREFER", "GameThread", 0);
+    // Three of the game's systems every third frame unless there is news for them: 0.9 ms walking (log 112).
+    setenv("BG3_SLOW_SYSTEMS", "3", 0);
+    // The threads that make the frame go before those that load and the game's server, as the game itself wants it: 2.9 ms walking, and
+    // half as many frames over 35 ms (log 114). Six threads for six cores, so they don't take turns among themselves.
+    setenv("BG3_PREFER", "GameThread,main,WT/High/WT_0,WT/High/WT_1,WT/High/WT_2,WT/High/WT_3", 0);
     const char *reports = getenv("BG3_REPORTS"); // only these, and more of them than usual
     switch2_error_reports(reports ? atoi(reports) : 8, reports != NULL);
     if (reports) {

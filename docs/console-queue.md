@@ -454,3 +454,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   `svcWaitForAddress` are threads that sleep, not work.)
 - Log 113 (start 13, `systems+prefer:3`): the slow systems and GameThread first together 1.38 ± 0.24 ms less standing (20 pairs of turns), 1.39 ± 0.32 walking (95 pairs),
   frames over 35 ms 21.7% instead of 29.1%. The slowest are as before: 95% under 41.5 instead of 42.0 ms, 99% under 48.0 with both. Defaults on the console from now on.
+- Log 114 (start 12, `prefer:3` with the six threads GameThread, `main` and `WT/High/WT_0` to `3`): standing 1.43 ± 0.18 ms less (20 pairs of turns), walking 2.85 ± 0.29
+  less (96 pairs). Over 35 ms 14.5% of the frames instead of 30.8%, over 45 ms 0.8% instead of 2.4%; 95% under 39.0 instead of 42.5 ms, 99% under 44.5 instead of 48.5. No crash,
+  no more gaps in the sound than before. Default instead of GameThread alone. To be looked at: whether the game's server still gets its share. If more than 0.2 s lie between
+  two of its ticks, the game's time runs slower; `BG3_SERVER_LOG=1` now counts that, for both ways apart (start 13, log 115).
