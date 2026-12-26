@@ -18,7 +18,10 @@ static uint32_t run(uint32_t from, uint32_t items, uint32_t in_list) { // which 
     assert(x4 == (uint64_t)(uintptr_t)g_stack && x14 == (uint64_t)(uintptr_t)g_items && x1 == 1 && x3 == 3 && x15 == 15);
     return (uint32_t)x12;
 }
-int main(void) {
+static void try_form(int k) {
+    const uint32_t LOOP_AT = form[k].loop_at, LIST_AT = form[k].list_at;
+    const uint32_t *loop = form[k].loop, *list = form[k].list;
+    unsetenv("BG3_UI_EMPTY"), g_off = 0, empties_at = -1;
     static uint8_t meta[HEADER + 2 * sizeof(Fn)];
     const Fn f[2] = {{0x140001000, 0, 0}, {UPDATE, 0x40, 0}};
     memcpy(meta + HEADER, f, sizeof f);
@@ -32,9 +35,9 @@ int main(void) {
     assert(!bg3_ui_loop_code(meta, 2, code.rw, SIZE, at)); // nobody asked for it
     setenv("BG3_UI_EMPTY", "1", 1);
     assert(!bg3_ui_loop_code(meta, 2, code.rw, SIZE, at) && !memcmp(w, &nop, 4)); // something else is there
-    memcpy(w, loop, sizeof loop);
-    assert(!bg3_ui_loop_code(meta, 2, code.rw, SIZE, at) && !memcmp(w, loop, sizeof loop)); // the list is looked up in another way
-    memcpy(w + LIST_AT, list, sizeof list);
+    memcpy(w, loop, sizeof form[k].loop);
+    assert(!bg3_ui_loop_code(meta, 2, code.rw, SIZE, at) && !memcmp(w, loop, sizeof form[k].loop)); // the list is looked up in another way
+    memcpy(w + LIST_AT, list, sizeof form[k].list);
     assert(!bg3_ui_loop_code(meta, 1, code.rw, SIZE, at) && !bg3_ui_loop_code(meta, 2, code.rw, 0x40 + LOOP_AT + 0x80, at)); // not there, or cut off
     assert(bg3_ui_loop_code(meta, 2, code.rw, SIZE, at) && memcmp(w, loop, 16) && !memcmp(w + 16, loop + 4, 16));
     // What follows: the end of the loop, and for each item one more in x12; when it is number x10, the list is emptied.
@@ -55,5 +58,8 @@ int main(void) {
     g_off = 0, bg3_ui_loop_frame(), assert(run(0, 7, 0) == 0);
     for (int i = 2; i < 300; i++) bg3_ui_loop_frame();
     assert(!bg3_ui_looked && !bg3_ui_left && !bg3_ui_items);
+}
+int main(void) {
+    try_form(0), try_form(1);
     puts("ok");
 }

@@ -189,6 +189,8 @@ int main(void) {
     setenv("BG3_SHADOW_PARTS", "5", 0), setenv("BG3_QUICK_BIND", "1", 0); // 4.9 ms per frame together
     setenv("BG3_TREE_RATE", "4", 0);                                      // 2.6 ms
     setenv("BG3_QUICK_BOXES", "1", 0);                                    // 1.2 ms
+    setenv("BG3_QUICK_LOADS", "1", 0);                                    // 1.1 ms (log 85 against 84)
+    setenv("BG3_QUICK_CLOTH", "1", 0), setenv("BG3_UI_EMPTY", "1", 0);    // 0.8 and 0.6 ms (logs 83 and 84)
     const char *reports = getenv("BG3_REPORTS"); // only these, and more of them than usual
     switch2_error_reports(reports ? atoi(reports) : 8, reports != NULL);
     if (reports) {

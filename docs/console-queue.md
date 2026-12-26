@@ -311,6 +311,9 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Four savings that don't change the picture are on in every start now (`BG3_TREE_RATE=4`, `BG3_QUICK_BOXES=1`, `BG3_SHADOW_PARTS=5`, `BG3_QUICK_BIND=1`; `main.c`). Nautiloid, held at 30, docked (log 80): 33.3 ms
   throughout, standing and walking, one frame of 59 ms. With the camera against the wall near X 31, Y -422 the picture is almost black; it is the same with the savings off (log 81, start 4, in turns). In those turns 1.1% of the frames took over 35 ms with the savings and 3.2% without. Whether
   the game should cut the wall away there isn't known.
+- **Loads that no longer wait for the stores before them** (`BG3_QUICK_LOADS=1`, log 85, start 14, against log 84, start 7, otherwise the same): 25.96 instead of 27.09 ms standing. As the scene does the same after each loading,
+  the same turns of two runs can be compared: all ten are lower, by 0.6 to 1.5 ms. The same way logs 83 and 84 give 0.8 ms for the quick cloth and 0.6 ms for the loop of the interface. (Turn k of one run against
+  turn k of the other. Two runs that are really the same are still to be compared, log 87.)
 - **The visible points of cloth, four at a time** (log 84, start 7, `BG3_QUICK_CLOTH=1` in turns, normal clocks, docked): 106 ns per point instead of 387, measured directly. Per frame that is 0.2 instead of 0.7 ms standing
   and 0.4 to 0.8 instead of 1.2 to 2.8 walking, over all threads. On the Mac 46.7 million points were the same as the game's own to 0.002 mm and 2 steps of 32767.
 - A loop of the interface that has nothing to do, left out (log 83, start 7, `BG3_UI_EMPTY=1` in turns): of no use while the interface has things to do, as for long stretches while walking. **How much it saves isn't settled**: the turns say 1.2 ms
