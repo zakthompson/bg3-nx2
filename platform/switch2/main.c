@@ -213,6 +213,9 @@ int main(void) {
     }
     switch2_start_monitor();
     snprintf(g_bg3_nxi_path, 512, ROOT "/bg3.nxi");
+    // BG3_IMAGE=<name>.nxi: another translation beside it, to compare two on the console
+    const char *image = getenv("BG3_IMAGE");
+    if (image && *image && strlen(image) < 64 && !strpbrk(image, "/\\:")) snprintf(g_bg3_nxi_path, 512, ROOT "/%s", image);
     fprintf(stderr, "[main] applet type %d, %llu MiB in all, %llu MiB free, %d cores\n", appletGetAppletType(),
             (unsigned long long)os_total_memory() >> 20, (unsigned long long)os_free_memory() >> 20, os_cpu_count());
     // BG3_USER=<name>: a folder of its own for saves and settings, sdmc:/bg3-nx2/user-<name>

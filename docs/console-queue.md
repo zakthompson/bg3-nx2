@@ -304,6 +304,8 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
   tight: graphics memory grew from 2053 to 2459 MiB, and at the worst moment there was room for only 24 MiB more of the game's pieces. Five times
   the graphics driver got no block of 64 MiB, which the game coped with. 42 to 48 ms per frame while walking. Next: a texture cache of 128 instead of 384 MiB
   (`BG3_TILE_CACHE_MB`), and a list of what the graphics memory holds (`BG3_VK_ROOM`), both in start 14.
+- Cloth less often (log 76, start 7: `BG3_CLOTH_RATE=0:2,15:4,25:10` in turns, all other savings on, normal clocks, docked): standing 30.1 ms with it and 31.3
+  without; the four pairs of turns say 1.3, 1.1, 1.2 and 0.9. Walking the turns differ too much from each other to tell.
 - Of the main thread's update, 1.8 ms per frame standing and 2.4 walking are the update function `142d1e1b0` itself (logs 60 and 66). At least about half of that is a loop that looks
   into three queues for jobs: it waits there for jobs of others, such as those for cloth.
 - Walking, per frame, compared with standing (logs 66 and 60, `BG3_PROFILE`; one run each, and log 60 without the later savings, so only roughly): the
