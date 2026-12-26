@@ -196,6 +196,7 @@ int main(void) {
     // Three of the game's systems every third frame unless there is news for them: 0.9 ms walking (log 112).
     setenv("BG3_SLOW_SYSTEMS", "3", 0);
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)
+    setenv("BG3_QUICK_RANGES", "1", 0); // 0.7 ms walking, 0.5 standing (log 146)
     setenv("BG3_EVEN_TIME", "1", 0); // only while the screen holds the rate (BG3_BUFFER)
     // The threads that make the frame go before those that load and the game's server, as the game itself wants it: 2.9 ms walking, and
     // half as many frames over 35 ms (log 114). Six threads for six cores, so they don't take turns among themselves.

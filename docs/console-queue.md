@@ -542,5 +542,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   4.7 of 6. Nearly everything waits for the camera's visibility test (`1424e8540`, 4.3 ms on one thread, done at 5.9) and the sun's (`1423970d0`, done at 4.8); after that the two longest recording jobs (`142884800`, `1423aae30`, 4 to 5 ms each) decide.
   Both visibility tests use `1428ac670`, about 4.4 ms of processor time per frame over all threads with what it calls (calculated from log 139's profile). Splitting the camera's alone would gain 1 ms at most, as the sun's is next.
 - In there the game goes over all boxes twice more for the distances from which and up to which things are shown, also over those that are out already. `BG3_QUICK_RANGES=1` (`quick_ranges.c`) leaves those out, with the same result to the bit
-  (40,000 random lists against the game's own loops). Next: log 146, start 12, `ranges:3`.
-
+  (40,000 random lists against the game's own loops). Measured in log 146.
+- **Log 146** (start 12, `ranges/hidden:3`, 140 pairs of turns walking, 19 standing): `BG3_QUICK_RANGES` saves 0.73 ± 0.26 ms walking and 0.48 ± 0.15 standing, frames over 35 ms −3.4 ± 1.6 points. **Default.**
+  `BG3_QUICK_HIDDEN` (`quick_hidden.c`: whether something is hidden behind others, the same answers) +0.24 ± 0.26 walking, −0.21 ± 0.15 standing: no gain shown, so it stays off. Both gave the game's own results in a whole run on the Mac (up to 4,900
+  questions and 6,500 groups of boxes per frame).
+- **The scripts' garbage** (log 139's profile, added up by call): 2.5 to 3.4 ms of processor time per frame over all threads, 0.6 of it on GameThread; nearly every round finds nothing. `BG3_LUA_LAZY=1` was never measured by itself. On the Mac it holds 2.6 MiB and 6 to 19 MiB.
+- **Workers that sleep while jobs wait** (log 145, `tools/timeline.py`'s lines): 3.1 ms per frame in which the game wants a worker to run that sleeps, 1.2 in which it doesn't want more to run though all that it wants are busy. Each job goes through
+  WorkerThreadScheduler, which has the priority of the server and of what loads. Only 30 of 112 gaps over 0.3 ms end right after a job of those, so that explains a part at most. `BG3_WAKER_FIRST=1` lets it go first; `BG3_WAKE_MORE=1` (`wake_more.c`) wakes as many as there
+  are jobs besides those that run. Next: log 147, start 8, `lua/waker/wake:3`; then single frames again (start 15).
