@@ -460,6 +460,7 @@ uint64_t os_thread_cpu_ns(void) {
     svcGetInfo(&ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, (u64)-1);
     return armTicksToNs(ticks);
 }
+int os_thread_ahead(void) { return (int)svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2C); } // all others have 0x3B
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 

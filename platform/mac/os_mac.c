@@ -100,6 +100,7 @@ void os_thread_name(const char *name) { pthread_setname_np(name); }
 void *os_thread_self(void) { return NULL; }
 void os_thread_name_other(void *thread, const char *name) { (void)thread, (void)name; }
 uint64_t os_thread_cpu_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
+int os_thread_ahead(void) { return pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); }
 void os_yield(void) { sched_yield(); }
 void os_sleep_ns(uint64_t ns) {
     struct timespec t = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)};

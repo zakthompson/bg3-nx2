@@ -99,9 +99,16 @@ static void sampler(void *every) {
     const uint64_t between = (w && atoi(w) > 0 ? (uint64_t)atoi(w) : 20) * 1000000000;
     uint32_t frame = 0;
     os_thread_name("profile");
+    // With the others' priority it had its turn only when a core became free, and so missed much of what runs while all are busy.
+    const int behind = os_thread_ahead();
+    uint64_t rounds = 0, late = 0, latest = 0, took = 0;
     for (uint64_t written = os_monotonic_ns();;) {
+        const uint64_t slept = os_monotonic_ns();
         os_sleep_ns(pause);
+        const uint64_t woke = os_monotonic_ns(), over = woke - slept > pause ? woke - slept - pause : 0;
         os_sample_threads(got, NULL);
+        rounds++, late += over, took += os_monotonic_ns() - woke;
+        if (over > latest) latest = over;
         const uint32_t now = __atomic_load_n(&g_ended, __ATOMIC_ACQUIRE);
         if (now == frame) continue;
         frame = now;
@@ -110,6 +117,9 @@ static void sampler(void *every) {
         count((int)kind);
         if (os_monotonic_ns() - written < between) continue;
         write_all();
+        fprintf(stderr, "[profile] %llu rounds, %.3f ms late on average and %.2f at most, %.3f ms long%s\n", (unsigned long long)rounds, (double)late / 1e6 / (double)rounds,
+                (double)latest / 1e6, (double)took / 1e6 / (double)rounds, behind ? "; couldn't get ahead of the other threads" : "");
+        rounds = late = latest = took = 0;
         written = os_monotonic_ns();
     }
 }
