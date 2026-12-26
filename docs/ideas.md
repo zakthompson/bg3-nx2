@@ -208,3 +208,11 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 - **Times (from NVIDIA's guide, scaled to this chip):** about 2 to 2.5 ms for DLSS's older models at 720p, nearly 5 for the newest.
 - **First step:** provide the 15 functions with which the game calls DLSS ourselves. It would then hand over all that an upscaler
   needs, and any of them could be put behind that and compared with FSR 2.
+
+## A buffer of finished pictures (2026-12-26, idea, being measured)
+
+Held at 30, a frame that takes 38 ms is seen as a stutter even if the ones before it took 25: the pacer (`vkQueuePresentKHR` in `vk_bridge.c`) starts its clock again after a late
+frame, so time saved is lost. With one or two finished pictures waiting, shown at even distances, single late frames wouldn't be seen. It costs 33 ms of delay for each picture, which
+Zak accepts ("even a few frames would likely go unnoticed"), and about 4 MiB. It can't hide long stretches that take more than 33 ms on average. Log 132 (start 14 with
+`BG3_PACE_LOG=1`) has every frame's time, to calculate what it would bring before it is built. Open: the game measures its own frame times for its movements, and those would no longer
+match the even distances on the screen.
