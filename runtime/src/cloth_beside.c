@@ -3,15 +3,20 @@
 // takes about a ms and more the more people are close by, and ends last of its group. So GameThread stands still until the last piece is
 // done, and only then works out the interface, for another ms, which has nothing to do with clothes.
 //
-//   BG3_CLOTH_BESIDE=1  only the lights of the characters wait for the clothes, not all that comes after them. With BG3_AB=beside:<seconds>
-//                       in turns with the game's own order.
+//   BG3_CLOTH_BESIDE=1  what comes after the clothes only waits for them if it has to do with them. With BG3_AB=beside:<seconds> in turns
+//                       with the game's own order.
+//   BG3_CLOTH_BESIDE=2  the same for which sounds are muffled, where sounds are, and what no longer takes part in the physics.
 //
-// Each system has a list of those that it lets go when it is done, and the number of those it waits for itself. Two entries change: that
-// of the clothes' system and that of the small one behind it, which notes down what has moved. The lights are the next that say they use
-// what the two do, or that they may use anything. The interface says the latter too; that it leaves clothes alone is an assumption, and the
-// only one: if there is any other such system between the two, all stays as it is.
+// Each system has a list of those that it lets go when it is done, and the number of those it waits for itself. In the lists of these
+// systems one entry changes: from the next one for GameThread only to the first that says it uses what they do, or that it may use
+// anything. The interface says the latter too; that it leaves these things alone is an assumption, and the only one. The clothes then are
+// waited for by the lights of the characters. If something isn't as expected, all stays as it is.
 //
-// One hook is in the update, before its first system starts, when nobody uses the graph. The other is where the game makes a new graph.
+// While GameThread waits it helps with what is queued for the others, and so it took the clothes itself in 4 of 10 frames, and was busy
+// with them when it could have gone on. So it doesn't help as long as one of the long ones is queued and nobody has begun with it.
+//
+// Three hooks: in the update, before its first system starts, when nobody uses the graph; where the update begins to help; and where the
+// game makes a new graph.
 #include "cloth_beside.h"
 #include "vk_ab.h"
 #include <stdio.h>
@@ -19,23 +24,29 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
-enum { HEADER = 64, AT = 0x10, NODES = 1024 };
+enum { HEADER = 64, AT = 0x10, AT_HELP = 0x27c, NO_HELP = 0x424, NODES = 1024, LINKS = 16 };
 enum { AFTER = 0x10, MANY = 0x1c, SYSTEM = 0x20, LEFT = 0x30, WAITS_FOR = 0x34 };   // of a node: those after it, the system, how many it still waits for
 enum { ANYTHING = 0x10, ANY_THREAD = 0x11, RUN = 0x18, READS = 0x98, WRITES = 0xc8 }; // of a system
 static const uint64_t UPDATE = 0x142d1e1b0, BUILD = 0x143b55820;
-static const uint64_t CLOTH = 0x1424830b0, STORE = 0x142b317f0, INTERFACE = 0x14240e980, LIGHTS = 0x142251d60;
+static const uint64_t INTERFACE = 0x14240e980;
+enum { CLOTH, STORE, MUFFLED, SOUNDS, NO_PHYSICS, FREE };
+static const uint64_t lets_go[FREE] = {[CLOTH] = 0x1424830b0, [STORE] = 0x142b317f0 /* notes down which clothes have moved */, [MUFFLED] = 0x14292b930, [SOUNDS] = 0x1428b8630, [NO_PHYSICS] = 0x142b23230};
 static const uint32_t update_code[4] = {0xd1012084 /* sub x4, x4, #0x48 */, 0x910644fc /* add x28, x7, #0x191 */, 0x08dfff96 /* ldarb w22, [x28] */, 0x710002df /* cmp w22, #0 */};
 static const uint32_t build_code[4] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14, [x4, #-16]! */, 0xa9bf3083 /* stp x3, x12, [x4, #-16]! */};
-uint64_t bg3_beside_on[2]; // where the update and the making of a graph go on
+static const uint32_t help_code[4] = {0x9105607c /* add x28, x3, #0x158 */, 0x53000b9b /* ubfx w27, w28, #0, #3 */, 0x3500d6db /* cbnz w27 */, 0xc8dfff80 /* ldar x0, [x28] */};
+static const uint32_t no_help_code[2] = {0x9105a07c /* add x28, x3, #0x168 */, 0x5300079b /* ubfx w27, w28, #0, #2 */};
+uint64_t bg3_beside_on[4]; // where the update and the making of a graph go on, where the helping does, and where the update looks again
+struct { const uint8_t *world; const uint32_t *left[2]; } bg3_beside_hold; // while one of these numbers is 0 whoever updates this level doesn't help
 uint32_t bg3_beside_made = 1; // how many graphs have been made
 static uint64_t g_moved;
-extern char bg3_beside_update_hook[], bg3_beside_build_hook[];
+static int g_how;
+extern char bg3_beside_update_hook[], bg3_beside_build_hook[], bg3_beside_help_hook[];
 
 static uint64_t at64(const uint8_t *p, uint32_t at) { uint64_t v; memcpy(&v, p + at, 8); return v; }
 static uint32_t at32(const uint8_t *p, uint32_t at) { uint32_t v; memcpy(&v, p + at, 4); return v; }
 static const uint8_t *ptr(const uint8_t *p, uint32_t at) { return (const uint8_t *)(uintptr_t)at64(p, at); }
 
-typedef struct { const uint8_t *node[NODES]; uint16_t at[NODES * 2], todo[NODES]; uint32_t n; uint8_t behind[NODES], behind_lights[NODES]; } Graph; // at: by hash, the place + 1
+typedef struct { const uint8_t *node[NODES]; uint16_t at[NODES * 2], todo[NODES]; uint32_t n; uint8_t behind[NODES], needs[NODES], after[NODES]; } Graph; // at: by hash, the place + 1
 static int place_of(Graph *g, const uint8_t *node, int add) {
     for (uint32_t i = (uint32_t)(((uint64_t)(uintptr_t)node >> 4) * 0x9e3779b97f4a7c15u >> 40), k = 0; k < NODES * 2; k++) {
         uint16_t *p = &g->at[(i + k) % (NODES * 2)];
@@ -79,61 +90,105 @@ static int common(const uint8_t *a, uint32_t of_a, const uint8_t *b, uint32_t of
 }
 static int shares(const uint8_t *a, const uint8_t *b) { return common(a, WRITES, b, WRITES) || common(a, WRITES, b, READS) || common(a, READS, b, WRITES); }
 
-typedef struct { const uint8_t *world; uint32_t made; const uint8_t **link[2]; uint8_t *next, *lights; } Found; // link: the two entries; next: what they name in the game's order
-// NULL: found, or this isn't the client's level (then without links). Else why not.
-static const char *find(const uint8_t *world, Found *f, Graph *g) { // g: empty
-    const uint8_t *first = ptr(world, 0x68);
-    uint8_t *behind = g->behind, *behind_lights = g->behind_lights;
-    const Found was = *f;
-    f->link[0] = f->link[1] = NULL;
-    if (!first) return NULL;
-    if (place_of(g, first, 1) < 0 || !reach(g, 0, behind)) return "there are too many systems";
-    int cloth = -1, store = -1, interface = -1, lights = -1;
-    for (uint32_t i = 0; i < g->n; i++) {
-        const uint8_t *system = ptr(g->node[i], SYSTEM);
-        const uint64_t run = system ? at64(system, RUN) - g_moved : 0;
-        if (run == CLOTH) cloth = (int)i;
-        if (run == STORE) store = (int)i;
-        if (run == INTERFACE) interface = (int)i;
-        if (run == LIGHTS) lights = (int)i;
-    }
-    if (cloth < 0) return NULL; // the server's
-    if (store < 0 || interface < 0 || lights < 0) return "one of the systems is missing";
-    // The clothes let go their small one and the next for GameThread only, the small one the latter
-    const uint8_t *const *are, *next = NULL;
-    const uint8_t **link[2] = {NULL, NULL};
-    uint32_t n = after(g->node[cloth], &are);
-    int to_store = 0;
-    for (uint32_t k = 0; k < n; k++) {
-        if (are[k] == g->node[store]) { to_store = 1; continue; }
-        if (link[0]) return "the clothes let go more systems than expected";
-        next = are[k], link[0] = (const uint8_t **)(uintptr_t)(are + k);
-    }
-    n = after(g->node[store], &are);
-    if (n == 1) link[1] = (const uint8_t **)(uintptr_t)are;
-    if (!to_store || !link[1] || are[0] == g->node[cloth] || (link[0] && are[0] != next)) return "the systems at the clothes are linked in another way";
-    next = are[0];
-    const uint8_t *system = ptr(next, SYSTEM);
-    const uint32_t links = link[0] ? 2 : 1;
-    if (next == g->node[lights] && was.world == world && was.link[1] && was.link[0] == link[0] && was.link[1] == link[1] && was.lights == next && place_of(g, was.next, 0) >= 0) {
-        *f = was; // the new graph was another level's, and in this one the two are changed already
-        return NULL;
-    }
-    if (next == g->node[interface] || next == g->node[lights] || !system || system[ANY_THREAD]) return "another system comes after the clothes";
-    if (at32(next, WAITS_FOR) <= links) return "nothing else would start the next one";
-    if (!reach(g, place_of(g, next, 0), behind) || !reach(g, lights, behind_lights)) return "there are too many systems";
-    if (!behind[lights] || !behind[interface] || behind_lights[interface] || behind_lights[cloth] || behind_lights[store] || behind[cloth] || behind[store]) return "the systems come in another order";
-    for (uint32_t i = 0; i < g->n; i++) {
-        if (!behind[i] || behind_lights[i] || (int)i == interface) continue;
-        system = ptr(g->node[i], SYSTEM);
-        if (system && (system[ANYTHING] || shares(system, ptr(g->node[cloth], SYSTEM)) || shares(system, ptr(g->node[store], SYSTEM)))) return "another system needs the clothes before the lights do";
-    }
-    f->link[0] = link[0], f->link[1] = link[1], f->next = (uint8_t *)(uintptr_t)next, f->lights = (uint8_t *)(uintptr_t)g->node[lights];
-    return NULL;
-}
+typedef struct { const uint8_t **link; uint8_t *of, *to; } Link; // link: the entry; of: whose list it is in; to: what it names in the new order
+typedef struct { const uint8_t *world; uint32_t made, n; uint8_t *next; Link link[LINKS]; const uint32_t *left[2]; } Found; // next: what all of them name in the game's order
+
 static void more(uint8_t *node, int by) { // it waits for so many more, in this update and in those to come
     const uint32_t left = at32(node, LEFT) + (uint32_t)by, all = at32(node, WAITS_FOR) + (uint32_t)by;
     memcpy(node + LEFT, &left, 4), memcpy(node + WAITS_FOR, &all, 4);
+}
+static void order(const Found *f, int own) { // own: the game's
+    for (uint32_t i = 0; i < f->n; i++) {
+        uint8_t *from = own ? f->link[i].to : f->next, *to = own ? f->next : f->link[i].to;
+        if (*f->link[i].link == from) *f->link[i].link = to, more(from, -1), more(to, 1);
+    }
+}
+static int rests(const uint8_t *node) { return at32(node, LEFT) == at32(node, WAITS_FOR); } // between two updates each has all it waits for before it again
+
+static int still_there(Graph *g, const Found *f) { // are the entries we know in this graph, too? (the new one was another level's)
+    if (place_of(g, f->next, 0) < 0 || !rests(f->next)) return 0;
+    for (uint32_t i = 0; i < f->n; i++) {
+        const uint8_t *const *are;
+        if (place_of(g, f->link[i].of, 0) < 0 || place_of(g, f->link[i].to, 0) < 0 || !rests(f->link[i].to)) return 0;
+        const uint32_t n = after(f->link[i].of, &are);
+        const uint8_t *const *link = (const uint8_t *const *)(uintptr_t)f->link[i].link;
+        if (link < are || link >= are + n || (*link != f->next && *link != f->link[i].to)) return 0;
+    }
+    return 1;
+}
+// The first of those behind `next` that has to wait for it: all others that have to come after that one. NULL: there is no such one, or
+// `next` itself has to wait.
+static uint8_t *who_needs(Graph *g, int next, const uint8_t *system) {
+    uint32_t many = 0;
+    for (uint32_t i = 0; i < g->n; i++) {
+        const uint8_t *other = ptr(g->node[i], SYSTEM);
+        g->needs[i] = g->behind[i] && other && at64(other, RUN) - g_moved != INTERFACE && (other[ANYTHING] || shares(other, system));
+        many += g->needs[i];
+    }
+    if (g->needs[next] || !many) return NULL;
+    int one = -1;
+    for (uint32_t i = 0; i < g->n; i++) { // cross out all that come after another of them
+        if (!g->needs[i] || !reach(g, (int)i, g->after)) continue;
+        for (uint32_t k = 0; k < g->n; k++) if (k != i && g->after[k]) g->needs[k] = 0;
+    }
+    for (uint32_t i = 0; i < g->n; i++) if (g->needs[i]) one = one < 0 ? (int)i : (int)g->n;
+    return one < 0 || one == (int)g->n ? NULL : (uint8_t *)(uintptr_t)g->node[one];
+}
+// NULL: found, or this isn't the client's level (then without links). Else why not.
+static const char *find(const uint8_t *world, Found *f, Graph *g) { // g: empty
+    const uint8_t *first = ptr(world, 0x68);
+    const Found was = *f;
+    f->n = 0, f->left[0] = f->left[1] = NULL;
+    if (!first) return NULL;
+    if (place_of(g, first, 1) < 0 || !reach(g, 0, g->behind)) return "there are too many systems";
+    if (was.world == world && was.n && still_there(g, &was)) order(&was, 1);
+    int at[FREE], interface = -1, next = -1;
+    for (int k = 0; k < FREE; k++) at[k] = -1;
+    for (uint32_t i = 0; i < g->n; i++) {
+        const uint8_t *system = ptr(g->node[i], SYSTEM);
+        const uint64_t run = system ? at64(system, RUN) - g_moved : 0;
+        for (int k = 0; k < FREE; k++) if (run == lets_go[k]) at[k] = (int)i;
+        if (run == INTERFACE) interface = (int)i;
+    }
+    if (at[CLOTH] < 0) return NULL; // the server's
+    if (at[STORE] < 0 || interface < 0) return "one of the systems is missing";
+    // The next for GameThread only is the one that all of them let go
+    for (int k = CLOTH; k <= STORE; k++) {
+        const uint8_t *const *are;
+        const uint32_t n = after(g->node[at[k]], &are);
+        for (uint32_t i = 0; i < n; i++) {
+            const uint8_t *system = ptr(are[i], SYSTEM);
+            if (!system || system[ANY_THREAD]) continue;
+            const int here = place_of(g, are[i], 0);
+            if (next >= 0 && next != here) return "the systems at the clothes are linked in another way";
+            next = here;
+        }
+    }
+    if (next < 0 || next == interface) return "another system comes after the clothes";
+    if (!reach(g, next, g->behind)) return "there are too many systems";
+    if (!g->behind[interface]) return "the systems come in another order";
+    Found to = {.world = world, .next = (uint8_t *)(uintptr_t)g->node[next]};
+    for (int k = 0; k < (g_how > 1 ? FREE : STORE + 1); k++) {
+        if (at[k] < 0) continue;
+        if (g->behind[at[k]]) return "the systems come in another order";
+        uint8_t *needs = who_needs(g, next, ptr(g->node[at[k]], SYSTEM));
+        if (!needs) {
+            if (k <= STORE) return "another system needs the clothes before the lights do";
+            continue;
+        }
+        const uint8_t *const *are;
+        const uint32_t n = after(g->node[at[k]], &are);
+        for (uint32_t i = 0; i < n; i++) {
+            if (are[i] != to.next) continue;
+            if (to.n == LINKS) return "there are too many links";
+            to.link[to.n++] = (Link){(const uint8_t **)(uintptr_t)(are + i), (uint8_t *)(uintptr_t)g->node[at[k]], needs};
+        }
+    }
+    if (at32(to.next, WAITS_FOR) <= to.n) return "nothing else would start the next one";
+    to.left[0] = (const uint32_t *)(const void *)(g->node[at[CLOTH]] + LEFT);
+    if (g_how > 1 && at[MUFFLED] >= 0) to.left[1] = (const uint32_t *)(const void *)(g->node[at[MUFFLED]] + LEFT);
+    *f = to;
+    return NULL;
 }
 __attribute__((used)) void bg3_beside_update(const uint8_t *world) { // on the thread that updates this level, before the first system
     static __thread Found f;
@@ -143,17 +198,19 @@ __attribute__((used)) void bg3_beside_update(const uint8_t *world) { // on the t
         Graph *g = calloc(1, sizeof *g);
         const char *why = g ? find(world, &f, g) : "no memory";
         free(g);
+        if (why) f.n = 0, fprintf(stderr, "[beside] the game's order stays: %s\n", why);
+        else if (f.n && !told) told = 1, fprintf(stderr, "[beside] GameThread no longer waits for clothes and hair before it works out the interface; %u links changed\n", f.n);
         f.world = world, f.made = made;
-        if (why) fprintf(stderr, "[beside] the game's order stays: %s\n", why);
-        else if (f.link[1] && !told) told = 1, fprintf(stderr, "[beside] GameThread no longer waits for clothes and hair before it works out the interface\n");
-        if (why) f.link[0] = f.link[1] = NULL;
     }
-    if (!f.link[1]) return;
-    // Between two updates each has all it waits for before it again
-    if (at32(f.next, LEFT) != at32(f.next, WAITS_FOR) || at32(f.lights, LEFT) != at32(f.lights, WAITS_FOR)) return;
-    uint8_t *to = bg3_ab_off("beside") ? f.next : f.lights, *from = to == f.next ? f.lights : f.next;
-    for (int i = 0; i < 2; i++)
-        if (f.link[i] && *f.link[i] == from) *f.link[i] = to, more(from, -1), more(to, 1);
+    if (!f.n) {
+        if (bg3_beside_hold.world == world) bg3_beside_hold.world = NULL; // a level that's gone was in the same place
+        return;
+    }
+    const int own = bg3_ab_off("beside");
+    int rest = rests(f.next);
+    for (uint32_t i = 0; i < f.n; i++) rest = rest && rests(f.link[i].to);
+    if (rest) order(&f, own);
+    bg3_beside_hold.left[0] = own ? NULL : f.left[0], bg3_beside_hold.left[1] = own ? NULL : f.left[1], bg3_beside_hold.world = world; // only this thread looks at the numbers
 }
 
 #ifdef __APPLE__
@@ -176,25 +233,37 @@ __asm__(".text\n.p2align 4\n.globl " SYM("bg3_beside_update_hook") "\n" SYM("bg3
         ".globl " SYM("bg3_beside_build_hook") "\n" SYM("bg3_beside_build_hook") ":\n"
         ADDR("x16", "bg3_beside_made") "1: ldaxr w17, [x16]\n add w17, w17, #1\n stlxr w22, w17, [x16]\n cbnz w22, 1b\n"
         "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n"
-        ADDR("x16", "bg3_beside_on") "ldr x16, [x16, #8]\n br x16\n");
+        ADDR("x16", "bg3_beside_on") "ldr x16, [x16, #8]\n br x16\n"
+        // where the update begins to help; x3: the level, x0, x27 and x28 are set next
+        ".globl " SYM("bg3_beside_help_hook") "\n" SYM("bg3_beside_help_hook") ":\n"
+        ADDR("x16", "bg3_beside_hold") "ldr x17, [x16]\n cmp x17, x3\n b.ne 2f\n"
+        "ldr x17, [x16, #8]\n cbz x17, 1f\n ldar w17, [x17]\n cbz w17, 3f\n"
+        "1: ldr x17, [x16, #16]\n cbz x17, 2f\n ldar w17, [x17]\n cbz w17, 3f\n"
+        "2: add x28, x3, #0x158\n ldar x0, [x28]\n" ADDR("x16", "bg3_beside_on") "ldr x16, [x16, #16]\n br x16\n"
+        "3: yield\n" ADDR("x16", "bg3_beside_on") "ldr x16, [x16, #24]\n br x16\n");
 
+static void jump(uint8_t *from, const char *to) {
+    const uint32_t code[2] = {0x58000050 /* ldr x16, the next but one */, 0xd61f0200 /* br x16 */};
+    const uint64_t at = (uint64_t)(uintptr_t)to;
+    memcpy(from, code, 8), memcpy(from + 8, &at, 8);
+}
 int bg3_cloth_beside_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at, uint64_t moved) {
     const char *e = getenv("BG3_CLOTH_BESIDE");
-    if (!e || !atoi(e)) return 0;
+    if (!e || atoi(e) < 1) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     uint64_t update = 0, build = 0;
+    int found = 0;
     for (uint32_t i = 0; i < fns; i++) {
-        if (f[i].va == UPDATE) update = f[i].off + (uint64_t)AT;
-        if (f[i].va == BUILD) build = f[i].off + 1ull; // + 1: found
+        if (f[i].va == UPDATE) update = f[i].off, found |= 1;
+        if (f[i].va == BUILD) build = f[i].off, found |= 2;
     }
-    if (!update || !build-- || update + 16 > code_size || build + 16 > code_size || memcmp(code + update, update_code, 16) || memcmp(code + build, build_code, 16)) {
+    if (found != 3 || update + NO_HELP + 8 > code_size || build + 16 > code_size || memcmp(code + update + AT, update_code, 16) || memcmp(code + build, build_code, 16) ||
+        memcmp(code + update + AT_HELP, help_code, 16) || memcmp(code + update + NO_HELP, no_help_code, 8)) {
         fprintf(stderr, "[beside] the update isn't what was expected; its order stays as it was\n");
         return 0;
     }
-    g_moved = moved, bg3_beside_on[0] = runs_at + update + 16, bg3_beside_on[1] = runs_at + build + 16;
-    const uint32_t jump[2] = {0x58000050 /* ldr x16, the next but one */, 0xd61f0200 /* br x16 */};
-    const uint64_t to[2] = {(uint64_t)(uintptr_t)bg3_beside_update_hook, (uint64_t)(uintptr_t)bg3_beside_build_hook};
-    memcpy(code + update, jump, 8), memcpy(code + update + 8, &to[0], 8);
-    memcpy(code + build, jump, 8), memcpy(code + build + 8, &to[1], 8);
+    g_moved = moved, g_how = atoi(e);
+    bg3_beside_on[0] = runs_at + update + AT + 16, bg3_beside_on[1] = runs_at + build + 16, bg3_beside_on[2] = runs_at + update + AT_HELP + 16, bg3_beside_on[3] = runs_at + update + NO_HELP;
+    jump(code + update + AT, bg3_beside_update_hook), jump(code + build, bg3_beside_build_hook), jump(code + update + AT_HELP, bg3_beside_help_hook);
     return 1;
 }

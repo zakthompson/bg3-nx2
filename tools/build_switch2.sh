@@ -8,7 +8,7 @@ out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
 sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,page_test,log,gpu_cache,driver_times,big_malloc,report_text,error_reports}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place}.c
-  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,people_rate,shadow_parts,quick_boxes,even_time,cloth_beside,sun_reach,ui_loop,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,systems,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
+  runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,people_rate,shadow_parts,quick_boxes,even_time,cloth_beside,kinds_ahead,sun_reach,ui_loop,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,systems,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
 todo=()
 for s in "${sources[@]}"; do
