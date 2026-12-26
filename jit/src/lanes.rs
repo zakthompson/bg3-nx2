@@ -120,6 +120,7 @@ fn before(ins: &Instruction, after: Lanes, others: Others, f: &mut InstructionIn
         M::Unpcklpd | M::Punpcklqdq | M::Movlhps => shuffle(0b0011, [0, 1, 0, 1]),
         M::Unpckhpd | M::Punpckhqdq => shuffle(0b0011, [2, 3, 2, 3]),
         M::Movhlps => shuffle(0b1100, [2, 3, 2, 3]),
+        M::Dpps => (ins.immediate8() as u64 >> 4, ins.immediate8() as u64 >> 4),
         _ => {
             for r in f.info(ins).used_registers() {
                 if let Some(i) = xmm_index(r.register()) { set(&mut l, i, 15) }
@@ -171,6 +172,7 @@ fn zero_after(ins: &Instruction, z: Lanes, f: &mut InstructionInfoFactory) -> La
             let i = ins.immediate8() as u32;
             pick(0, [i & 3, i >> 2 & 3, i >> 4 & 3, i >> 6])
         }
+        M::Dpps => !(ins.immediate8() as u64) & 15,
         M::Movshdup => pick(0, [1, 1, 3, 3]),
         M::Movsldup => pick(0, [0, 0, 2, 2]),
         M::Unpcklps | M::Punpckldq => pick(0b0101, [0, 0, 1, 1]),

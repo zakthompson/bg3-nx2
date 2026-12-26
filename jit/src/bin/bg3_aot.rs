@@ -311,6 +311,21 @@ fn compile_modules_aot(
             }
             continue;
         }
+        // BG3_AOT_WHY=<file>: only say why the main generator can't do the functions whose addresses it lists.
+        if let Some(list) = std::env::var("BG3_AOT_WHY").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+            for va in list.split_whitespace().filter_map(|v| u64::from_str_radix(v, 16).ok()).filter(|&va| pe.contains_code(va)) {
+                let Ok(mut d) = decode_function(&pe, va, 0) else { continue };
+                jump_tables::resolve(&pe, &mut d, &referenced, &|_| None);
+                if pe.landing_pads.contains_key(&va) {
+                    if bg3jit::decoder::add_landing_pads(&pe, &mut d).is_err() {
+                        d = decode_function(&pe, va, 0).map_err(|e| format!("{e:?}"))?;
+                    }
+                    jump_tables::resolve(&pe, &mut d, &referenced, &|_| None);
+                }
+                println!("{va:x} {} {} {:?}", d.instructions.len(), pe.is_eh_entry(va), arm64_dynarec::why_not(&d));
+            }
+            continue;
+        }
         let mut entries: BTreeSet<u64> = m
             .seeds
             .iter()

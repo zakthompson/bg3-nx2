@@ -620,6 +620,9 @@ fn unread_lanes_make_no_difference() {
         (0x66, &[0xDB], false, 0), (0x66, &[0x70], true, 0), (0x66, &[0x14], false, 0), (0x66, &[0x15], false, 0), (0x66, &[0x62], false, 0),
         (0x66, &[0x6A], false, 0), (0x66, &[0x6C], false, 0), (0x66, &[0x6D], false, 0), (0x66, &[0x6E], false, 0), (0x66, &[0x7E], false, 0),
         (0x66, &[0xD6], false, 2), (0x66, &[0xFE], false, 0), (0x66, &[0x76], false, 0), (0x66, &[0x61], false, 0), (0x66, &[0xD4], false, 0),
+        (0x66, &[0x3A, 0x40], true, 0), (0x66, &[0x3A, 0x40], true, 0), (0xF3, &[0x53], false, 0), (0xF3, &[0x52], false, 0), (0xF3, &[0x70], true, 0),
+        (0x66, &[0xEA], false, 0), (0x66, &[0x63], false, 0), (0x66, &[0x38, 0x10], false, 0), (0x66, &[0x3A, 0x0F], true, 0), (0x66, &[0xE2], false, 0),
+        (0xF3, &[0xE6], false, 0), (0x66, &[0xE6], false, 0), (0x66, &[0xF6], false, 0), (0x66, &[0x38, 0x41], false, 0),
         (0x66, &[0x12], false, 2), (0x66, &[0x3A, 0x0A], true, 0), (0x66, &[0x3A, 0x0B], true, 0), (0x66, &[0x3A, 0x21], true, 0), (0x66, &[0x38, 0x14], false, 0),
     ];
     // Loads that clear, shuffles and arithmetic are where it matters, so they get half of the places.
@@ -755,6 +758,344 @@ fn ordered_accesses_at_any_address() {
                     assert_eq!((s.r[8], s.r[0]), (read(first), read(second)), "{case}");
                     assert_eq!(m.0, before, "{case}");
                 }
+            }
+        }
+    }
+}
+
+/// A source of values that are often at the edges.
+struct Values(u64);
+impl Values {
+    fn next(&mut self) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) }
+    fn below(&mut self, n: u64) -> u64 { (self.next() >> 20) % n }
+    fn bytes(&mut self) -> [u8; 16] {
+        const EDGES: [u16; 14] = [0, 1, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0x8001, 0xFFFF, 0xFF80, 0xFF7F, 0x8080, 0x7F7F];
+        match self.below(4) {
+            0 => bytes(&[self.next(), self.next()]),
+            1 => bytes(&[EDGES[self.below(14) as usize]; 8]),
+            _ => bytes(&core::array::from_fn::<u16, 8, _>(|_| EDGES[self.below(14) as usize])),
+        }
+    }
+    fn floats(&mut self) -> [u8; 16] {
+        const EDGES: [f32; 12] = [0.0, -0.0, 1.0, -1.0, 1.0e-30, 3.0e38, -3.0e38, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 1.0e-42, 0.1];
+        let edges = self.below(4) == 0;
+        bytes(&core::array::from_fn::<f32, 4, _>(|_| if edges { EDGES[self.below(12) as usize] } else { (self.next() as i32 as f32) * 2f32.powi(self.below(40) as i32 - 50) }))
+    }
+    fn doubles(&mut self) -> [u8; 16] {
+        const EDGES: [f64; 14] = [0.0, -0.0, 0.5, 1.5, -2.5, 2147483647.0, 2147483647.9, 2147483648.0, -2147483648.0, -2147483648.9, -2147483649.0, 1.0e300, f64::NEG_INFINITY, f64::NAN];
+        bytes(&[0, 1].map(|_| if self.below(3) == 0 { EDGES[self.below(14) as usize] } else { self.next() as i64 as f64 * 2f64.powi(self.below(60) as i32 - 60) }))
+    }
+}
+fn i8s(v: [u8; 16]) -> [i32; 16] { v.map(|x| x as i8 as i32) }
+fn u16s(v: [u8; 16]) -> [u16; 8] { unsafe { core::mem::transmute(v) } }
+fn i16s(v: [u8; 16]) -> [i32; 8] { u16s(v).map(|x| x as i16 as i32) }
+fn i32s(v: [u8; 16]) -> [i32; 4] { unsafe { core::mem::transmute(v) } }
+fn u64s(v: [u8; 16]) -> [u64; 2] { unsafe { core::mem::transmute(v) } }
+fn f32s(v: [u8; 16]) -> [f32; 4] { unsafe { core::mem::transmute(v) } }
+fn f64s(v: [u8; 16]) -> [f64; 2] { unsafe { core::mem::transmute(v) } }
+fn from8(f: impl Fn(usize) -> i32) -> [u8; 16] { core::array::from_fn(|i| f(i) as u8) }
+fn from16(f: impl Fn(usize) -> i32) -> [u8; 16] { bytes(&core::array::from_fn::<u16, 8, _>(|i| f(i) as u16)) }
+fn from32(f: impl Fn(usize) -> i32) -> [u8; 16] { bytes(&core::array::from_fn::<i32, 4, _>(f)) }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum In { Ints, Floats, Doubles, Count }
+/// Opcode after 66 (or F3, F2) 0F, constant?, what it works on, and x86's definition: old target, source, XMM0, constant.
+type Op = (u8, &'static [u8], bool, In, fn([u8; 16], [u8; 16], [u8; 16], u8) -> [u8; 16]);
+const VECTOR_OPS: &[Op] = &[
+    (0x66, &[0x38, 0x38], false, In::Ints, |a, b, _, _| from8(|i| i8s(a)[i].min(i8s(b)[i]))),        // pminsb
+    (0x66, &[0x38, 0x3C], false, In::Ints, |a, b, _, _| from8(|i| i8s(a)[i].max(i8s(b)[i]))),        // pmaxsb
+    (0x66, &[0xDA], false, In::Ints, |a, b, _, _| from8(|i| a[i].min(b[i]) as i32)),                 // pminub
+    (0x66, &[0xDE], false, In::Ints, |a, b, _, _| from8(|i| a[i].max(b[i]) as i32)),                 // pmaxub
+    (0x66, &[0xEA], false, In::Ints, |a, b, _, _| from16(|i| i16s(a)[i].min(i16s(b)[i]))),           // pminsw
+    (0x66, &[0xEE], false, In::Ints, |a, b, _, _| from16(|i| i16s(a)[i].max(i16s(b)[i]))),           // pmaxsw
+    (0x66, &[0x38, 0x3A], false, In::Ints, |a, b, _, _| from16(|i| u16s(a)[i].min(u16s(b)[i]) as i32)), // pminuw
+    (0x66, &[0x38, 0x3E], false, In::Ints, |a, b, _, _| from16(|i| u16s(a)[i].max(u16s(b)[i]) as i32)), // pmaxuw
+    (0x66, &[0xEC], false, In::Ints, |a, b, _, _| from8(|i| (i8s(a)[i] + i8s(b)[i]).clamp(-128, 127))), // paddsb
+    (0x66, &[0xED], false, In::Ints, |a, b, _, _| from16(|i| (i16s(a)[i] + i16s(b)[i]).clamp(-32768, 32767))), // paddsw
+    (0x66, &[0xDC], false, In::Ints, |a, b, _, _| from8(|i| (a[i] as i32 + b[i] as i32).min(255))),  // paddusb
+    (0x66, &[0xDD], false, In::Ints, |a, b, _, _| from16(|i| (u16s(a)[i] as i32 + u16s(b)[i] as i32).min(65535))), // paddusw
+    (0x66, &[0xE8], false, In::Ints, |a, b, _, _| from8(|i| (i8s(a)[i] - i8s(b)[i]).clamp(-128, 127))), // psubsb
+    (0x66, &[0xE9], false, In::Ints, |a, b, _, _| from16(|i| (i16s(a)[i] - i16s(b)[i]).clamp(-32768, 32767))), // psubsw
+    (0x66, &[0xD8], false, In::Ints, |a, b, _, _| from8(|i| (a[i] as i32 - b[i] as i32).max(0))),    // psubusb
+    (0x66, &[0xD9], false, In::Ints, |a, b, _, _| from16(|i| (u16s(a)[i] as i32 - u16s(b)[i] as i32).max(0))), // psubusw
+    (0x66, &[0xD5], false, In::Ints, |a, b, _, _| from16(|i| i16s(a)[i] * i16s(b)[i])),              // pmullw
+    (0x66, &[0xE5], false, In::Ints, |a, b, _, _| from16(|i| i16s(a)[i] * i16s(b)[i] >> 16)),        // pmulhw
+    (0x66, &[0xE4], false, In::Ints, |a, b, _, _| from16(|i| (u16s(a)[i] as u32 * u16s(b)[i] as u32 >> 16) as i32)), // pmulhuw
+    (0x66, &[0xF5], false, In::Ints, |a, b, _, _| { let (a, b) = (i16s(a), i16s(b)); from32(|i| (a[2 * i] * b[2 * i]).wrapping_add(a[2 * i + 1] * b[2 * i + 1])) }), // pmaddwd
+    (0x66, &[0x63], false, In::Ints, |a, b, _, _| from8(|i| if i < 8 { i16s(a)[i] } else { i16s(b)[i - 8] }.clamp(-128, 127))), // packsswb
+    (0x66, &[0x67], false, In::Ints, |a, b, _, _| from8(|i| if i < 8 { i16s(a)[i] } else { i16s(b)[i - 8] }.clamp(0, 255))),    // packuswb
+    (0x66, &[0x38, 0x10], false, In::Ints, |a, b, m, _| from8(|i| if m[i] & 0x80 != 0 { b[i] } else { a[i] } as i32)), // pblendvb
+    (0x66, &[0x3A, 0x0F], true, In::Ints, |a, b, _, n| { let all = [b, a].concat(); from8(|i| *all.get(i + n as usize).unwrap_or(&0) as i32) }), // palignr
+    (0x66, &[0x38, 0x01], false, In::Ints, |a, b, _, _| from16(|i| { let s = i16s(if i < 4 { a } else { b }); s[2 * (i % 4)] + s[2 * (i % 4) + 1] })), // phaddw
+    (0x66, &[0x38, 0x02], false, In::Ints, |a, b, _, _| from32(|i| { let s = i32s(if i < 2 { a } else { b }); s[2 * (i % 2)].wrapping_add(s[2 * (i % 2) + 1]) })), // phaddd
+    (0x66, &[0x38, 0x05], false, In::Ints, |a, b, _, _| from16(|i| { let s = i16s(if i < 4 { a } else { b }); s[2 * (i % 4)] - s[2 * (i % 4) + 1] })), // phsubw
+    (0x66, &[0x38, 0x06], false, In::Ints, |a, b, _, _| from32(|i| { let s = i32s(if i < 2 { a } else { b }); s[2 * (i % 2)].wrapping_sub(s[2 * (i % 2) + 1]) })), // phsubd
+    (0x66, &[0x38, 0x1C], false, In::Ints, |_, b, _, _| from8(|i| i8s(b)[i].abs())),                 // pabsb
+    (0x66, &[0x38, 0x1D], false, In::Ints, |_, b, _, _| from16(|i| i16s(b)[i].abs())),               // pabsw
+    (0xF3, &[0x70], true, In::Ints, |_, b, _, n| from16(|i| u16s(b)[if i < 4 { i } else { 4 + (n as usize >> (2 * (i - 4)) & 3) }] as i32)), // pshufhw
+    (0x66, &[0xF6], false, In::Ints, |a, b, _, _| bytes(&[0, 8].map(|h| (0..8).map(|i| a[h + i].abs_diff(b[h + i]) as u64).sum::<u64>()))), // psadbw
+    (0x66, &[0x38, 0x41], false, In::Ints, |_, b, _, _| { let b = u16s(b); let at = (0..8).min_by_key(|&i| (b[i], i)).unwrap(); bytes(&[b[at], at as u16, 0, 0, 0, 0, 0, 0]) }), // phminposuw
+    (0x66, &[0xF1], false, In::Count, |a, b, _, _| from16(|i| (u16s(a)[i] as u32).checked_shl(u64s(b)[0].min(99) as u32).unwrap_or(0) as i32)), // psllw
+    (0x66, &[0xD1], false, In::Count, |a, b, _, _| from16(|i| (u16s(a)[i] as u32).checked_shr(u64s(b)[0].min(99) as u32).unwrap_or(0) as i32)), // psrlw
+    (0x66, &[0xE1], false, In::Count, |a, b, _, _| from16(|i| i16s(a)[i] >> u64s(b)[0].min(15))),    // psraw
+    (0x66, &[0xF2], false, In::Count, |a, b, _, _| from32(|i| i32s(a)[i].checked_shl(u64s(b)[0].min(99) as u32).unwrap_or(0))), // pslld
+    (0x66, &[0xD2], false, In::Count, |a, b, _, _| from32(|i| (i32s(a)[i] as u32).checked_shr(u64s(b)[0].min(99) as u32).unwrap_or(0) as i32)), // psrld
+    (0x66, &[0xE2], false, In::Count, |a, b, _, _| from32(|i| i32s(a)[i] >> u64s(b)[0].min(31))),    // psrad
+    (0x66, &[0xF3], false, In::Count, |a, b, _, _| bytes(&u64s(a).map(|v| v.checked_shl(u64s(b)[0].min(99) as u32).unwrap_or(0)))), // psllq
+    (0x66, &[0xD3], false, In::Count, |a, b, _, _| bytes(&u64s(a).map(|v| v.checked_shr(u64s(b)[0].min(99) as u32).unwrap_or(0)))), // psrlq
+    (0x66, &[0x3A, 0x40], true, In::Floats, |a, b, _, n| { // dpps
+        let p: [f32; 4] = core::array::from_fn(|i| if n >> (4 + i) & 1 != 0 { f32s(a)[i] * f32s(b)[i] } else { 0.0 });
+        let sum = (p[0] + p[1]) + (p[2] + p[3]);
+        bytes(&core::array::from_fn::<f32, 4, _>(|i| if n >> i & 1 != 0 { sum } else { 0.0 }))
+    }),
+    (0xF3, &[0x53], false, In::Floats, |a, b, _, _| { let mut r = f32s(a); r[0] = 1.0 / f32s(b)[0]; bytes(&r) }),        // rcpss, but exact
+    (0xF3, &[0x52], false, In::Floats, |a, b, _, _| { let mut r = f32s(a); r[0] = 1.0 / f32s(b)[0].sqrt(); bytes(&r) }), // rsqrtss, but exact
+    (0xF3, &[0xE6], false, In::Ints, |_, b, _, _| bytes(&[i32s(b)[0] as f64, i32s(b)[1] as f64])),   // cvtdq2pd
+    (0x66, &[0xE6], false, In::Doubles, |_, b, _, _| { // cvttpd2dq
+        let r = f64s(b).map(|v| if v > -2147483649.0 && v < 2147483648.0 { v as i32 } else { i32::MIN });
+        bytes(&[r[0], r[1], 0, 0])
+    }),
+    (0x66, &[0x3A, 0x09], true, In::Doubles, |_, b, _, n| bytes(&f64s(b).map(|v| match n & 3 { 0 => v.round_ties_even(), 1 => v.floor(), 2 => v.ceil(), _ => v.trunc() }))), // roundpd
+];
+
+/// All that the main generator learned after the others, with random values, in every form an operand can have. Flags
+/// from before have to survive, and so do the source and XMM0.
+#[test]
+fn vector_operations() {
+    let _g = LOCK.lock().unwrap();
+    let mut rnd = Values(0x1234_5678_9ABC_DEF1);
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for (o, &(prefix, op, has_imm, kind, _)) in VECTOR_OPS.iter().enumerate() {
+        let imms: Vec<u8> = match op { _ if !has_imm => vec![0], [0x3A, 0x0F] => (0..=33).chain([255]).collect(), [0x3A, 0x09] => vec![8, 9, 10, 11], _ => (0..=255).collect() };
+        for imm in imms {
+            for (d, s) in [(1u8, Some(2u8)), (0, Some(2)), (2, Some(0)), (1, Some(1)), (0, Some(0)), (9, Some(12)), (3, Some(8)), (1, None), (10, None)] {
+                let mut b = vec![0x48, 0x39, 0xD1, prefix]; // cmp rcx, rdx
+                let rex = 0x40 | (d >> 3) << 2 | s.unwrap_or(0) >> 3;
+                if rex != 0x40 { b.push(rex) }
+                b.push(0x0F);
+                b.extend(op);
+                b.push(match s { Some(s) => 0xC0 | (d & 7) << 3 | s & 7, None => 0x07 | (d & 7) << 3 }); // [rdi]
+                if has_imm { b.push(imm) }
+                b.extend([0x0F, 0x97, 0xC3, 0x41, 0x0F, 0x9C, 0xC0]); // seta bl; setl r8b
+                code.push(b);
+                info.push((o, d as usize, s.map(|s| s as usize), imm, kind));
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    #[repr(align(16))] struct A([u8; 16]);
+    let mut dump = std::env::var_os("BG3_TEST_DUMP").map(|_| Vec::new());
+    for (i, &(o, d, s, imm, kind)) in info.iter().enumerate() {
+        let (_, op, has_imm, _, model) = VECTOR_OPS[o];
+        for _ in 0..if has_imm { 6 } else { 400 } {
+            let mut cpu = cpu();
+            let mut value = |source: bool| match kind {
+                In::Floats => rnd.floats(),
+                In::Doubles => rnd.doubles(),
+                In::Count if source => bytes(&[match rnd.below(6) { 0 => rnd.next(), 1 => 1 << rnd.below(64), 2 => 256 + rnd.below(20), _ => rnd.below(70) }, rnd.next()]),
+                _ => rnd.bytes(),
+            };
+            for r in 0..16 { cpu.xmm[r] = value(false) }
+            let m = A(value(true));
+            if let Some(s) = s { cpu.xmm[s] = value(true) }
+            let before = cpu.xmm;
+            let b = s.map_or(m.0, |s| before[s]);
+            let (x, y) = (rnd.below(3), rnd.below(3).wrapping_sub(rnd.below(2)));
+            (cpu.r[1], cpu.r[2], cpu.r[7]) = (x, y, m.0.as_ptr() as u64);
+            c.run(i, &mut cpu);
+            let want = model(before[d], b, before[0], imm);
+            // Behind a return, only XMM0 to 3 count (see `lanes`), so what the scalar ones keep above can be missing.
+            let float = |v: [u8; 16]| { let mut v = f32s(v).map(|x| if x.is_nan() { u32::MAX } else { x.to_bits() }); if d > 3 && op.len() == 1 { v[1..].fill(0) } v };
+            let same = match kind {
+                In::Floats => float(cpu.xmm[d]) == float(want),
+                In::Doubles => cpu.xmm[d] == want || (0..2).all(|k| f64s(cpu.xmm[d])[k].is_nan() && f64s(want)[k].is_nan() || u64s(cpu.xmm[d])[k] == u64s(want)[k]),
+                _ => cpu.xmm[d] == want,
+            };
+            assert!(same, "{op:02x?} {imm:#x} xmm{d}, {s:?}: {:02x?} and {b:02x?} (xmm0 {:02x?}) gave {:02x?}, not {want:02x?}", before[d], before[0], cpu.xmm[d]);
+            for r in 0..16 { assert!(r == d || cpu.xmm[r] == before[r], "{op:02x?} changed xmm{r}") }
+            assert_eq!((cpu.r[3] & 1, cpu.r[8] & 1), ((x > y) as u64, ((x as i64) < y as i64) as u64), "{op:02x?}: flags");
+            if let Some(out) = &mut dump { for v in [[o as u8, imm, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], before[d], b, before[0], want] { out.extend(v) } }
+        }
+    }
+    if let (Some(out), Some(path)) = (dump, std::env::var_os("BG3_TEST_DUMP")) { std::fs::write(path, out).unwrap() }
+}
+
+/// What moves between bytes and general registers, and the control register for floats.
+#[test]
+fn bytes_in_and_out_of_vectors() {
+    let _g = LOCK.lock().unwrap();
+    let mut rnd = Values(0x0BAD_CAFE_1234_5677);
+    let mut code = vec![vec![0x66, 0x0F, 0xD7, 0xC1], vec![0x66, 0x44, 0x0F, 0xD7, 0xCB], vec![0x66, 0x45, 0x0F, 0xD7, 0xFA], // pmovmskb eax, xmm1; r9d, xmm3; r15d, xmm10
+        vec![0x0F, 0xAE, 0x17, 0x31, 0xC0, 0x0F, 0xAE, 0x5F, 0x04], // ldmxcsr [rdi]; xor eax, eax; stmxcsr [rdi + 4]
+        vec![0x0F, 0x50, 0xC1], vec![0x45, 0x0F, 0x50, 0xFA], vec![0x66, 0x0F, 0x50, 0xC1]]; // movmskps eax, xmm1; r15d, xmm10; movmskpd eax, xmm1
+    for i in 0..16u8 {
+        code.push(vec![0x66, 0x0F, 0x3A, 0x20, 0xC8, i]);       // pinsrb xmm1, eax, i
+        code.push(vec![0x66, 0x44, 0x0F, 0x3A, 0x20, 0x17, i]); // pinsrb xmm10, [rdi], i
+    }
+    let mut c = Code::new(&code);
+    for i in 0..code.len() {
+        for _ in 0..500 {
+            let mut s = cpu();
+            for r in 0..16 { s.xmm[r] = rnd.bytes(); s.r[r] = rnd.next(); }
+            let mut cell = [rnd.next(), rnd.next()];
+            let (xmm, r, old) = (s.xmm, s.r, cell);
+            s.r[7] = cell.as_mut_ptr() as u64;
+            c.run(i, &mut s);
+            let cell = unsafe { core::ptr::read_volatile(&cell) };
+            let mut want = xmm;
+            match i {
+                0..3 => {
+                    let (to, from) = [(0, 1), (9, 3), (15, 10)][i];
+                    assert_eq!(s.r[to], (0..16).map(|k| (xmm[from][k] as u64 >> 7) << k).sum::<u64>(), "{:02x?}", xmm[from]);
+                }
+                4..=6 => {
+                    let (to, from, width) = [(0, 1, 4), (15, 10, 4), (0, 1, 8)][i - 4];
+                    assert_eq!(s.r[to], (0..16 / width).map(|k| (xmm[from][k * width + width - 1] as u64 >> 7) << k).sum::<u64>(), "{:02x?}", xmm[from]);
+                }
+                3 => assert_eq!((cell[0], cell[1]), (old[0] as u32 as u64 | old[0] << 32, old[1])),
+                _ if i % 2 == 1 => want[1][(i - 7) / 2] = r[0] as u8,
+                _ => want[10][(i - 7) / 2] = old[0] as u8,
+            }
+            assert_eq!(s.xmm, want, "snippet {i}");
+        }
+    }
+}
+
+/// Flags that take a way of their own: `adc` and `sbb` after comparing floats, `mul`, and string instructions between
+/// a comparison and its use.
+#[test]
+fn flags_that_go_a_long_way() {
+    let _g = LOCK.lock().unwrap();
+    const FLOATS: [f32; 6] = [0.0, -0.0, 1.0, -2.0, f32::INFINITY, f32::NAN];
+    const INTS: [u64; 12] = [0, 1, 2, 0x7F, 0x80, 0xFF, 0x7FFF, 0xFFFF, 0x7FFF_FFFF, 0xFFFF_FFFF, 1 << 63, u64::MAX];
+    let mut bad = Vec::new();
+    // comiss xmm0, xmm1 (or ucomisd xmm2, xmm3); adc/sbb of rcx or [rdi] and rdx or a constant; the condition goes to r8.
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for double in [false, true] {
+        for sbb in [false, true] {
+            for bits in [8u32, 16, 32, 64] {
+                for imm in [None, Some(0u8), Some(0x7F), Some(0xFF)] {
+                    for memory in [false, true] {
+                        for cc in [None].into_iter().chain((0..16u8).filter(|c| c >> 1 != 5).map(Some)) {
+                            let mut b = if double { vec![0x66, 0x0F, 0x2E, 0xD3] } else { vec![0x0F, 0x2F, 0xC1] };
+                            b.extend(match bits { 16 => vec![0x66], 64 => vec![0x48], _ => vec![] });
+                            let (wide, digit, rm) = ((bits != 8) as u8, if sbb { 3u8 } else { 2 }, if memory { 7u8 } else { 0xC1 });
+                            match imm {
+                                None => b.extend([digit << 3 | wide, rm | 2 << 3]),
+                                Some(v) => b.extend([if bits == 8 { 0x80 } else { 0x83 }, rm | digit << 3, v]),
+                            }
+                            if let Some(cc) = cc { b.extend([0x41, 0x0F, 0x90 | cc, 0xC0]) }
+                            code.push(b);
+                            info.push((double, sbb, bits, imm, memory, cc));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    for (i, &(double, sbb, bits, imm, memory, cc)) in info.iter().enumerate() {
+        for (k, (&f, &g)) in FLOATS.iter().flat_map(|f| FLOATS.iter().map(move |g| (f, g))).enumerate() {
+            let (a, rdx) = (INTS[(i + k) % 12], INTS[(i / 7 + k * 5) % 12]);
+            let by = imm.map_or(rdx, |v| v as i8 as i64 as u64);
+            let carry = f < g || f.is_nan() || g.is_nan();
+            let m = u64::MAX >> (64 - bits);
+            let (x, y) = ((a & m) as u128, (by & m) as u128);
+            let (r, cf) = if sbb { ((a.wrapping_sub(by).wrapping_sub(carry as u64)) & m, x < y + carry as u128) } else { ((a.wrapping_add(by).wrapping_add(carry as u64)) & m, x + y + carry as u128 > m as u128) };
+            let top = |v: u64| v >> (bits - 1) & 1 == 1;
+            let of = if sbb { top(a) != top(by) && top(r) != top(a) } else { top(a) == top(by) && top(r) != top(a) };
+            let (zf, sf) = (r == 0, top(r));
+            let cond = cc.map(|cc| (cc & 1 == 1) != match cc >> 1 { 0 => of, 1 => cf, 2 => zf, 3 => cf || zf, 4 => sf, 6 => sf != of, _ => zf || sf != of });
+            let mut s = cpu();
+            let mut cell = [a, 0x5A5A];
+            (s.r[1], s.r[2], s.r[7], s.r[8]) = (a, rdx, cell.as_mut_ptr() as u64, 0xAA00);
+            if double { s.xmm[2] = bytes(&[f as f64, 9.0]); s.xmm[3] = bytes(&[g as f64, 8.0]); } else { s.xmm[0] = bytes(&[f; 4]); s.xmm[1] = bytes(&[g; 4]); }
+            c.run(i, &mut s);
+            let cell = unsafe { core::ptr::read_volatile(&cell) };
+            let merged = a & !m | r;
+            let (got, other) = if memory { (cell[0], s.r[1]) } else { (s.r[1], cell[0]) };
+            if got != if bits == 32 && !memory { r } else { merged } || other != a || s.r[8] != 0xAA00 | cond.unwrap_or(false) as u64 {
+                bad.push(format!("{:02x?}: {f} {g} {a:#x} {by:#x} gave {got:#x}", code[i]));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} wrong, first: {:#?}", bad.len(), &bad[..bad.len().min(8)]);
+
+    // mul of rax and rcx, or [rdi]; seto, setno, setb, setae; cmovo r9, r10
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for bits in [8u32, 16, 32, 64] {
+        for memory in [false, true] {
+            for cc in 0..4u8 {
+                let mut b = match bits { 16 => vec![0x66], 64 => vec![0x48], _ => vec![] };
+                b.extend([0xF6 | (bits != 8) as u8, if memory { 0x27 } else { 0xE1 }, 0x41, 0x0F, 0x90 | cc, 0xC0, 0x4D, 0x0F, 0x40, 0xCA]);
+                code.push(b);
+                info.push((bits, memory, cc));
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    for (i, &(bits, memory, cc)) in info.iter().enumerate() {
+        for a in INTS {
+            for b in INTS {
+                let mut cell = [b, 0];
+                let r = regs(&mut c, i, &[(0, a), (1, if memory { 0x77 } else { b }), (2, 0x1111_2222_3333_4444), (7, cell.as_mut_ptr() as u64), (8, 0xAA00), (9, 5), (10, 6)]);
+                let m = u64::MAX >> (64 - bits);
+                let p = (a & m) as u128 * (b & m) as u128;
+                let (low, high) = (p as u64 & m, (p >> bits) as u64 & m);
+                let (rax, rdx) = match bits {
+                    8 => (a & !0xFFFF | p as u64, 0x1111_2222_3333_4444),
+                    16 => (a & !m | low, 0x1111_2222_3333_0000 | high),
+                    _ => (low, high),
+                };
+                let cond = (high != 0) != (cc & 1 == 1);
+                assert_eq!((r[0], r[2], r[8], r[9]), (rax, rdx, 0xAA00 | cond as u64, if high != 0 { 6 } else { 5 }), "{:02x?}: {a:#x} {b:#x}", code[i]);
+            }
+        }
+    }
+
+    // cmp rax, rdx (or ucomiss xmm0, xmm1); a string instruction; then the condition. rcx says how often with rep.
+    let strings: [(&[u8], usize, bool, bool); 10] = [ // width, copies?, rep?
+        (&[0xA4], 1, true, false), (&[0x66, 0xA5], 2, true, false), (&[0xA5], 4, true, false), (&[0x48, 0xA5], 8, true, false),
+        (&[0xAA], 1, false, false), (&[0x48, 0xAB], 8, false, false), (&[0xF3, 0xA4], 1, true, true), (&[0xF3, 0x48, 0xA5], 8, true, true),
+        (&[0xF3, 0xAB], 4, false, true), (&[0xF3, 0xA5], 4, true, true),
+    ];
+    let (mut code, mut info) = (Vec::new(), Vec::new());
+    for (o, (op, ..)) in strings.iter().enumerate() {
+        for float in [false, true] {
+            for cc in (0..16u8).filter(|c| c >> 1 != 5 && (!float || matches!(c >> 1, 1..=3))) {
+                let mut b = if float { vec![0x0F, 0x2E, 0xC1] } else { vec![0x48, 0x39, 0xD0] };
+                b.extend_from_slice(op);
+                b.extend([0x41, 0x0F, 0x90 | cc, 0xC0]);
+                code.push(b);
+                info.push((o, float, cc));
+            }
+        }
+    }
+    let mut c = Code::new(&code);
+    for (i, &(o, float, cc)) in info.iter().enumerate() {
+        let (_, width, copies, rep) = strings[o];
+        for (a, b) in INTS.iter().flat_map(|a| INTS.iter().map(move |b| (*a, *b))) {
+            for times in if rep { vec![0u64, 1, 3] } else { vec![7] } {
+                let mut from: [u8; 32] = core::array::from_fn(|k| k as u8 ^ 0xC3);
+                let mut to = [0x11u8; 32];
+                let (f, g) = (FLOATS[(a % 6) as usize], FLOATS[(b % 5) as usize]);
+                let mut s = cpu();
+                (s.xmm[0], s.xmm[1]) = (bytes(&[f; 4]), bytes(&[g; 4]));
+                (s.r[0], s.r[1], s.r[2], s.r[6], s.r[7], s.r[8]) = (a, times, b, from.as_mut_ptr() as u64, to.as_mut_ptr() as u64, 0xAA00);
+                s.xmm[15] = [7; 16];
+                let (rsi, rdi) = (s.r[6], s.r[7]);
+                c.run(i, &mut s);
+                let to = unsafe { core::ptr::read_volatile(&to) };
+                let n = width * if rep { times as usize } else { 1 };
+                let want: [u8; 32] = core::array::from_fn(|k| if k >= n { 0x11 } else if copies { from[k] } else { a.to_le_bytes()[k % width] });
+                let cond = if float {
+                    let (zf, cf) = (f == g || f.is_nan() || g.is_nan(), f < g || f.is_nan() || g.is_nan());
+                    (cc & 1 == 1) != match cc >> 1 { 1 => cf, 2 => zf, _ => cf || zf }
+                } else { model(7, cc, a, b, 64).1 };
+                let case = format!("{:02x?} {a:#x} {b:#x} {times}", code[i]);
+                assert_eq!(to, want, "{case}");
+                assert_eq!((s.r[6] - rsi, s.r[7] - rdi, s.r[1]), (if copies { n as u64 } else { 0 }, n as u64, if rep { 0 } else { times }), "{case}");
+                assert_eq!((s.r[8], s.r[0], s.xmm[15]), (0xAA00 | cond as u64, a, [7; 16]), "{case}");
             }
         }
     }
