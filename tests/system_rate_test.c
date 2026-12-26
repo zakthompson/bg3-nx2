@@ -4,9 +4,9 @@
 #include <assert.h>
 
 static int g_off;
-int bg3_ab_off(const char *name) { return !strcmp(name, "systems") && g_off; }
+int bg3_ab_off(const char *name) { return (!strcmp(name, "systems") && g_off & 1) || (!strcmp(name, "stream") && g_off & 2); }
 static uint64_t g_stack[64], g_world[0x400 / 8], g_queries[4 * 0x58 / 8], g_kinds[2 * 0x40 / 8], g_runs;
-static uint32_t g_kind[2][0x2a0 / 4], g_numbers[2], g_added[3 * 4], g_removed[3 * 4];
+static uint32_t g_kind[2][0x320 / 4], g_numbers[2], g_added[3 * 4], g_removed[3 * 4];
 static uint64_t g_at[SYSTEMS];
 
 // Calls it as the game does: the return address on the game's stack, too; it comes back in x16, with 0 in w17. All that the game wants to keep has to be the same afterwards.
@@ -42,7 +42,8 @@ int main(void) {
         memcpy(p, place[k].is, 16);
         // the rest: counts, takes back what the beginning put on both stacks, and returns
         const uint32_t end[SYSTEMS][3] = {{0xa8c13c8e /* ldp x14, x15, [x4], #16 */, 0xf8408485 /* ldr x5, [x4], #8 */, 0xd503201f},
-                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xa8c13083 /* ldp x3, x12, [x4], #16 */, 0xa8c1388d /* ldp x13, x14, [x4], #16 */, 0xa8c1148f /* ldp x15, x5, [x4], #16 */}};
+                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xa8c13083 /* ldp x3, x12, [x4], #16 */, 0xa8c1388d /* ldp x13, x14, [x4], #16 */, 0xa8c1148f /* ldp x15, x5, [x4], #16 */},
+                                          {0x9100a084, 0xd503201f, 0xd503201f}, {0xa8c13083, 0xa8c1388d, 0xa8c1148f}, {0xa8c13083, 0xa8c1388d, 0xa8c1148f}};
         const uint32_t back[] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xf8408490 /* ldr x16, [x4], #8 */, 0x52800011 /* mov w17, #0 */, 0xd65f03c0 /* ret */};
         memcpy(p + 0x10, count, 12), memcpy(p + 0x1c, end[k], 12), memcpy(p + 0x28, back, 16);
         g_at[k] = at + STEP * (uint64_t)(k + 1);
@@ -89,10 +90,28 @@ int main(void) {
     g_news[1][0].list = ALL, g_removed[2 * 4 + 3] = 0; // all of the entities, whatever the lists say
     for (int i = 0; i < 3; i++) assert(runs(1));
     assert(g_asked[1] == 8 && !runs(0) + !runs(0) + !runs(0) == 2); // this one has none
+    // What has been changed: a bit for each component, and which ones the query asks for
+    g_news[3][0] = (News){(uint64_t)(uintptr_t)g_numbers, CHANGED};
+    uint8_t *in = (uint8_t *)g_kinds + 0x40;
+    in[0x20] = 7, in[0x21] = 200, in[0x22] = 9, in[0x2b] = 1, in[0x2c] = 1, in[0x2d] = 2; // only the 200
+    uint64_t bits[4] = {1ull << 7 | 1ull << 9, 0, 0, 0};
+    memcpy((uint8_t *)g_kind[1] + CHANGED, bits, 32);
+    assert(runs(3) + runs(3) + runs(3) == 1);
+    bits[3] = 1ull << (200 - 192), memcpy((uint8_t *)g_kind[1] + CHANGED, bits, 32);
+    for (int i = 0; i < 3; i++) assert(runs(3));
+    g_kind[1][0x1ec / 4] = 0; // but nothing is left of that kind
+    assert(runs(3) + runs(3) + runs(3) == 1);
+    for (int k = 0; k < SYSTEMS; k++) g_calls[k] = 0;
+    for (int frame = 0; frame < 6; frame++) assert(runs(2) == (frame % 3 == 1) && runs(3) == (frame % 3 == 1) && runs(4) == (frame % 3 == 1) && runs(5) == (frame % 3 == 1)); // these together
+    g_kind[1][0x1ec / 4] = 5;
     g_off = 1, bg3_system_rate_frame();
     for (int i = 0; i < 4; i++) assert(runs(0) && runs(1)); // as the game does it
+    assert(runs(4) + runs(4) + runs(4) == 1);
+    g_off = 2, bg3_system_rate_frame();
+    for (int i = 0; i < 4; i++) assert(runs(3) && runs(4) && runs(5));
+    assert(runs(0) + runs(0) + runs(0) == 1);
     g_off = 0;
-    for (int i = 1; i < 300; i++) bg3_system_rate_frame();
+    for (int i = 2; i < 300; i++) bg3_system_rate_frame();
     assert(!g_calls[0] && !g_left[1] && !g_asked[1] && runs(0) + runs(0) + runs(0) == 1);
     puts("ok");
     return 0;

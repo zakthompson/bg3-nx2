@@ -20,7 +20,8 @@
 //                    system was on it, how long it worked, and how long it was ready before a thread took it
 //   the systems      with the most work, and those that waited longest for a thread
 //   the order        every 3000 frames, for tools that try out other orders: all systems as they begin on average, when they begin and end, their work,
-//                    G: only GameThread, A: may use anything, and the places in this list of those before it that use the same components
+//                    G: only GameThread, A: may use anything, the places in this list of those before it that use the same components, and
+//                    how often GameThread ran it
 //
 // "Waits": time in a system that went into the game's function that waits for a group of jobs and helps meanwhile. Systems that
 // ran in it as well don't count, other jobs do.
@@ -253,7 +254,7 @@ __attribute__((used)) void bg3_systems_ends(int what) {
 }
 
 // ---- Making sense of it, on the thread that shows the frames
-typedef struct { double work, waits, wait, way, way_work, begin, end; uint32_t times, on_way; } Sum; // wait: from ready to begun; begin, end: from the update's beginning; way: work and wait on the longest way
+typedef struct { double work, waits, wait, way, way_work, begin, end; uint32_t times, on_way, mine; } Sum; // wait: from ready to begun; begin, end: from the update's beginning; way: work and wait on the longest way; mine: how often on GameThread
 typedef struct { uint64_t begin, end, ready; double longest, work; uint32_t after, waits; int thread; } Run; // after: the one before it that ended last, + 1; longest: ms to its end if nobody waited
 static Sum *g_sums;
 static Run *g_runs;
@@ -311,6 +312,8 @@ static void look(const Frame *f) {
     if (ran < g_graph.n) g_cut++;
     qsort(g_order, ran, sizeof *g_order, by_begin);
     double longest = 0, work = 0, own = 0;
+    int mine = -1;
+    for (uint32_t i = 0; i < ran && mine < 0; i++) if (g_nodes[g_order[i]].own) mine = g_runs[g_order[i]].thread;
     for (uint32_t i = 0; i < ran; i++) { // in this order each comes after those before it in the graph
         const uint32_t k = g_order[i];
         Run *r = &g_runs[k];
@@ -318,7 +321,7 @@ static void look(const Frame *f) {
         if (r->ready > r->begin) r->ready = r->begin; // the one before it is only done when it has started the others
         r->longest += r->work, longest = r->longest > longest ? r->longest : longest;
         work += r->work, own += g_nodes[k].own ? r->work : 0;
-        s->times++, s->work += r->work, s->waits += r->waits / 1e6, s->wait += ms(r->ready, r->begin);
+        s->times++, s->mine += r->thread == mine, s->work += r->work, s->waits += r->waits / 1e6, s->wait += ms(r->ready, r->begin);
         s->begin += ms(f->update, r->begin), s->end += ms(f->update, r->end);
         for (uint32_t l = 0; l < g_nodes[k].links; l++) {
             Run *to = &g_runs[g_links[g_nodes[k].first + l]];
@@ -404,7 +407,7 @@ static void tell_order(void) {
         static char text[4000];
         int l = snprintf(text, sizeof text, "%u %s %s%s %.3f %.3f %.3f:", i, name((int)k), g_nodes[k].own ? "G" : "-", g_nodes[k].alone ? "A" : "-", s->begin / s->times, s->end / s->times, s->work / s->times);
         for (uint32_t b = 0; b < i && l < 3900; b++) if (g_after[k][order[b] / 64] >> order[b] % 64 & 1) l += snprintf(text + l, sizeof text - (size_t)l, " %u", b);
-        fprintf(stderr, "[order] %s\n", text);
+        fprintf(stderr, "[order] %s; on GameThread %.0f%%\n", text, 100.0 * s->mine / s->times);
     }
 }
 static void forget(void) {
