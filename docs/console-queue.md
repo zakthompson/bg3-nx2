@@ -311,6 +311,9 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Four savings that don't change the picture are on in every start now (`BG3_TREE_RATE=4`, `BG3_QUICK_BOXES=1`, `BG3_SHADOW_PARTS=5`, `BG3_QUICK_BIND=1`; `main.c`). Nautiloid, held at 30, docked (log 80): 33.3 ms
   throughout, standing and walking, one frame of 59 ms. With the camera against the wall near X 31, Y -422 the picture is almost black; it is the same with the savings off (log 81, start 4, in turns). In those turns 1.1% of the frames took over 35 ms with the savings and 3.2% without. Whether
   the game should cut the wall away there isn't known.
+- Times of the game's systems (log 82, start 15; one run): the main thread's part of the update is 15.8 ms per frame standing and 20.9 walking. On the longest way through it, standing and walking: waiting
+  for cloth 1.07 and 2.41, `CharacterManager` 1.19 and 1.80, the interface 1.22 and 1.36, `VisualStream` 0.83 and 0.86, `Transform` 0.60 and 0.78, `Timeline` 0.59 and 0.63, crowds 0.30 and 0.49. Changes
+  handed out after the update: 0.76 and 1.53. The server's thread goes from 9.0 to 15.8 meanwhile. So walking costs more nearly everywhere, and cloth most.
 - **Nearly all functions translated the direct way** (log 77, commit ef99de4): standing 29.0 ms against 31.3 in log 76 without the cloth change, which are otherwise the same
   settings but another run, so the gain of 2.3 ms may be off by about 1. Start 14 has the older translation for a second comparison. Walking 38.6 ms against 40.2 (log 76, half of the time with less cloth)
   and 43.0 (log 75); the ways differ.
