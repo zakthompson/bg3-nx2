@@ -16,8 +16,8 @@
 // isn't true (nor when it isn't a number), don't hold up the others of their sixteen. Some of the game's lists have
 // many of them, all alike, where nothing is: so the first of a list is tested the game's way, once, and all that are the same to
 // the bit get what came out for it. Different ones are tested the game's way with the three beside them. BG3_AB=odd:<seconds>
-// tests all sixteen the game's way in turns if there is an odd one. So are all boxes if a plane is infinite (none in Act 3) or
-// if there are fewer than sixteen.
+// tests all sixteen the game's way in turns if there is an odd one, and all boxes of a view with more than 16 planes. So are all
+// boxes if a plane is infinite (none in Act 3) or if there are fewer than sixteen.
 //
 // The game has this as a function (BOXES) and once more in the middle of another (LISTS). Both have checks of ours at the start
 // that do the work and go on behind it.
@@ -35,7 +35,7 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
-enum { HEADER = 64, MOST_PLANES = 16 };
+enum { HEADER = 64, MOST_PLANES = 64 };
 static const uint64_t BOXES = 0x1428b40d0; // (rdi: the arrays, rsi: a word for each box, ~0 if it is out, rdx, rcx: the planes)
 static const uint64_t LISTS = 0x1428ac670; // what fills a view's lists
 static const uint64_t FIRST = 0x1424e887f; // behind its call in the job that nearly everything in the drawing waits for
@@ -105,7 +105,8 @@ static uint32x4_t too_small(const Boxes *b, uint32_t i, float32x4_t near, float3
 // ---- The quick way
 static int g_odd_off;
 static inline uint32x4_t beyond(float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t d) { return vclezq_f32(vaddq_f32(vaddq_f32(z, d), vaddq_f32(y, x))); }
-static uint32_t g_told;
+static uint32_t g_told, g_most; // the most planes a view had
+static uint64_t g_why[4]; // boxes tested the game's way: few, a view's planes, odd ones; and those of views with more than 16 planes
 static uint32x4_t first_odd(const Boxes *b, uint32_t i, uint32x4_t is[6]) { // finds it from i on, and what comes out for it
     while (b->lo[0][i] <= b->hi[0][i] && b->lo[1][i] <= b->hi[1][i] && b->lo[2][i] <= b->hi[2][i]) i++;
     float four[6][4];
@@ -125,10 +126,11 @@ static uint64_t test(const Boxes *b) { // how many were tested the game's way | 
     uint8_t order[MOST_PLANES]; // the one that left out the last sixteen comes first
     const int planes = b->n_planes < 0 ? 0 : (int)(b->n_planes > MOST_PLANES ? 0 : b->n_planes);
     uint32_t slow = b->n_planes > MOST_PLANES;
-    uint64_t did = 0;
+    uint64_t did = 0, few = 0;
     int known = 0;
     uint32x4_t like[6], for_it = vdupq_n_u32(0); // an odd one, and what comes out for it
     const int odd_off = __atomic_load_n(&g_odd_off, __ATOMIC_RELAXED);
+    if (odd_off && b->n_planes > 16) slow = 1;
     for (int p = 0; p < planes; p++) {
         const float *n = b->planes + 16 * p;
         order[p] = (uint8_t)p;
@@ -186,13 +188,18 @@ static uint64_t test(const Boxes *b) { // how many were tested the game's way | 
                 }
         } else
         again:
-            for (int q = 0; q < fours; q++) out[q] = plain(b, i + 4 * (uint32_t)q), did += 4;
+            for (int q = 0; q < fours; q++) out[q] = plain(b, i + 4 * (uint32_t)q), did += 4, few += fours < 4 ? 4 : 0;
         if (b->sized && !(vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))))
             for (int q = 0; q < fours; q++)
                 if (!vminvq_u32(out[q])) out[q] = vorrq_u32(out[q], too_small(b, i + 4 * (uint32_t)q, near, least, half));
         for (int q = 0; q < fours; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
     out_of_it:;
     }
+    if (b->n_planes > (int64_t)__atomic_load_n(&g_most, __ATOMIC_RELAXED)) __atomic_store_n(&g_most, (uint32_t)b->n_planes, __ATOMIC_RELAXED);
+    const uint64_t plainly = (uint32_t)did - few;
+    if (few) __atomic_fetch_add(&g_why[0], few, __ATOMIC_RELAXED);
+    if (plainly) __atomic_fetch_add(&g_why[slow ? 1 : 2], plainly, __ATOMIC_RELAXED);
+    if (b->n_planes > 16) __atomic_fetch_add(&g_why[3], n, __ATOMIC_RELAXED);
     return did;
 }
 
@@ -408,6 +415,9 @@ void bg3_quick_boxes_frame(void) {
             calls / 300.0, boxes, ms, in_lists / 300.0, more, ms_in_lists, TAKE(ns_first) / 300e6, plainly / 300.0, spared / 300.0);
     if (g_way == 2) fprintf(stderr, "; %.0f out; %u came out differently", out, __atomic_load_n(&g_did.wrong, __ATOMIC_RELAXED));
     fprintf(stderr, "\n"), off = 0;
+    double why[4];
+    for (int i = 0; i < 4; i++) why[i] = (double)__atomic_exchange_n(&g_why[i], 0, __ATOMIC_RELAXED) / 300.0;
+    fprintf(stderr, "[boxes] the game's way: %.0f as there were few, %.0f for the planes, %.0f odd ones; %.0f boxes for views with more than 16 planes, at most %u\n", why[0], why[1], why[2], why[3], __atomic_load_n(&g_most, __ATOMIC_RELAXED));
     if (g_way != 2) return;
 #define EACH(what) (double)__atomic_exchange_n(&g_around.what, 0, __ATOMIC_RELAXED) / 300.0
     for (int w = 0; w < 2; w++) {

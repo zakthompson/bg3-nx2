@@ -335,7 +335,9 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Odd boxes the old and the new way in turns (log 101): no gain, 29.30 against 29.53 ms, and still 25,000 boxes the slow way. So single odd boxes aren't
   the reason; probably whole calls went there because of a plane that is infinite or not the same for all four boxes. That was wrong, too:
   log 102 met no such plane, and no gain (so that change is out again). What is left: lists in which nearly every four boxes have an odd one, places where
-  nothing is. The first odd box of a list is now tested once, and all that are the same to the bit get its result (log 103). The Mac counted in Act 3: one box around each sixteen would decide 4452 of 8701 groups per frame, one around
+  nothing is. The first odd box of a list is now tested once, and all that are the same to the bit get its result (log 103).
+  No gain either: only 100 boxes per frame were like that. The one way there that no log had covered: views with more than 16 planes. Up to 64 now go the fast
+  way, and the log says for each reason how many boxes went the slow way (log 104). In `1424e8540` the tests within the lists take 0.5 ms (log 103). The Mac counted in Act 3: one box around each sixteen would decide 4452 of 8701 groups per frame, one around
   each 64 only 782 of 2109; per frame about 4 of 355 arrays change, but with 21,000 of 141,000 boxes in them.
 - **The stuck quitting (logs 96, 97, 99) came from the test script.** Pictures from log 101: the first press on "Quit Game" got lost, the second opened the
   question, the third answered it, and the game quit. The script used to press twice only. It now looks what is on the screen after each press.

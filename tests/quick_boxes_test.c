@@ -38,7 +38,7 @@ static uint32_t expected(const Boxes *b, uint32_t i) {
 }
 
 enum { MANY = 200, AT_BOXES = 0x40, AT_LISTS = 0x4000, SIZE = 0x8000 };
-static _Alignas(16) float g_lo[3][MANY + 16], g_hi[3][MANY + 16], g_radius[MANY + 16], g_planes[16 * 20];
+static _Alignas(16) float g_lo[3][MANY + 16], g_hi[3][MANY + 16], g_radius[MANY + 16], g_planes[16 * 70];
 static int8_t g_any[MANY + 16];
 static _Alignas(16) uint32_t g_got[MANY + 16];
 static uint32_t g_random = 1;
@@ -52,6 +52,7 @@ static Boxes some(int odds) {
     Boxes b = {.planes = g_planes, .n_planes = rnd() % 8, .out = g_got, .n = rnd() % MANY, .sized = rnd() % 2, .any_size = g_any, .radius = g_radius,
                .eye = {number(100), number(100), number(100)}, .scale = (rnd() % 100) / 1000.f, .reach = 1 + rnd() % 100};
     if (rnd() % 50 == 0) b.n_planes = 15 + rnd() % 4;
+    if (rnd() % 50 == 0) b.n_planes = 17 + rnd() % 50;
     for (int64_t p = 0; p < b.n_planes; p++) {
         for (int k = 0; k < 4; k++) {
             const float is = odds && rnd() % 40 == 0 ? odd() : k == 3 ? 40 + number(60) : rnd() % 8 ? number(1) : 0;
