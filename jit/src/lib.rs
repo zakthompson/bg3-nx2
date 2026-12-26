@@ -1680,11 +1680,11 @@ mod opt_tests {
         let leaf_off = 0x1000usize;
         code[leaf_off..leaf_off + 5].copy_from_slice(&[0x48, 0x83, 0xC0, 0x0B, 0xC3]);
 
-        // +0x1100: Cranelift-forced callee (uses DPPS which falls back to Cranelift!):
-        //   dpps xmm0, xmm1, 0xF1 (66 0F 3A 40 C1 F1); add rax, 22; ret
+        // +0x1100: Cranelift-forced callee (uses DPPD which falls back to Cranelift!):
+        //   dppd xmm0, xmm1, 0x31 (66 0F 3A 41 C1 31); add rax, 22; ret
         let crane_off = 0x1100usize;
         code[crane_off..crane_off + 11].copy_from_slice(&[
-            0x66, 0x0F, 0x3A, 0x40, 0xC1, 0xF1,
+            0x66, 0x0F, 0x3A, 0x41, 0xC1, 0x31,
             0x48, 0x83, 0xC0, 0x16,
             0xC3,
         ]);
@@ -1698,7 +1698,7 @@ mod opt_tests {
 
         // +0x1300: Dynarec caller calling:
         //   call leaf (+11)
-        //   call crane (+22, xmm0[0] = dot(xmm0, xmm1))
+        //   call crane (+22, xmm0[0] = dot(xmm0, xmm1), as doubles)
         //   call tail (+33+11 = +44)
         //   call r12 (direct C host shim: +1000)
         //   rep movsb (copies 8 bytes from [rsi] -> [rdi])
@@ -1730,7 +1730,7 @@ mod opt_tests {
             Some(&pe),
             &decoder::decode_function(&pe, base + crane_off as u64, 0).unwrap(),
             false
-        ).unwrap().is_none(), "dpps callee must fall back to Cranelift");
+        ).unwrap().is_none(), "dppd callee must fall back to Cranelift");
 
         unsafe {
             w64_jit_init(base, code.as_ptr(), code.len(), ptr::null());
@@ -1751,16 +1751,16 @@ mod opt_tests {
             cpu.r[6] = src_buf.as_ptr() as u64;
             cpu.r[7] = dst_buf.as_mut_ptr() as u64;
             cpu.r[12] = 0xE5E3_1000;
-            for i in 0..4 {
-                cpu.xmm[0][i*4..i*4+4].copy_from_slice(&((i + 1) as f32).to_le_bytes());
-                cpu.xmm[1][i*4..i*4+4].copy_from_slice(&(2.0f32).to_le_bytes());
+            for i in 0..2 {
+                cpu.xmm[0][i*8..i*8+8].copy_from_slice(&((i + 1) as f64).to_le_bytes());
+                cpu.xmm[1][i*8..i*8+8].copy_from_slice(&(2.0f64).to_le_bytes());
             }
             cpu.call_limit = 64;
             let rc = unsafe { w64_jit_call(&mut cpu, base + caller_off as u64) };
             assert_eq!(rc, SE_OK, "run={run} failed");
             assert_eq!(cpu.r[0], 5 + 11 + 22 + 33 + 11 + 1000, "run={run} rax sum");
-            let dot = f32::from_le_bytes(cpu.xmm[0][0..4].try_into().unwrap());
-            assert_eq!(dot, 20.0, "run={run} dpps across Dynarec<->Cranelift");
+            let dot = f64::from_le_bytes(cpu.xmm[0][0..8].try_into().unwrap());
+            assert_eq!(dot, 6.0, "run={run} dppd across Dynarec<->Cranelift");
             assert_eq!(&dst_buf, b"BG3ROCKS", "run={run} rep movsb");
             assert_eq!(cpu.rip, 0xDEAD_C0DE_0000_0002);
         }

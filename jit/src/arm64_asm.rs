@@ -999,5 +999,49 @@ impl Arm64Asm {
     #[inline] pub fn sqxtun_4h(&mut self, vd: u32, vn: u32) { self.emit(0x2E61_2800 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn sqxtun2_8h(&mut self, vd: u32, vn: u32) { self.emit(0x6E61_2800 | ((vn & 31) << 5) | (vd & 31)); }
     #[inline] pub fn sqxtn_4h(&mut self, vd: u32, vn: u32) { self.emit(0x0E61_4800 | ((vn & 31) << 5) | (vd & 31)); }
+    // Any lane size: `sz` is 0 for bytes, 1 for 16 bits, 2 for 32, 3 for 64.
+    #[inline] fn v3(&mut self, op: u32, sz: u32, vd: u32, vn: u32, vm: u32) { self.emit(op | ((sz & 3) << 22) | ((vm & 31) << 16) | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn smin_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_6C00, sz, vd, vn, vm); }
+    #[inline] pub fn smax_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_6400, sz, vd, vn, vm); }
+    #[inline] pub fn umin_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_6C00, sz, vd, vn, vm); }
+    #[inline] pub fn umax_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_6400, sz, vd, vn, vm); }
+    #[inline] pub fn sqadd_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_0C00, sz, vd, vn, vm); }
+    #[inline] pub fn uqadd_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_0C00, sz, vd, vn, vm); }
+    #[inline] pub fn sqsub_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_2C00, sz, vd, vn, vm); }
+    #[inline] pub fn uqsub_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_2C00, sz, vd, vn, vm); }
+    #[inline] pub fn mul_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_9C00, sz, vd, vn, vm); }
+    #[inline] pub fn addp_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_BC00, sz, vd, vn, vm); }
+    #[inline] pub fn uabd_16b(&mut self, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_7400, 0, vd, vn, vm); }
+    #[inline] pub fn uzp1_8h(&mut self, vd: u32, vn: u32, vm: u32) { self.v3(0x4E00_1800, 1, vd, vn, vm); }
+    #[inline] pub fn uzp2_8h(&mut self, vd: u32, vn: u32, vm: u32) { self.v3(0x4E00_5800, 1, vd, vn, vm); }
+    /// 16 x 16 to 32 bits, of the lower or the upper four lanes.
+    #[inline] pub fn mull_4s(&mut self, unsigned: bool, upper: bool, vd: u32, vn: u32, vm: u32) { self.v3(0x0E20_C000 | (unsigned as u32) << 29 | (upper as u32) << 30, 1, vd, vn, vm); }
+    /// Shifts by the signed lowest byte of each lane of `vm`: to the left, or to the right if negative.
+    #[inline] pub fn sshl_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x4E20_4400, sz, vd, vn, vm); }
+    #[inline] pub fn ushl_v(&mut self, sz: u32, vd: u32, vn: u32, vm: u32) { self.v3(0x6E20_4400, sz, vd, vn, vm); }
+    #[inline] pub fn neg_v(&mut self, sz: u32, vd: u32, vn: u32) { self.v3(0x6E20_B800, sz, vd, vn, 0); }
+    #[inline] pub fn abs_v(&mut self, sz: u32, vd: u32, vn: u32) { self.v3(0x4E20_B800, sz, vd, vn, 0); }
+    /// Adds neighbouring lanes of size `sz` into lanes twice as wide.
+    #[inline] pub fn uaddlp_v(&mut self, sz: u32, vd: u32, vn: u32) { self.v3(0x6E20_2800, sz, vd, vn, 0); }
+    /// Narrows to lanes of size `sz`, with saturation: into the lower half (the upper becomes 0), or into the upper half.
+    #[inline] pub fn sqxtn_v(&mut self, sz: u32, upper: bool, vd: u32, vn: u32) { self.v3(0x0E21_4800 | (upper as u32) << 30, sz, vd, vn, 1); }
+    #[inline] pub fn sqxtun_v(&mut self, sz: u32, upper: bool, vd: u32, vn: u32) { self.v3(0x2E21_2800 | (upper as u32) << 30, sz, vd, vn, 1); }
+    #[inline] pub fn uqxtn_2s(&mut self, vd: u32, vn: u32) { self.v3(0x2E21_4800, 2, vd, vn, 1); }
+    #[inline] pub fn xtn_2s(&mut self, vd: u32, vn: u32) { self.v3(0x0E21_2800, 2, vd, vn, 1); }
+    #[inline] pub fn uminv_4s(&mut self, vd: u32, vn: u32) { self.emit(0x6EB1_A800 | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn rev32_8h(&mut self, vd: u32, vn: u32) { self.emit(0x6E60_0800 | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn dup_8h_elem0(&mut self, vd: u32, vn: u32) { self.emit(0x4E02_0400 | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn ins_b_gpr(&mut self, vd: u32, idx: u32, rn: u32) { self.emit(0x4E00_1C00 | ((idx & 15) << 1 | 1) << 16 | ((rn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn usra_v_imm(&mut self, immh_immb: u32, vd: u32, vn: u32) { self.emit(0x6F00_1400 | ((immh_immb & 0x7f) << 16) | ((vn & 31) << 5) | (vd & 31)); }
+    /// `imm` in all four 32-bit lanes. 0 gives a register that depends on nothing.
+    #[inline] pub fn movi_4s(&mut self, vd: u32, imm: u8) { self.emit(0x4F00_0400 | ((imm as u32 >> 5) << 16) | ((imm as u32 & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn fmov_one_s(&mut self, vd: u32) { self.emit(0x1E2E_1000 | (vd & 31)); }
+    #[inline] pub fn faddp_s(&mut self, vd: u32, vn: u32) { self.emit(0x7E30_D800 | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn scvtf_2d(&mut self, vd: u32, vn: u32) { self.emit(0x4E61_D800 | ((vn & 31) << 5) | (vd & 31)); }
+    #[inline] pub fn fcvtzs_2d(&mut self, vd: u32, vn: u32) { self.emit(0x4EE1_B800 | ((vn & 31) << 5) | (vd & 31)); }
+    /// Rounds both doubles: `mode` as in x86's constant, 0 to the nearest even one, 1 down, 2 up, 3 to zero.
+    #[inline] pub fn frint_2d(&mut self, mode: u32, vd: u32, vn: u32) { self.emit([0x4E61_8800, 0x4E61_9800, 0x4EE1_8800, 0x4EE1_9800][mode as usize & 3] | ((vn & 31) << 5) | (vd & 31)); }
+    /// `if cond { flags of 0 + 0 } else { nzcv }`.
+    #[inline] pub fn ccmn_zero(&mut self, nzcv: u32, cond: Cond) { self.emit(0x3A40_0800 | ((cond as u32) << 12) | (XZR << 5) | (nzcv & 15)); }
     #[inline] pub fn sqxtn2_8h(&mut self, vd: u32, vn: u32) { self.emit(0x4E61_4800 | ((vn & 31) << 5) | (vd & 31)); }
 }

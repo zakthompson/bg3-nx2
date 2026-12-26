@@ -159,7 +159,9 @@ void bg3_vk_room_print(void) {
     Object top[SHOWN];
     int nb = 0, nt = 0;
     uint64_t taken = 0, used = 0, images = 0, buffers = 0;
-    uint32_t blocks = 0;
+    uint32_t blocks = 0, many[5][2] = {0};
+    uint64_t much[5][2] = {0}; // images by size, and whether something is drawn into them
+    static const uint32_t least[5] = {4096, 2048, 1024, 512, 0};
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0; i < BLOCKS; i++) {
         const Block *b = &g_block[i];
@@ -171,6 +173,13 @@ void bg3_vk_room_print(void) {
         const Object *o = &g_object[i];
         if (o->object <= 1 || !o->memory) continue;
         *(o->image ? &images : &buffers) += o->size;
+        if (o->image) {
+            const uint32_t side = o->w > o->h ? o->w : o->h;
+            const int drawn = (o->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT)) != 0;
+            int c = 0;
+            while (side < least[c]) c++;
+            many[c][drawn]++, much[c][drawn] += o->size;
+        }
         if (!o->image || (nt == SHOWN && o->size <= top[nt - 1].size)) continue;
         int k = nt < SHOWN ? nt++ : nt - 1;
         for (; k && top[k - 1].size < o->size; k--) top[k] = top[k - 1];
@@ -180,6 +189,8 @@ void bg3_vk_room_print(void) {
     qsort(big, (size_t)nb, sizeof *big, larger_block);
     fprintf(stderr, "[room] %u blocks, %llu MiB; bound: images %llu MiB, buffers %llu MiB; nothing in %lld MiB\n", blocks, (unsigned long long)taken >> 20,
             (unsigned long long)images >> 20, (unsigned long long)buffers >> 20, ((long long)taken - (long long)used) >> 20);
+    for (int c = 0; c < 5; c++) fprintf(stderr, "[room]   images from %u pixels on: %u textures of %llu MiB, %u drawn into of %llu MiB\n", least[c], many[c][0], (unsigned long long)much[c][0] >> 20,
+                                        many[c][1], (unsigned long long)much[c][1] >> 20);
     for (int i = 0; i < nb; i++) fprintf(stderr, "[room]   block %.1f MiB of type %u: %.1f MiB bound, %u objects\n", (double)big[i].size / 1048576, big[i].type, (double)big[i].bound / 1048576, big[i].objects);
     for (int i = 0; i < nt; i++) fprintf(stderr, "[room]   image %.1f MiB: %ux%ux%u, %u mips, %u layers, format %d, usage 0x%x\n", (double)top[i].size / 1048576, top[i].w, top[i].h, top[i].d, top[i].mips, top[i].layers, top[i].format, top[i].usage);
 }

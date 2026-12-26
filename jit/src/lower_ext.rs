@@ -961,13 +961,11 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let a = self.load_xmm_f32x4(ins, 0);
                 let b = self.load_xmm_f32x4(ins, 1);
                 let zero = self.b.ins().f32const(0.0);
-                let mut sum = zero;
-                for i in 0..4 {
-                    if (imm & (1 << (4 + i))) != 0 {
-                        let p = self.b.ins().fmul(a[i], b[i]);
-                        sum = self.b.ins().fadd(sum, p);
-                    }
-                }
+                // x86 adds in pairs, which rounds differently from adding one after the other.
+                let p: Vec<_> = (0..4).map(|i| if imm & (1 << (4 + i)) != 0 { self.b.ins().fmul(a[i], b[i]) } else { zero }).collect();
+                let low = self.b.ins().fadd(p[0], p[1]);
+                let high = self.b.ins().fadd(p[2], p[3]);
+                let sum = self.b.ins().fadd(low, high);
                 for i in 0..4 {
                     let out = if (imm & (1 << i)) != 0 { sum } else { zero };
                     self.b.ins().store(mf, out, self.cpu, d_off + (i as i32) * 4);

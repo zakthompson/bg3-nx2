@@ -30,6 +30,7 @@ use crate::arm64_asm::{Arm64Asm, Cond, FP, LR, SP, XZR};
 use crate::cpu::*;
 use crate::decoder::{DecodedFunction, MappedPe};
 const OFF_SWITCH_CASE: u32 = core::mem::offset_of!(crate::cpu::SeCpu, switch_case) as u32;
+const OFF_MXCSR: u32 = core::mem::offset_of!(crate::cpu::SeCpu, mxcsr) as u32;
 use crate::lanes;
 use crate::lower::{compute_live_flags_detailed, gpr_info, xmm_index, CompiledCode};
 use crate::memory::{
@@ -37,7 +38,7 @@ use crate::memory::{
 };
 use crate::lower::se_jit_idiv;
 use iced_x86::{
-    ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory,
+    Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory,
     Mnemonic, OpKind, Register, RflagsBits,
 };
 use std::collections::HashMap;
@@ -146,6 +147,9 @@ enum FlagMode {
     SubInverted, // ARM64 C == !x86 CF
     FloatCmp,    // ARM64 FCMP NZCV directly
 }
+
+/// `movsd` that copies 4 bytes from [rsi] to [rdi], not the one for doubles.
+fn is_string_movsd(ins: &Instruction) -> bool { ins.code() == Code::Movsd_m32_m32 }
 
 #[inline]
 fn is_supported_mnemonic(ins: &Instruction) -> bool {
@@ -475,6 +479,49 @@ fn is_supported_mnemonic(ins: &Instruction) -> bool {
         | Mnemonic::Roundps
         | Mnemonic::Rcpps
         | Mnemonic::Rsqrtps
+        | Mnemonic::Rcpss
+        | Mnemonic::Rsqrtss
+        | Mnemonic::Dpps
+        | Mnemonic::Pminsb
+        | Mnemonic::Pminsw
+        | Mnemonic::Pminub
+        | Mnemonic::Pminuw
+        | Mnemonic::Pmaxsb
+        | Mnemonic::Pmaxsw
+        | Mnemonic::Pmaxub
+        | Mnemonic::Pmaxuw
+        | Mnemonic::Paddsb
+        | Mnemonic::Paddsw
+        | Mnemonic::Paddusb
+        | Mnemonic::Paddusw
+        | Mnemonic::Psubsb
+        | Mnemonic::Psubsw
+        | Mnemonic::Psubusb
+        | Mnemonic::Psubusw
+        | Mnemonic::Pmullw
+        | Mnemonic::Pmulhw
+        | Mnemonic::Pmulhuw
+        | Mnemonic::Pmaddwd
+        | Mnemonic::Packsswb
+        | Mnemonic::Packuswb
+        | Mnemonic::Pblendvb
+        | Mnemonic::Palignr
+        | Mnemonic::Pmovmskb
+        | Mnemonic::Phaddw
+        | Mnemonic::Phaddd
+        | Mnemonic::Phsubw
+        | Mnemonic::Phsubd
+        | Mnemonic::Pshufhw
+        | Mnemonic::Psadbw
+        | Mnemonic::Pinsrb
+        | Mnemonic::Pabsb
+        | Mnemonic::Pabsw
+        | Mnemonic::Phminposuw
+        | Mnemonic::Cvtdq2pd
+        | Mnemonic::Cvttpd2dq
+        | Mnemonic::Roundpd
+        | Mnemonic::Ldmxcsr
+        | Mnemonic::Stmxcsr
         | Mnemonic::Movsb
         | Mnemonic::Movsw
         | Mnemonic::Movsq
@@ -524,16 +571,6 @@ fn is_supported_mnemonic(ins: &Instruction) -> bool {
             ) {
                 return false;
             }
-            // Exclude non-immediate packed integer shifts (rare reg/mem count)
-            if matches!(
-                m,
-                Mnemonic::Psllw | Mnemonic::Psrlw | Mnemonic::Psraw
-                | Mnemonic::Pslld | Mnemonic::Psrld | Mnemonic::Psrad
-                | Mnemonic::Psllq | Mnemonic::Psrlq
-            ) && ins.op1_kind() != OpKind::Immediate8
-            {
-                return false;
-            }
             // Check shift/rotate: only support imm or CL (no weird encodings)
             if matches!(m, Mnemonic::Rol | Mnemonic::Ror) {
                 // Only accept if flags are dead after (checked below).
@@ -542,7 +579,7 @@ fn is_supported_mnemonic(ins: &Instruction) -> bool {
         }
         Mnemonic::Movsd => {
             // Both SSE MOVSD (2 ops) and string MOVSD (0 ops or mem-mem) supported!
-            if ins.op_count() == 2 && ins.op0_kind() == OpKind::Memory && ins.op1_kind() == OpKind::Memory {
+            if is_string_movsd(ins) {
                 true // string MOVSD -> rep_tramp
             } else {
                 // SSE MOVSD
@@ -578,10 +615,6 @@ fn step_flag_mode(ins: &Instruction, cur: FlagMode, live_after: u32) -> Result<F
     {
         return Err(());
     }
-    // ADC / SBB cannot read FloatCmp flags.
-    if matches!(m, Mnemonic::Adc | Mnemonic::Sbb) && cur == FlagMode::FloatCmp {
-        return Err(());
-    }
     // Conditional branches/set/cmov reading signed/overflow flags after FloatCmp are nonsensical.
     if cur == FlagMode::FloatCmp
         && (reads & (RflagsBits::SF | RflagsBits::OF)) != 0
@@ -589,16 +622,17 @@ fn step_flag_mode(ins: &Instruction, cur: FlagMode, live_after: u32) -> Result<F
         return Err(());
     }
 
-    // String ops don't preserve NZCV.
+    // The helper for string instructions doesn't preserve NZCV.
     if ins.has_rep_prefix() || ins.has_repe_prefix() || ins.has_repne_prefix()
         || matches!(
             m,
             Mnemonic::Movsb | Mnemonic::Movsw | Mnemonic::Movsq
             | Mnemonic::Stosb | Mnemonic::Stosw | Mnemonic::Stosd | Mnemonic::Stosq
         )
-        || (m == Mnemonic::Movsd && ins.op0_kind() == OpKind::Memory && ins.op1_kind() == OpKind::Memory)
+        || is_string_movsd(ins)
     {
-        return if live_after == 0 { Ok(FlagMode::Unknown) } else { Err(()) };
+        // With flags that are read later, `lower_insn` keeps them.
+        return Ok(if live_after == 0 { FlagMode::Unknown } else { cur });
     }
 
     match m {
@@ -738,6 +772,8 @@ fn step_flag_mode(ins: &Instruction, cur: FlagMode, live_after: u32) -> Result<F
                 Ok(FlagMode::SubInverted)
             }
         }
+        // CF and OF say whether the upper half is in use; x86 leaves the others undefined.
+        Mnemonic::Mul if live_after != 0 && live_after & !(RflagsBits::CF | RflagsBits::OF) == 0 => Ok(FlagMode::AddNormal),
         Mnemonic::Mul | Mnemonic::Imul | Mnemonic::Div | Mnemonic::Idiv => {
             if live_after == 0 {
                 Ok(FlagMode::Unknown)
@@ -779,17 +815,40 @@ fn analyze_dynarec(
     live_flags: &HashMap<u64, u32>,
     block_live_in: &HashMap<u64, u32>,
 ) -> Option<HashMap<u64, FlagMode>> {
+    analyze(decoded, live_flags, block_live_in, None)
+}
+
+/// Every reason why `decoded` can't be compiled here, for bg3-aot's BG3_AOT_WHY.
+pub fn why_not(decoded: &DecodedFunction) -> std::collections::BTreeSet<String> {
+    let mut why = Default::default();
+    let (live_flags, block_live_in) = compute_live_flags_detailed(decoded, 0, true);
+    analyze(decoded, &live_flags, &block_live_in, Some(&mut why));
+    why
+}
+
+fn analyze(
+    decoded: &DecodedFunction,
+    live_flags: &HashMap<u64, u32>,
+    block_live_in: &HashMap<u64, u32>,
+    mut why: Option<&mut std::collections::BTreeSet<String>>,
+) -> Option<HashMap<u64, FlagMode>> {
     // Entry must not have live-in flags.
     if block_live_in.get(&decoded.entry).copied().unwrap_or(0) != 0 {
-        FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
-        return None;
+        let Some(why) = why.as_mut() else {
+            FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        why.insert("flags at the entry".into());
     }
 
     // 1. Check every instruction's mnemonic/operand support.
     for ins in decoded.instructions.values() {
         if !is_supported_mnemonic(ins) {
-            record_fallback_mnemonic(ins.mnemonic());
-            return None;
+            let Some(why) = why.as_mut() else {
+                record_fallback_mnemonic(ins.mnemonic());
+                return None;
+            };
+            why.insert(format!("{:?} at {:x}", ins.code(), ins.ip()));
         }
     }
 
@@ -808,8 +867,11 @@ fn analyze_dynarec(
     // The jump through a table uses the host's flags, so its targets can't expect any. Neither can exception handlers.
     for &t in decoded.jump_tables.values().flat_map(|t| &t.targets).chain(&decoded.landing_pads) {
         if block_live_in.get(&t).copied().unwrap_or(0) != 0 {
-            FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
-            return None;
+            let Some(why) = why.as_mut() else {
+                FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
+                return None;
+            };
+            why.insert(format!("flags at a jump table's target or handler {t:x}"));
         }
         if start_set.contains(&t) {
             blk_in.insert(t, FlagMode::Unknown);
@@ -835,8 +897,16 @@ fn analyze_dynarec(
                 mode = match step_flag_mode(ins, mode, live_after) {
                     Ok(nm) => nm,
                     Err(()) => {
-                        FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
-                        return None;
+                        let Some(why) = why.as_mut() else {
+                            FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
+                            return None;
+                        };
+                        if !(mode == FlagMode::Unknown && ins.rflags_read() != 0) {
+                            why.insert(format!("flags of {:?} {mode:?} live {live_after:x} at {:x}", ins.code(), ins.ip()));
+                        } else {
+                            why.insert(format!("(unknown flags) {:?} at {:x}", ins.code(), ins.ip()));
+                        }
+                        FlagMode::Unknown
                     }
                 };
                 match ins.flow_control() {
@@ -881,8 +951,11 @@ fn analyze_dynarec(
                         if !cf_pf_live && both_int {
                             // Compatible (N, Z, V identical in AddNormal and SubInverted).
                         } else {
-                            FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
-                            return None;
+                            let Some(why) = why.as_mut() else {
+                                FALLBACK_REASON_FLAGS.fetch_add(1, Ordering::Relaxed);
+                                return None;
+                            };
+                            why.insert(format!("two kinds of flags {prev:?} {pushed:?} live {s_live_in:x} at {s:x}"));
                         }
                     }
                 } else {
@@ -1056,9 +1129,7 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
                         | Mnemonic::Int3
                         | Mnemonic::Pause
                 )
-                || (m == Mnemonic::Movsd
-                    && ins.op0_kind() == OpKind::Memory
-                    && ins.op1_kind() == OpKind::Memory)
+                || is_string_movsd(&ins)
             {
                 return None;
             }
@@ -1204,9 +1275,7 @@ impl<'a> DynarecCompiler<'a> {
                         | Mnemonic::Stosd
                         | Mnemonic::Stosq
                 )
-                || (ins.mnemonic() == Mnemonic::Movsd
-                    && ins.op0_kind() == OpKind::Memory
-                    && ins.op1_kind() == OpKind::Memory)
+                || is_string_movsd(ins)
             {
                 has_calls = true;
                 break;
@@ -2116,7 +2185,10 @@ impl<'a> DynarecCompiler<'a> {
         // SBCS expects C == !x86 CF (SubInverted).
         let want_inverted = is_sbb;
         let is_inverted = cur_mode == FlagMode::SubInverted;
-        if want_inverted != is_inverted {
+        if cur_mode == FlagMode::FloatCmp {
+            self.a.cset(false, T3, Cond::Lt); // CF: less, or NaN
+            if is_sbb { self.a.cmp_reg(false, XZR, T3); } else { self.a.cmp_imm(false, T3, 1); }
+        } else if want_inverted != is_inverted {
             // Flip bit 29 of NZCV!
             self.a.mrs_nzcv(T3);
             self.a.movz(true, T4, 0x2000, 16); // 1 << 29
@@ -3250,14 +3322,13 @@ impl<'a> DynarecCompiler<'a> {
             Mnemonic::Movmskps => {
                 let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
                 let src = xmm_index(ins.op1_register()).unwrap() as u32;
-                self.a.ushr_v_imm(64 - 31, VT0, src); // sign bit in each 32-bit lane (0 or 1)
-                self.a.mov_imm64(T0, 0x0000_0002_0000_0001);
-                self.a.mov_imm64(T1, 0x0000_0008_0000_0004);
-                self.a.ins_x_gpr(VT1, 0, T0);
-                self.a.ins_x_gpr(VT1, 1, T1);
-                self.a.mul_4s(VT0, VT0, VT1);
-                self.a.addv_4s(VT0, VT0);
-                self.a.umov_w(didx as u32, VT0, 0);
+                self.a.ushr_v_imm(64 - 31, VT0, src); // the top bit of each lane; then two together, then all four
+                self.a.usra_v_imm(128 - 31, VT0, VT0);
+                self.a.umov_w(T0, VT0, 0);
+                self.a.umov_w(T1, VT0, 2);
+                self.a.add_reg_lsl(false, didx as u32, T0, T1, 2);
+                // As long as the sequence before it: the engine's hooks know places in some of these functions by offset.
+                for _ in 0..5 { self.a.nop(); }
             }
             Mnemonic::Movmskpd => {
                 let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
@@ -3331,6 +3402,25 @@ impl<'a> DynarecCompiler<'a> {
                 let idx = (ins.immediate8() & 1) as u32;
                 let r = self.read_op_fast(ins, 1, 8, T0);
                 self.a.ins_x_gpr(dst, idx, r);
+            }
+            Mnemonic::Psllw | Mnemonic::Psrlw | Mnemonic::Psraw
+            | Mnemonic::Pslld | Mnemonic::Psrld | Mnemonic::Psrad
+            | Mnemonic::Psllq | Mnemonic::Psrlq if ins.op1_kind() != OpKind::Immediate8 => {
+                // One count for all lanes: the lower 64 bits of the operand. Anything too large counts as 64, which
+                // clears the lanes, or fills them with their sign.
+                let sz = match m {
+                    Mnemonic::Psllw | Mnemonic::Psrlw | Mnemonic::Psraw => 1,
+                    Mnemonic::Pslld | Mnemonic::Psrld | Mnemonic::Psrad => 2,
+                    _ => 3,
+                };
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let count = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.uqxtn_2s(VT1, count);
+                self.a.movi_4s(VT2, 64);
+                self.a.umin_4s(VT1, VT1, VT2);
+                match sz { 1 => self.a.dup_8h_elem0(VT1, VT1), 2 => self.a.dup_4s_elem(VT1, VT1, 0), _ => self.a.dup_2d_elem(VT1, VT1, 0) }
+                if !matches!(m, Mnemonic::Psllw | Mnemonic::Pslld | Mnemonic::Psllq) { self.a.neg_v(sz, VT1, VT1); }
+                if matches!(m, Mnemonic::Psraw | Mnemonic::Psrad) { self.a.sshl_v(sz, dst, dst, VT1); } else { self.a.ushl_v(sz, dst, dst, VT1); }
             }
             Mnemonic::Psllw | Mnemonic::Psrlw | Mnemonic::Psraw
             | Mnemonic::Pslld | Mnemonic::Psrld | Mnemonic::Psrad
@@ -3808,6 +3898,206 @@ impl<'a> DynarecCompiler<'a> {
                 let dw = if ins.op0_kind() == OpKind::Memory { 1 } else { op_byte_size(ins, 0) };
                 self.write_op_from(ins, 0, T0, dw);
             }
+
+            Mnemonic::Rcpss | Mnemonic::Rsqrtss => {
+                // As Rcpps: the exact value, where x86 has 12 bits.
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 4, VT0);
+                let to = self.scalar_target(dst, VT1, 4);
+                self.a.fmov_one_s(VT2);
+                let by = if m == Mnemonic::Rsqrtss { self.a.fsqrt_sc(false, VT0, src); VT0 } else { src };
+                self.a.fdiv_sc(false, to, VT2, by);
+                self.put_scalar(dst, to, 4);
+            }
+            Mnemonic::Dpps => {
+                // (p0 + p1) + (p2 + p3), where the products that the constant leaves out are +0.
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                let imm = ins.immediate8() as u32;
+                self.a.fmul_v(false, VT1, dst, rhs);
+                if imm != 0xFF && imm != 0xF1 { self.a.movi_4s(VT2, 0); }
+                for lane in (0..4).filter(|l| imm >> (4 + l) & 1 == 0) { self.a.ins_v_elem(VT1, lane, VT2, 0, 4); }
+                self.a.faddp_4s(VT1, VT1, VT1);
+                match imm & 15 {
+                    1 => self.a.faddp_s(dst, VT1), // clears the others
+                    15 => { self.a.faddp_s(VT1, VT1); self.a.dup_4s_elem(dst, VT1, 0); }
+                    to => {
+                        self.a.faddp_s(VT1, VT1);
+                        self.a.dup_4s_elem(dst, VT1, 0);
+                        for lane in (0..4).filter(|l| to >> l & 1 == 0) { self.a.ins_v_elem(dst, lane, VT2, 0, 4); }
+                    }
+                }
+            }
+            Mnemonic::Pminsb | Mnemonic::Pminsw | Mnemonic::Pminub | Mnemonic::Pminuw
+            | Mnemonic::Pmaxsb | Mnemonic::Pmaxsw | Mnemonic::Pmaxub | Mnemonic::Pmaxuw
+            | Mnemonic::Paddsb | Mnemonic::Paddsw | Mnemonic::Paddusb | Mnemonic::Paddusw
+            | Mnemonic::Psubsb | Mnemonic::Psubsw | Mnemonic::Psubusb | Mnemonic::Psubusw
+            | Mnemonic::Pmullw | Mnemonic::Phaddw | Mnemonic::Phaddd => {
+                let d = xmm_index(ins.op0_register()).unwrap() as u32;
+                let s = self.read_xmm_fast(ins, 1, 16, VT0);
+                match m {
+                    Mnemonic::Pminsb => self.a.smin_v(0, d, d, s),
+                    Mnemonic::Pminsw => self.a.smin_v(1, d, d, s),
+                    Mnemonic::Pminub => self.a.umin_v(0, d, d, s),
+                    Mnemonic::Pminuw => self.a.umin_v(1, d, d, s),
+                    Mnemonic::Pmaxsb => self.a.smax_v(0, d, d, s),
+                    Mnemonic::Pmaxsw => self.a.smax_v(1, d, d, s),
+                    Mnemonic::Pmaxub => self.a.umax_v(0, d, d, s),
+                    Mnemonic::Pmaxuw => self.a.umax_v(1, d, d, s),
+                    Mnemonic::Paddsb => self.a.sqadd_v(0, d, d, s),
+                    Mnemonic::Paddsw => self.a.sqadd_v(1, d, d, s),
+                    Mnemonic::Paddusb => self.a.uqadd_v(0, d, d, s),
+                    Mnemonic::Paddusw => self.a.uqadd_v(1, d, d, s),
+                    Mnemonic::Psubsb => self.a.sqsub_v(0, d, d, s),
+                    Mnemonic::Psubsw => self.a.sqsub_v(1, d, d, s),
+                    Mnemonic::Psubusb => self.a.uqsub_v(0, d, d, s),
+                    Mnemonic::Psubusw => self.a.uqsub_v(1, d, d, s),
+                    Mnemonic::Pmullw => self.a.mul_v(1, d, d, s),
+                    Mnemonic::Phaddw => self.a.addp_v(1, d, d, s),
+                    _ => self.a.addp_v(2, d, d, s),
+                }
+            }
+            Mnemonic::Phsubw | Mnemonic::Phsubd => {
+                let d = xmm_index(ins.op0_register()).unwrap() as u32;
+                let s = self.read_xmm_fast(ins, 1, 16, VT0);
+                if m == Mnemonic::Phsubw {
+                    self.a.uzp1_8h(VT1, d, s);
+                    self.a.uzp2_8h(VT2, d, s);
+                    self.a.sub_v(1, d, VT1, VT2);
+                } else {
+                    self.a.uzp1_4s(VT1, d, s);
+                    self.a.uzp2_4s(VT2, d, s);
+                    self.a.sub_v(2, d, VT1, VT2);
+                }
+            }
+            Mnemonic::Pabsb | Mnemonic::Pabsw => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.abs_v((m == Mnemonic::Pabsw) as u32, dst, src);
+            }
+            Mnemonic::Pmulhw | Mnemonic::Pmulhuw | Mnemonic::Pmaddwd => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                let unsigned = m == Mnemonic::Pmulhuw;
+                self.a.mull_4s(unsigned, false, VT1, dst, rhs);
+                self.a.mull_4s(unsigned, true, VT2, dst, rhs);
+                if m == Mnemonic::Pmaddwd { self.a.addp_v(2, dst, VT1, VT2); } else { self.a.uzp2_8h(dst, VT1, VT2); }
+            }
+            Mnemonic::Packsswb | Mnemonic::Packuswb => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                if m == Mnemonic::Packsswb {
+                    self.a.sqxtn_v(0, false, VT1, dst);
+                    self.a.sqxtn_v(0, true, VT1, rhs);
+                } else {
+                    self.a.sqxtun_v(0, false, VT1, dst);
+                    self.a.sqxtun_v(0, true, VT1, rhs);
+                }
+                self.a.mov_v(dst, VT1);
+            }
+            Mnemonic::Pblendvb => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.sshr_v_imm(16 - 7, VT1, 0); // the top bit of each byte of XMM0
+                self.a.bsl_v(VT1, rhs, dst);
+                self.a.mov_v(dst, VT1);
+            }
+            Mnemonic::Palignr => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                match ins.immediate8() as u32 {
+                    0 => self.a.mov_v(dst, rhs),
+                    by @ 1..16 => self.a.ext_16b(dst, rhs, dst, by),
+                    16 => {}
+                    by @ 17..32 => { self.a.movi_4s(VT1, 0); self.a.ext_16b(dst, dst, VT1, by - 16); }
+                    _ => self.a.movi_4s(dst, 0),
+                }
+            }
+            Mnemonic::Pmovmskb => {
+                // The top bits, moved together in pairs, fours and eights.
+                let (didx, _, _) = gpr_info(ins.op0_register()).unwrap();
+                let src = xmm_index(ins.op1_register()).unwrap() as u32;
+                self.a.ushr_v_imm(16 - 7, VT0, src);
+                self.a.usra_v_imm(32 - 7, VT0, VT0);
+                self.a.usra_v_imm(64 - 14, VT0, VT0);
+                self.a.usra_v_imm(128 - 28, VT0, VT0);
+                self.a.umov_b(T0, VT0, 0);
+                self.a.umov_b(T1, VT0, 8);
+                self.a.add_reg_lsl(false, didx as u32, T0, T1, 8);
+            }
+            Mnemonic::Pshufhw => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                let imm = ins.immediate8() as u32;
+                self.a.mov_v(VT1, src);
+                for lane in 0..4 {
+                    let from = (imm >> (2 * lane)) & 3;
+                    if from != lane { self.a.ins_v_elem(VT1, 4 + lane, src, 4 + from, 2); }
+                }
+                self.a.mov_v(dst, VT1);
+            }
+            Mnemonic::Psadbw => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let rhs = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.uabd_16b(VT1, dst, rhs);
+                self.a.uaddlp_v(0, VT1, VT1);
+                self.a.uaddlp_v(1, VT1, VT1);
+                self.a.uaddlp_v(2, dst, VT1);
+            }
+            Mnemonic::Pinsrb => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let w = if ins.op1_kind() == OpKind::Memory { 1 } else { 4 };
+                let r = self.read_op_fast(ins, 1, w, T0);
+                self.a.ins_b_gpr(dst, ins.immediate8() as u32 & 15, r);
+            }
+            Mnemonic::Phminposuw => {
+                // Each value above its position in 32 bits; the smallest of those is the first smallest value.
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.mov_imm64(T0, 0x0003_0002_0001_0000);
+                self.a.mov_imm64(T1, 0x0007_0006_0005_0004);
+                self.a.fmov_to_v(true, VT1, T0);
+                self.a.ins_x_gpr(VT1, 1, T1);
+                self.a.zip1_8h(VT2, VT1, src);
+                self.a.zip2_8h(VT1, VT1, src);
+                self.a.umin_4s(VT1, VT1, VT2);
+                self.a.uminv_4s(VT1, VT1); // clears the rest
+                self.a.rev32_8h(dst, VT1);
+            }
+            Mnemonic::Cvtdq2pd => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 8, VT0);
+                self.a.sxtl_2d(VT1, src);
+                self.a.scvtf_2d(dst, VT1);
+            }
+            Mnemonic::Cvttpd2dq => {
+                // Narrowing gives the smallest i32 to all below. x86 gives it to those above too, and to NaN.
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.mov_imm64(T0, 0x41E0_0000_0000_0000); // 2^31
+                self.a.dup_2d_gpr(VT1, T0);
+                self.a.fcmgt_2d(VT1, VT1, src);
+                self.a.xtn_2s(VT1, VT1);
+                self.a.fcvtzs_2d(VT2, src);
+                self.a.sqxtn_v(2, false, VT2, VT2);
+                self.a.movi_4s_top(VT3, 0x80);
+                self.a.bsl_v(VT1, VT2, VT3);
+                self.a.fmov_sc(true, dst, VT1); // clears the upper half
+            }
+            Mnemonic::Roundpd => {
+                let dst = xmm_index(ins.op0_register()).unwrap() as u32;
+                let src = self.read_xmm_fast(ins, 1, 16, VT0);
+                self.a.frint_2d(ins.immediate8() as u32 & 3, dst, src);
+            }
+            // As in `lower.rs`: the value is kept, but rounding doesn't follow it.
+            Mnemonic::Ldmxcsr => {
+                self.load_mem(ins, T0, 4);
+                self.a.str_uimm(T0, CPU_REG, OFF_MXCSR, 4);
+            }
+            Mnemonic::Stmxcsr => {
+                self.a.ldr_uimm(T0, CPU_REG, OFF_MXCSR, 4);
+                self.store_mem(ins, T0, 4);
+            }
             _ => unreachable!("unhandled SSE mnemonic {:?}", m),
         }
     }
@@ -3826,9 +4116,7 @@ impl<'a> DynarecCompiler<'a> {
         let m = ins.mnemonic();
 
         // String / REP instructions -> shared `rt.rep_tramp`!
-        let is_str_movsd = m == Mnemonic::Movsd
-            && ins.op0_kind() == OpKind::Memory
-            && ins.op1_kind() == OpKind::Memory;
+        let is_str_movsd = is_string_movsd(ins);
         if ins.has_rep_prefix()
             || ins.has_repe_prefix()
             || ins.has_repne_prefix()
@@ -3861,7 +4149,9 @@ impl<'a> DynarecCompiler<'a> {
             self.a.movz(false, T0, op_flags as u16, 0);
             self.a.movz(false, T1, sz as u16, 0);
             self.a.ldr_uimm(T5, RT_REG, OFF_REP_TRAMP, 8);
+            if live != 0 { self.a.mrs_nzcv(T2); } // neither the helper nor what it calls changes T2
             self.a.blr(T5);
+            if live != 0 { self.a.msr_nzcv(T2); }
             return false;
         }
 
@@ -4462,6 +4752,15 @@ impl<'a> DynarecCompiler<'a> {
                         self.a.bfi(true, RAX_REG, T2, 0, 16);
                     }
                     _ => unreachable!(),
+                }
+                if live != 0 {
+                    if w >= 4 {
+                        self.a.cmp_imm(w == 8, RDX_REG, 0);
+                    } else {
+                        if w == 1 { self.a.ubfx(false, T2, RAX_REG, 8, 8); }
+                        self.a.cmp_imm(false, T2, 0);
+                    }
+                    self.a.ccmn_zero(0b0011, Cond::Eq); // C and V if there is an upper half
                 }
             }
 
