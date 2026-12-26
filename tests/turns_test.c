@@ -3,6 +3,7 @@
 #include "../platform/os/os.h"
 #include "../runtime/src/turns.c"
 #include <assert.h>
+#include <unistd.h>
 
 volatile uint64_t bg3_played_from = 1;
 uint64_t g_bg3_moved;
@@ -204,5 +205,33 @@ int main(void) {
     strcpy(g_threads[0].name, "ServerWorker");
     frame(), bg3_turns_frame();
     assert(g_servers[0] > 0 && g_servers[0] == g_busy[0] && of(runs_of[2])->server);
+    // A whole frame with the last of a report, and only then.
+    fflush(stderr);
+    char path[] = "/tmp/turns_test.XXXXXX", line[256];
+    const int file = mkstemp(path), was = dup(2);
+    assert(file >= 0 && was >= 0 && dup2(file, 2) == 2);
+    forget(), g_lines = 1;
+    frame(), bg3_turns_frame();
+    assert(g_frames == 1);
+    g_frames = EVERY - 1;
+    frame(), bg3_turns_frame();
+    fflush(stderr), dup2(was, 2);
+    assert(!g_frames);
+    FILE *r = fopen(path, "r");
+    int heads = 0, jobs = 0, lasts = 0;
+    while (fgets(line, sizeof line, r)) {
+        double begin, end;
+        char who[16], ready[24], by[16];
+        unsigned long long run;
+        unsigned group;
+        int depth, queue;
+        if (!strncmp(line, "[line] frame", 12)) heads++;
+        else if (!strncmp(line, "[line]", 6)) {
+            assert(sscanf(line, "[line] %15s %lf %lf %23s %d %llx %x %d %15s", who, &begin, &end, ready, &depth, &run, &group, &queue, by) == 9 && end > begin && !strcmp(who, "ServerWorker"));
+            jobs++, lasts += run == LAST_JOB && end > 0;
+        }
+    }
+    fclose(r), unlink(path);
+    assert(heads == 1 && jobs >= 3 && lasts == 1);
     puts("ok");
 }

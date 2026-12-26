@@ -27,7 +27,7 @@ int main(void) {
     assert(!strcmp(getenv("BG3_QUICK_LOADS"), "1") && !strcmp(getenv("BG3_AB"), "first:3") && // the end of the longest line
             !strcmp(getenv("BG3_TILE_CACHE_MB"), "128") && !strcmp(getenv("BG3_CLOTH_RATE"), "6:2,15:4,25:10"));
     starts_use(&s[14]);
-    assert(!strcmp(getenv("BG3_TURNS"), "1") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
+    assert(!strcmp(getenv("BG3_TURNS"), "2") && !strcmp(getenv("BG3_SETTINGS"), "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"));
     starts_use(&s[2]);
     assert(!strcmp(getenv("BG3_ARGS"), "-continueGame") && !strcmp(getenv("BG3_FPS_CAP"), "30"));
 

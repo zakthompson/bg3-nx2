@@ -16,6 +16,10 @@
 //   who was last   which job was the last to end in the group that GameThread waits for
 //   the threads    how much each worked meanwhile, and how much of that for jobs of the game's server
 //
+// BG3_TURNS=2 also logs one whole frame per report, from the end of the drawing before it: a line for each job with its thread, when it
+// began, ended and was ready (- if not known), how deep in another job, its function, group and queue, and who added it.
+// tools/timeline.py draws it.
+//
 // Jobs are told apart by the address of their function. A job that waits for others does some of them itself meanwhile; that
 // counts for those. Jobs that are still running when a frame is shown aren't seen, nor those that a few rarer loops run.
 // Jobs that the game's systems start through each other don't say when they were ready.
@@ -340,6 +344,26 @@ static void look(const Frame *f) {
     }
     hold(g_last_seen, last_run);
 }
+static int g_lines; // 1: a whole frame with each report
+static void tell_lines(const Frame *f, uint64_t from) { // from: the end of the drawing before
+    const uint64_t a = f->signal, z = f->goes_on;
+    fprintf(stderr, "[line] frame from %.3f to %.3f, opens %.3f, last begins %.3f\n", -ms(from, a), ms(a, z), ms(a, f->opens), ms(a, f->last_begins));
+    for (uint32_t t = 0, threads = __atomic_load_n(&g_count, __ATOMIC_ACQUIRE); t < threads && t < THREADS; t++) {
+        const uint32_t n = __atomic_load_n(&g_threads[t].n, __ATOMIC_ACQUIRE);
+        for (uint32_t i = n; i && n - i < RING - 64; i--) {
+            const Job j = g_threads[t].done[(i - 1) % RING];
+            if (j.end <= from) break;
+            if (j.begin >= z || j.end - j.begin < 10000) continue;
+            char name[16], by[16], ready[24] = "-";
+            snprintf(name, sizeof name, "%s", g_threads[t].name), snprintf(by, sizeof by, "%s", j.by && *j.by ? j.by : "-");
+            for (char *c = name; *c; c++) if (*c == ' ') *c = '_';
+            for (char *c = by; *c; c++) if (*c == ' ') *c = '_';
+            if (j.ready) snprintf(ready, sizeof ready, "%.3f", ((double)j.ready - (double)a) / 1e6);
+            fprintf(stderr, "[line] %s %.3f %.3f %s %d %llx %x %d %s\n", name, ((double)j.begin - (double)a) / 1e6, ((double)j.end - (double)a) / 1e6, ready, j.depth,
+                    (unsigned long long)j.run, (unsigned)name_of(j.group), *(const volatile int *)(uintptr_t)(j.group + 0x264), by);
+        }
+    }
+}
 static void tell_holders(const char *what, const Holder *of) {
     char text[600];
     int n = snprintf(text, sizeof text, "[turns] %s", what);
@@ -395,7 +419,11 @@ void bg3_turns_frame(void) {
     static int first, settle;
     if (first != !bg3_hold_first_off()) first = !first, settle = 20, forget(); // the other way from now on
     if (settle && settle--) return;
+    static uint64_t last_end;
+    const uint32_t had = g_frames;
     look(&f);
+    if (g_lines && g_frames > had && g_frames == EVERY && last_end && f.signal > last_end && f.signal - last_end < 100000000) tell_lines(&f, last_end);
+    last_end = f.goes_on;
     if (g_frames >= EVERY) tell();
 }
 
@@ -422,6 +450,7 @@ int bg3_turns_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t co
     }
     bg3_turns_on[PLACES] = runs_at + at[WORKER_BEGINS] - place[WORKER_BEGINS].at + place[WORKER_BEGINS].other;
     bg3_turns_on[PLACES + 1] = runs_at + at[HELPER_BEGINS] - place[HELPER_BEGINS].at + place[HELPER_BEGINS].other;
+    g_lines = atoi(e) == 2;
     fprintf(stderr, "[turns] measures what runs while GameThread waits for the drawing\n");
     return 1;
 }
