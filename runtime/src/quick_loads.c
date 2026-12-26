@@ -7,6 +7,9 @@
 // [range([Exp & R & A]; amo; [Exp & W & L])]; po; [Exp & M]). A CASAL that doesn't store has a load that later ones stay behind.
 // MFENCE is DMB ISH.
 //
+// An unaligned address has a way of its own: DMB ISH, LDR, DMB ISH, B. The first waits for all stores before it, which x86 doesn't ask for here either.
+// Without it, and with DMB ISHLD behind, the load is kept in order as an LDAPR is. (One such load took 0.27 ms of the drawing threads' time per frame.)
+//
 //   BG3_QUICK_LOADS=1  each LDAR in the translated code becomes an LDAPR when it is loaded. Can't be done in turns: on the console the code
 //                      can't be written to later on.
 //   BG3_QUICK_LOADS=2  also, in functions of more than 4 KiB, plain loads and stores (LDR, STR) for those further than 1 KiB from a
@@ -21,6 +24,7 @@
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
 enum { HEADER = 64, LARGE = 4096 / 4, NEAR = 1024 / 4 };
+static const uint32_t DMB_ISH = 0xd5033bbf;
 static int is_constant(const uint8_t *constant, uint64_t i) { return constant[i / 8] >> (i % 8) & 1; }
 static int is_sync(uint32_t c) { return c == 0xd503203f /* yield, for PAUSE */ || (c & 0x3fe0fc00) == 0x08e0fc00 /* casal */; }
 
@@ -29,7 +33,7 @@ uint32_t bg3_quick_loads_code(const uint8_t *meta, uint32_t fns, uint8_t *code, 
     const int how = e ? atoi(e) : 0;
     if (how != 1 && how != 2) return 0;
     const uint64_t t0 = os_monotonic_ns(), n = code_size / 4;
-    uint32_t *w = (uint32_t *)(void *)code, changed = 0, plain = 0, left = 0;
+    uint32_t *w = (uint32_t *)(void *)code, changed = 0, plain = 0, left = 0, unaligned = 0;
     // Constants lie between the functions, behind the instructions that load them: one that looks like an instruction stays as it is.
     uint8_t *constant = calloc(1, n / 8 + 2);
     if (!constant) return 0;
@@ -58,8 +62,13 @@ uint32_t bg3_quick_loads_code(const uint8_t *meta, uint32_t fns, uint8_t *code, 
         if (is_constant(constant, i)) left++;
         else w[i] = (w[i] & 0xc00003ff) | 0x38bfc000, changed++;
     }
+    for (uint64_t i = 0; i + 3 < n; i++) {
+        if (w[i] != DMB_ISH || (w[i + 1] & 0x3ffffc00) != 0x39400000 /* ldr, +0 */ || w[i + 2] != DMB_ISH || w[i + 3] >> 26 != 5 /* b */) continue;
+        if (is_constant(constant, i) || is_constant(constant, i + 1) || is_constant(constant, i + 2) || is_constant(constant, i + 3)) continue;
+        w[i] = 0xd503201f /* nop */, w[i + 2] = 0xd50339bf /* dmb ishld */, unaligned++;
+    }
     free(constant);
-    fprintf(stderr, "[loads] %u ordered loads needn't wait for stores any more, %u loads and stores aren't ordered, %u constants look like one, %.0f ms\n", changed, plain, left,
+    fprintf(stderr, "[loads] %u ordered loads needn't wait for stores any more, nor %u for unaligned addresses, %u loads and stores aren't ordered, %u constants look like one, %.0f ms\n", changed, unaligned, plain, left,
             (double)(os_monotonic_ns() - t0) / 1e6);
-    return changed + plain;
+    return changed + plain + unaligned;
 }

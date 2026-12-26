@@ -40,5 +40,14 @@ int main(void) {
         if (at == SYNC || at == TO - 8 || at == TO - 4 || at == TO) assert(big[i] == was[i]); // others, and the constant
         else assert(big[i] == (inside ? load ? 0xf9400041 /* ldr x1, [x2] */ : 0x390000a3 /* strb w3, [x5] */ : load ? 0xf8bfc041 /* ldapr */ : was[i]));
     }
+
+    // Unaligned addresses: only the translator's own way, not a store's, not one without the jump, not a constant.
+    static const uint32_t ways[] = {0xd5033bbf, 0xf9400386 /* ldr x6, [x28] */, 0xd5033bbf, 0x14000003, 0xd5033bbf, 0xb9000386 /* str w6, [x28] */, 0xd5033bbf, 0x14000003,
+                                    0xd5033bbf, 0x79400386 /* ldrh */, 0xd5033bbf, 0xd65f03c0, 0xd5033bbf, 0xf9400786 /* ldr x6, [x28, #8] */, 0xd5033bbf, 0x14000003,
+                                    0x5800002a /* ldr x10, +4 */, 0xd5033bbf, 0xb9400386, 0xd5033bbf, 0x14000003, 0xd503201f};
+    uint32_t now[sizeof ways / 4];
+    memcpy(now, ways, sizeof ways), setenv("BG3_QUICK_LOADS", "1", 1);
+    assert(bg3_quick_loads_code(meta, 0, (uint8_t *)now, sizeof now) == 1);
+    assert(now[0] == 0xd503201f && now[1] == ways[1] && now[2] == 0xd50339bf && !memcmp(now + 3, ways + 3, sizeof ways - 12));
     puts("ok");
 }
