@@ -148,7 +148,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t frames, early, late, sooner, wrong, again, full; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 static void took(uint64_t from, uint64_t *all, uint64_t *most) {
     const uint64_t ns = os_monotonic_ns() - from;
@@ -164,9 +164,14 @@ static uint64_t g_opened_at, g_ended_at; // when the groups were opened and when
 static int g_taken;                   // the last job: 1 begun by itself, 2 by GameThread, 3 done by GameThread
 static __thread int t_last;           // GameThread runs it just now
 static uint64_t g_slower;             // ns
-static void slows(uint64_t run) {
+static void slows(uint64_t run) { // two at a time and never GameThread, so that there are threads left for the animations
     static const uint64_t reads[] = {0x142930ff0, 0x142884800, 0x1423aae30, 0x1423b0ab0, 0x142450da0, 0x142450db0};
-    for (int i = 0; bg3_played_from && i < (int)(sizeof reads / sizeof *reads); i++) if (run == reads[i]) os_sleep_ns(g_slower);
+    static int asleep;
+    int is = 0;
+    for (int i = 0; i < (int)(sizeof reads / sizeof *reads); i++) is |= run == reads[i];
+    if (!is || !bg3_played_from || t_game) return;
+    if (__atomic_fetch_add(&asleep, 1, __ATOMIC_ACQ_REL) < 2) os_sleep_ns(g_slower);
+    __atomic_fetch_sub(&asleep, 1, __ATOMIC_ACQ_REL);
 }
 __attribute__((used)) void bg3_overlap_opened(uint64_t job) {
     g_job = job + 0x10, g_opened_at = os_monotonic_ns();
@@ -210,6 +215,8 @@ __attribute__((used)) uint64_t bg3_overlap_holds(int which, uint64_t of, uint64_
         return 0;
     }
     g_held[g_holds].which = which, g_held[g_holds++].of = of;
+    if (which == HOLDS_SYNC && g_sum.begun) g_sum.loop += os_monotonic_ns() - g_sum.begun, g_sum.begun = 0;
+    if (which == HOLDS_EFFECTS) g_sum.update = os_monotonic_ns(); // the systems are next
     if (which == HOLDS_SYNC) bg3_overlap_on[ITS_GROUP] = *(const volatile uint64_t *)(uintptr_t)(0x147d200c8 + g_bg3_moved), g_sum.syncs = os_monotonic_ns();
     else if (which == HOLDS_EFFECTS && g_sum.syncs) took(g_sum.syncs, &g_sum.moves, &g_sum.most_moves), g_sum.syncs = 0;
     return 1;
@@ -262,6 +269,10 @@ static const void *on(void) {
         return call(g_waits, *(const uint64_t *)(uintptr_t)g_threads_at, (uint64_t)(uintptr_t)g_now.event, 2);
     case WAITED: // now it may use what the drawing used
         g_sum.begins += g_sum.waits - g_sum.signalled;
+        if (g_sum.update) { // how long the update has really run while the drawing did
+            const uint64_t ended = __atomic_load_n(&g_ended_at, __ATOMIC_ACQUIRE), to = ended > g_opened_at && ended < g_sum.waits ? ended : g_sum.waits;
+            if (to > g_sum.update) g_sum.beside += to - g_sum.update, g_sum.met++;
+        }
         took(g_sum.waits, &g_sum.waited, &g_sum.most_waited);
         if (!__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) g_sum.wrong++; // the last job can't have set the event
         else if (g_ended_at > g_opened_at) g_sum.section += g_ended_at - g_opened_at;
@@ -352,7 +363,7 @@ __attribute__((used)) uint64_t bg3_overlap_skips(const uint8_t *of) {
     if (g_ways == ONLY_HOLDS) { g_drawing = met; return 0; }
     g_later = (g_ways & LATER) && met && opened();
     if (!g_later && !((g_ways & SOONER) && g_as_known)) return 0;
-    g_drawing = 1, g_sum.early += (uint32_t)g_later, g_event = *(const uint8_t *const *)(const void *)(of + 0x28) + 0xc;
+    g_sum.begun = os_monotonic_ns(), g_sum.update = 0, g_drawing = 1, g_sum.early += (uint32_t)g_later, g_event = *(const uint8_t *const *)(const void *)(of + 0x28) + 0xc;
     return 1;
 }
 void bg3_overlap_frame(void) {
@@ -360,10 +371,10 @@ void bg3_overlap_frame(void) {
     if (!g_ways || ++shown < 600) return;
     shown = 0;
     const uint32_t n = g_sum.frames ? g_sum.frames : 1;
-    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job; ms on average (at most): for the drawing to begin %.2f (%.1f), with the animations until the update %.2f (%.1f); at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing, the same held back again %u times, no room %u times; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
-            g_sum.frames, g_sum.early, g_sum.sooner, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
+    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job; ms on average (at most): for the drawing to begin %.2f (%.1f), before the sync %.2f, with the animations until the update %.2f (%.1f); THE UPDATE BESIDE THE DRAWING %.2f, in %u frames; at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing, the same held back again %u times, no room %u times; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
+            g_sum.frames, g_sum.early, g_sum.sooner, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.loop / n / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.beside / n / 1e6, g_sum.met, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
             (double)g_sum.recording / n / 1e6, (double)g_sum.drawing / n / 1e6, (double)g_sum.held / n / 1e6, (double)g_sum.most_held / 1e6, (double)g_sum.section / n / 1e6);
-    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
+    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 
 static const uint64_t CHARACTERS = 0x143736e70, ANIMATIONS = 0x145b0e1f0; // ecl::CharacterManager, ecl::AnimationUpdateSystem
