@@ -434,3 +434,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   `SeeThroughSystem` (0.05), together about 0.2 ms less. Only if log 112 is good.
 - What GameThread waits for in the profile of log 100, by place in the code: `142d1e1b0` is the most expensive function (1.15 ms), but about 40% of that is the
   queue where it asks for work, so it is idle there. Outside the loops over the kinds of entities no other place costs more than about 0.15 ms.
+- Log 111 (start 13, `fetch:3`): asking for memory ahead in the loops over the kinds of entities changes nothing: standing -0.08 ± 0.21 ms (20 pairs of turns), walking
+  +0.17 ± 0.33 (98 pairs). The profile shows that these places take time right behind a load, but not that the load itself is what takes it. Stays off.
+- The corrected `BG3_SLOW_SYSTEMS=3` in Act 3 on the Mac: up to 51 of 300 frames left out before had news about sounds, which the program of log 109 lost; now the system runs
+  in those. Log 112 measures it (start 14); then start 13, which now has both (`systems+prefer:3`), log 113.
