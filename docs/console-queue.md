@@ -532,4 +532,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - The streaming by distance (`1432a22a0`) can't leave out frames: something has moved in every one (log 142). The two systems for groups of things that run with it are left out in 2 of 3 frames.
 - `BG3_KINDS_AHEAD=1` (`kinds_ahead.c`), third try at the loops over the kinds of entities. Logs 90 and 111 found nothing for asking ahead alone. New is only that kinds without anything for the query are passed over in our own
   code, which matters for `142739b20` (what has been changed) at most. Little is to be expected; it goes along in the next run by chance, and comes out again without a gain.
+- **Clothes and sounds left to others while GameThread works out the interface** (log 143, start 12, `beside/stream:3` by chance, 126 pairs of turns walking): **0.82 ± 0.23 ms less walking**, frames over 35 ms 4.0 ± 1.4 points
+  fewer; standing 0.15 ± 0.15. No hang. On the Mac it also ran through the inventory, the journal, the map and the way to the camp and back into play. `BG3_CLOTH_BESIDE=2` is the default on the console now.
+- Distances only every third frame (log 143): nothing, 0.22 ± 0.23 ms more walking. Taken out again (556454f has it).
+- Calculated from log 142: by what the systems say they use, another order gains 0.5 ms at most, except for the interface.
 
