@@ -571,5 +571,17 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   of 0.86%. Alone they were 0.68 to 0.82, 0.73 and 0.26 walking, so they add up; that whole runs seemed no faster is the difference between runs. Whole runs can't show less than about 1 ms. Next: log 151 (start 14), everything on and held at 30: how many pictures come too late.
 - **Log 151** (start 14, everything on, held at 30, one picture in reserve; docked): frames over 35 ms 10.4 instead of 19.2%, over 45 ms 0.26 instead of 0.93%, 95% under 37.0 instead of 40.0 ms, all compared with log 137 of the same morning (another run, so roughly). How many pictures came
   late on the screen isn't known, as start 14 didn't have `BG3_SHOWN_LOG=1`; it has now.
-- **Handheld clocks while docked** (`BG3_HANDHELD_CLOCKS=1`, Zak agreed on 2026-12-26): processor 1100, graphics chip 561, memory 2133 MHz, only from the system's own list, only while the game is played, back to the docked rates at the end. So handheld speed can be measured without
-  anybody holding the console; heat, battery and the picture on its own screen can't. Log 152: start 9 (640x360). Then start 5 (853x480 with FSR 2) and start 6 (985x554 with FSR 1).
+- **Handheld clocks while docked** (`BG3_HANDHELD_CLOCKS=1`, Zak agreed on 2026-12-26): processor 1100, graphics chip 561, memory 2133 MHz, only within the range that the system names, only while the game is played, back to the docked rates at the end. So handheld speed can be measured without
+  anybody holding the console; heat, battery and the picture on its own screen can't. Log 152 was meant to be
+  the first such run but ran with docked clocks: the system names ranges, and the first version of the check knew only single rates and refused. It serves as the docked run below.
+- **Logs 153 to 155: Act 3 with handheld clocks at three render sizes** (starts 9, 5 and 6 of that build; all savings, uncapped; clocks confirmed by the system's own reading; separate runs, which differ by about 1 ms by themselves). Ordinary frames, standing / walking:
+
+  | Log | Clocks | Drawn at | ms per frame | fps | over 35 ms, walking | graphics chip, middle value, walking |
+  |---|---|---|---|---|---|---|
+  | 152 | docked | 640x360, FSR 2 | 22.4 / 28.6 | 44.7 / 35.0 | 8.9% | 14.9 ms |
+  | 153 | handheld | 640x360, FSR 2 | 24.2 / 31.1 | 41.3 / 32.2 | 20.2% | 25.1 ms |
+  | 154 | handheld | 853x480, FSR 2 | 25.6 / 34.2 | 39.1 / 29.2 | 34.4% | 31.1 ms |
+  | 155 | handheld | 985x554, FSR 1 | 25.3 / 32.8 | 39.5 / 30.5 | 30.1% | 29.1 ms |
+
+  So 480p costs about 3 ms per frame with handheld clocks, and the graphics chip then needs nearly the whole 33 ms. Where its time goes at 480p (middle values): depth and G-buffer 7.4 ms, compute passes 5.4, sun shadows 4.4, FSR 2's largest pass 2.2, motion vectors 1.1.
+- **Zak's choice (2026-12-26):** 853x480 with FSR 2 is the aim, if it doesn't cost much of the frame rate. Next: log 156, start 6, the same with docked clocks.

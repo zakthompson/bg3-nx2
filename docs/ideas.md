@@ -195,7 +195,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Far shadows of the sun only every second frame (`BG3_FAR_SHADOW=2`, `vk_far_shadow.c`) | Act 3: half of a pass with 1010 of 2000 draws and 2.8 of 5 million triangles, calculated 3 ms per frame on the console; Nautiloid 2.1 million triangles, about 1.5 ms. On the Mac the pass takes 3 to 4 ms in Act 3, but the game stays at the screen's 60 frames per second there with and without it, so no gain is measured yet. Kept for up to seven frames while walking, shadows still lay where they belong | built; off until the console has measured it in turns. The game moves this map by whole texels, so the earlier one is kept and three numbers of the light's matrix corrected |
 | Simplified models in the main picture, too, for what is far away | guess: 2 to 4 ms; the chip is limited by triangles | dropped: in shadow maps an error of 10 mm saves only 10% of the triangles, and the picture needs its normals, too |
 | A cheaper upscaler: Arm ASR or Snapdragon GSR 2 | guess: 1 to 2 ms | open; see below |
-| Lower input resolution still | little: triangles stay the same | open |
+| Another render size | measured with handheld clocks while walking in Act 3: 853x480 instead of 640x360 costs about 3 ms per frame (6 ms of the graphics chip's time) | 480p with FSR 2 is the aim (Zak); the game has no render size that follows the load by itself, none was found among its names |
 
 ## Radical
 
