@@ -1,10 +1,14 @@
 // While the world is drawn all six cores have work, and all threads have the same priority: whoever holds up the frame has to queue
-// for a core like everybody else, up to 10 ms at a time.
+// for a core like everybody else, up to 10 ms at a time. The game means to put its High threads before those that load, but gives up
+// on that at the start, as it can't set priorities the way it does on Linux.
 //
-//   BG3_PREFER=<name>[,<name>…]  lets these threads (GameThread, main) go first: one step above the others. With
+//   BG3_PREFER=<name>[,<name>…]  lets these threads (GameThread, main, WT/High/WT_0) go first: one step above the others. With
 //                                BG3_AB=prefer:<seconds> in turns with the same priority for all.
 //
-// A preferred thread that waits in a loop gives its core away only by sleeping, which bg3_smart_yield (threads.c) does soon.
+// Six threads that go first can keep everybody else from running, and where they wait in a loop for one of the others that never ends:
+// in log 116 the whole program stood still while the city was loading. So a thread like the others tells every few ms that it got a
+// core, and a guard before all of them puts all threads on one step again when that stops, or when no picture comes: loading is
+// the others' work.
 #include "prefer.h"
 #include "vk_ab.h"
 #include "../../platform/os/os.h"
@@ -12,21 +16,61 @@
 #include <stdlib.h>
 #include <string.h>
 
-void bg3_prefer_frame(void) {
-    static uint32_t frame;
-    static int before = -1;
-    const char *names = getenv("BG3_PREFER");
-    if (!names || !*names) return;
-    const int on = !bg3_ab_off("prefer");
-    if (on == before && ++frame % 300) return; // now and then again: the game may have started another thread of that name
-    const int changed = on != before, first = before < 0;
-    before = on;
-    for (const char *n = names; *n;) {
+enum { MS = 1000000, NO_CORE = 60, NO_PICTURE = 300, PAUSE = 250 }; // ms
+extern volatile uint64_t bg3_frames_presented;
+static uint32_t g_beat, g_want, g_again; // of the thread like the others; whether they are to go first; count of when to name them again
+static uint32_t g_no_core, g_no_picture, g_longest; // how often, and the longest time without a core in ms
+
+static void tell(int on, int say) {
+    for (const char *n = getenv("BG3_PREFER"); n && *n;) {
         char name[16];
         const size_t l = strcspn(n, ",");
         snprintf(name, sizeof name, "%.*s", (int)(l < 15 ? l : 15), n);
         const int threads = l ? os_thread_prefer(name, on) : 0;
-        if (l && (first || (!threads && changed))) fprintf(stderr, "[prefer] %s: %d threads go %s\n", name, threads, on ? "first" : "with the others");
+        if (l && say) fprintf(stderr, "[prefer] %s: %d threads go %s\n", name, threads, on ? "first" : "with the others");
         n += l, n += *n == ',';
     }
+}
+// What the guard does each time, with what it sees: 1 if they go first now.
+static int guard(uint64_t now, uint32_t beat, uint64_t pictures) {
+    static uint64_t beat_at, picture_at, not_before, seen;
+    static uint32_t beat_seen, again;
+    static int on, said;
+    if (beat != beat_seen || !beat_at) beat_seen = beat, beat_at = now;
+    if (pictures != seen || !picture_at) seen = pictures, picture_at = now;
+    const uint32_t core = (uint32_t)((now - beat_at) / MS), picture = (uint32_t)((now - picture_at) / MS);
+    if (core > g_longest) g_longest = core;
+    const int stuck = core > NO_CORE || picture > NO_PICTURE;
+    if (stuck) {
+        if (on) core > NO_CORE ? g_no_core++ : g_no_picture++;
+        not_before = now + (uint64_t)PAUSE * MS;
+    }
+    const uint32_t a = __atomic_load_n(&g_again, __ATOMIC_RELAXED);
+    const int want = __atomic_load_n(&g_want, __ATOMIC_RELAXED) && now >= not_before;
+    if (want != on || (on && a != again)) tell(want, want && !said), said |= want; // now and then again: the game may have started another thread of that name
+    again = a;
+    return on = want;
+}
+static void like_the_others(void *arg) {
+    (void)arg;
+    for (;; os_sleep_ns(4 * MS)) __atomic_fetch_add(&g_beat, 1, __ATOMIC_RELAXED);
+}
+static void before_all(void *arg) {
+    (void)arg;
+    const int ahead = !os_thread_ahead();
+    if (!ahead) fprintf(stderr, "[prefer] the guard can't go before the others, so nobody does\n");
+    for (; ahead; os_sleep_ns(10 * MS))
+        guard(os_monotonic_ns(), __atomic_load_n(&g_beat, __ATOMIC_RELAXED), __atomic_load_n(&bg3_frames_presented, __ATOMIC_RELAXED));
+}
+void bg3_prefer_frame(void) {
+    static uint32_t frame;
+    static int runs; // 1: both threads do, -1: they can't
+    const char *names = getenv("BG3_PREFER");
+    if (!names || !*names) return;
+    if (!runs) runs = os_thread_start(like_the_others, NULL, 0x4000) || os_thread_start(before_all, NULL, 0x10000) ? -1 : 1;
+    __atomic_store_n(&g_want, runs > 0 && !bg3_ab_off("prefer"), __ATOMIC_RELAXED);
+    if (++frame % 300) return;
+    __atomic_fetch_add(&g_again, 1, __ATOMIC_RELAXED);
+    fprintf(stderr, "[prefer] since the start: all alike again %u times as the others got no core, %u times as no picture came; the longest without a core %u ms\n",
+            __atomic_load_n(&g_no_core, __ATOMIC_RELAXED), __atomic_load_n(&g_no_picture, __ATOMIC_RELAXED), __atomic_load_n(&g_longest, __ATOMIC_RELAXED));
 }

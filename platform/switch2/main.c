@@ -195,6 +195,7 @@ int main(void) {
     setenv("BG3_SLOW_SYSTEMS", "3", 0);
     // The threads that make the frame go before those that load and the game's server, as the game itself wants it: 2.9 ms walking, and
     // half as many frames over 35 ms (log 114). Six threads for six cores, so they don't take turns among themselves.
+    // A guard lets the others run when they get no core at all (prefer.c).
     setenv("BG3_PREFER", "GameThread,main,WT/High/WT_0,WT/High/WT_1,WT/High/WT_2,WT/High/WT_3", 0);
     const char *reports = getenv("BG3_REPORTS"); // only these, and more of them than usual
     switch2_error_reports(reports ? atoi(reports) : 8, reports != NULL);

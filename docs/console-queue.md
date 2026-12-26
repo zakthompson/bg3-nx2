@@ -371,7 +371,8 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
-**For handheld mode, by hand (from 2026-12-26 on; replaces the older list).** The program and the start list are on the card.
+**For handheld mode, by hand (from 2026-12-26 on; replaces the older list).** NOT YET: the program of log 116 can stop for good while loading. Wait for the one
+with the guard (log 118 on).
 
 1. **14. Act 3 with all savings, held at 30 frames**: close the message about avatars, then walk through the city for three minutes, also where you
    haven't been. How often does it drop below 30, and does it feel steady? Do houses, people or textures appear late, now that loading comes last?
@@ -453,3 +454,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - Log 115 (start 13, `systems+prefer:3` with the six threads): standing 2.28 ± 0.20 ms less (20 pairs of turns), walking 2.78 ± 0.32 less (95 pairs). Over 35 ms 10.0% of the
   frames instead of 22.3%, 95% under 37.8 instead of 41.2 ms. The game's server ticks as often as before, 152 against 151 ms apart (150 asked for with `BG3_SERVER_US`), but 20
   of 2343 ticks come more than 0.2 s after the last instead of 1 of 2355, so the game's time loses a little there. Loading takes as long as without, to within 5 s.
+- Log 116 (start 14, everything on, held at 30) **stood still for good at 75% of loading**, with the default of six threads that go first. Not even the monitor's thread and the
+  sound's wrote anything any more, so all threads of the lower step had stopped. Logs 114 and 115 loaded with the same setting, so it depends on chance. Suspected: the six
+  wait in loops for one of the others, which gets no core. Now a thread like the others tells every 4 ms that it runs, and a guard before all puts all threads on one step when
+  that stops for 60 ms or no picture comes for 300. Both are counted (`[prefer] since the start`), which will tell whether the suspicion is right.
+
