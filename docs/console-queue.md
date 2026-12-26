@@ -485,4 +485,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   To be measured again with 3 s.
 - **A picture in reserve** (calculated from log 133; `BG3_BUFFER`, see `ideas.md`): pictures that stay on the screen for longer than 33 ms, walking: 9.4% today, 2.4% with one in reserve, 2.0% with two, 1.7%
   with three. Standing 4.1% and none. The calculation puts 14% of the frames over 35 ms for today's way, where logs 117 and 132 measured 16 to 21, so it is a little too good.
+- Log 134 (start 10, `buffer:3`): the system holds the rate of 30, with the same three pictures as before. How long they stay on the screen isn't known, as the driver has no `VK_KHR_present_wait`; so
+  this run proves nothing yet. Frames were finished at almost the same distances as with the pacer (14.6 instead of 17.6% over 35 ms), which says little about what is seen. Again as log 135,
+  with the freed image slots as the clock.
 
