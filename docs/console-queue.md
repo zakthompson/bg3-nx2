@@ -526,4 +526,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   without trouble, with no gain there. Start 12 has it in turns (`beside:3`), log 141.
 - The second gap: 0.88 ms before `ls::VisualLoaderSystem`, as `ls::VisualStreamSystem` (`1432a22a0`, 0.8 ms on one thread) has to be done first. It decides by distance what to load. Of its queries two are about news of one frame only
   (a changed distance, things that have moved), so it could leave out frames without any.
+- **Clothes beside the interface, first version** (log 141, start 12, `beside:3`): 0.54 ± 0.30 ms less walking, 0.28 ± 0.17 standing, about half of what was calculated. No hang.
+- Why only half (log 142, `[order]` now says how often a system runs on GameThread): GameThread helps out with others' work while it waits and so takes the clothes itself in about 41% of the frames, the muffled sounds
+  in 42%, the streaming in 68%. Then nothing runs beside it. `BG3_CLOTH_BESIDE=2` lets it leave the clothes and the sounds in the common queue, and moves the sounds, their places and the switching off of physics, too; log 143.
+- The streaming by distance (`1432a22a0`) can't leave out frames: something has moved in every one (log 142). The two systems for groups of things that run with it are left out in 2 of 3 frames.
+- `BG3_KINDS_AHEAD=1` (`kinds_ahead.c`), third try at the loops over the kinds of entities. Logs 90 and 111 found nothing for asking ahead alone. New is only that kinds without anything for the query are passed over in our own
+  code, which matters for `142739b20` (what has been changed) at most. Little is to be expected; it goes along in the next run by chance, and comes out again without a gain.
 

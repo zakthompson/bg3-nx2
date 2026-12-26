@@ -6,6 +6,8 @@
 //   BG3_KINDS_AHEAD=1  goes over the kinds that have nothing for the query here, and meanwhile asks for the memory of those that come
 //                      next. With BG3_AB=kinds:<seconds> in turns with the game's own way.
 //
+// Asking ahead alone gained nothing (fetch_ahead.c, log 111). What is new here is that kinds without anything for the query are passed over.
+//
 // The hooks sit at the head of the loops. They only move the number of the kind forward to the one before the next that passes the game's
 // first tests; the game then goes on with that one as always and tests it again. So nothing changes but the time.
 //
