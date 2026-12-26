@@ -446,3 +446,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - The end of the drawing (from when `142450da0` is ready, 3.9 ms standing, 5.4 walking), simulated from the same frames: `142450da0` waits 2.9 ms on average as it is in the lower
   queue. Letting it go first makes things worse (+0.7), as the long jobs then end later. Only the longest first helps, 0.26 ± 0.05 ms standing and 0.43 ± 0.07 walking; for that
   the queue would have to know how long each job takes. Splitting `142884800` in three alone gives 0.1 to 0.2. Not built.
+- Log 112 (start 14, `systems:3`, the corrected program): 0.56 ± 0.14 ms less standing (20 pairs of turns), 0.94 ± 0.31 walking (96 pairs), frames over 35 ms 21.5% instead of
+  26.0%. No crash. Ready to become a default once log 113 (together with GameThread first) is good.
