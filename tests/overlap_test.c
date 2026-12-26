@@ -98,10 +98,10 @@ int main(void) {
     OsCode place_;
     assert(!os_code_alloc(&place_, SIZE));
     uint8_t *const code = place_.rw, *const runs_at = (uint8_t *)(uintptr_t)place_.exec;
-    enum { FUNCTIONS = 11 + READERS };
+    enum { FUNCTIONS = 12 + READERS };
     static uint8_t meta[HEADER + FUNCTIONS * sizeof(Fn)], before[SIZE];
-    Fn fns[FUNCTIONS] = {{LOOPS, LOOP_AT, 0}, {UPDATE, UPDATE_AT, 0}, {place[SYSTEM].fn, SYSTEM_AT, 0}, {WAITS, WAITS_AT, 0}, {LAST_JOB, LAST_AT, 0}, {DRAWS, DRAWS_AT, 0}, {WAITS_GROUP, GROUP_AT, 0}, {place[EFFECTS].fn, EFFECTS_AT, 0}, {place[QUEUE].fn, QUEUE_AT, 0}, {place[SYNC].fn, SYNC_AT, 0}, {place[CALLS_LEFT].fn, CALLS_AT, 0}};
-    for (int i = 0; i < READERS; i++) fns[11 + i] = (Fn){reader[i].fn, READERS_AT, 0};
+    Fn fns[FUNCTIONS] = {{LOOPS, LOOP_AT, 0}, {UPDATE, UPDATE_AT, 0}, {place[SYSTEM].fn, SYSTEM_AT, 0}, {WAITS, WAITS_AT, 0}, {LAST_JOB, LAST_AT, 0}, {DRAWS, DRAWS_AT, 0}, {WAITS_GROUP, GROUP_AT, 0}, {place[EFFECTS].fn, EFFECTS_AT, 0}, {place[QUEUE].fn, QUEUE_AT, 0}, {place[SYNC].fn, SYNC_AT, 0}, {place[CALLS_LEFT].fn, CALLS_AT, 0}, {BEGINS, GROUP_AT, 0}};
+    for (int i = 0; i < READERS; i++) fns[12 + i] = (Fn){reader[i].fn, READERS_AT, 0};
     static const uint32_t begins[PLACES] = {[LOOP] = LOOP_AT, [SIGNAL] = LOOP_AT, [WAIT] = LOOP_AT, [SYSTEM] = SYSTEM_AT, [LAST] = LAST_AT, [OPENED] = DRAWS_AT, [SYNC] = SYNC_AT, [EFFECTS] = EFFECTS_AT, [QUEUE] = QUEUE_AT, [CALLS_LEFT] = CALLS_AT};
     memcpy(meta + HEADER, fns, sizeof fns);
     const uint32_t back = 0xd61f0340 /* br x26 */, keeps = 0xaa1e03fa /* mov x26, x30 */;
@@ -214,42 +214,64 @@ int main(void) {
     assert(test_waited[0] == 2 && g_sum.early == 2 && g_sum.late == 1);
 
     // Waiting only for what reads the level: the last job tells how it is called, then GameThread does it instead, once.
-    const uint64_t job = (uint64_t)(uintptr_t)g_job_at + 0x10, group0 = (uint64_t)(uintptr_t)g_group[0], group1 = (uint64_t)(uintptr_t)g_group[1], last = (uint64_t)(uintptr_t)g_group[2];
+    const uint64_t job = (uint64_t)(uintptr_t)g_job_at + 0x10, last = (uint64_t)(uintptr_t)g_group[2];
 #define DRAWN() ({ SAME(OPENED); assert(g_opened && g_job == job); SAME(LAST); assert(g_taken == 1); })
 #define SKIPS_LAST() ({ const State b = MINE(LAST), a = PLAIN_(OPENED); assert(b.x[17] == 0 && b.x[16] == b.guest[33] && b.x[4] == a.x[4] + 8 && b.x[7] == job && b.x[11] == 0x1111111111111111ull * 11 + 11); })
     g_ways = SOONER, test_waited[0] = 0;
     SAME(SIGNAL), assert(!g_as_known), SAME(WAIT), assert(!g_event);
     DRAWN(), SAME(LOOP), CALLED();
-    SAME(SIGNAL), assert(g_as_known && !g_opened && !g_taken && !g_job), CALLED(last); // the drawing has to be through before the next
+    SAME(SIGNAL), assert(g_as_known && !g_opened && !g_taken && !g_job), CALLED(); // the drawing has to be through before the next
     SAME(OPENED);
     { const State a = PLAIN_(LOOP), b = MINE(WAIT); assert(!memcmp(&a, &b, sizeof a) && !g_event && g_taken == 3); } // goes on at the loop's start
-    CALLED(group1, group0, 0x1234);
-    SKIPS_LAST(), SAME(SIGNAL), CALLED(last), assert(g_as_known && !g_taken);
+    CALLED(0x1234);
+    SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known && !g_taken);
     // The drawing was quicker: the last job is on its way already, so this only waits for it.
-    DRAWN(), (void)MINE(WAIT), CALLED(group1, group0, 0x1234), assert(g_taken == 1), SAME(SIGNAL), CALLED(last), assert(g_as_known);
+    DRAWN(), (void)MINE(WAIT), CALLED(0x1234), assert(g_taken == 1), SAME(SIGNAL), CALLED(), assert(g_as_known);
     // The groups aren't as expected, the job was another one, or the drawing has opened nothing: as the game does it.
     g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_taken), g_readers = 2;
-    SAME(LAST), g_ran++, SAME(SIGNAL), CALLED(last), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event && !test_waited[0]);
-    SAME(SIGNAL), CALLED(last), assert(g_as_known), (void)MINE(WAIT), CALLED(0x1234), SAME(LAST), SAME(SIGNAL), CALLED();
+    SAME(LAST), g_ran++, SAME(SIGNAL), CALLED(), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event && !test_waited[0]);
+    SAME(SIGNAL), CALLED(), assert(g_as_known), (void)MINE(WAIT), CALLED(0x1234), SAME(LAST), SAME(SIGNAL), CALLED();
     assert(!g_as_known);
 
     // Both: at once, then before the system.
     g_ways = LATER | SOONER;
-    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(last), assert(g_as_known);
-    GOES_ON_EARLY(), SAME(LOOP), CALLED(), SAME(SYSTEM), CALLED(group1, group0, 0x1234), assert(g_taken == 3);
-    SKIPS_LAST(), SAME(SIGNAL), CALLED(last);
+    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    GOES_ON_EARLY(), SAME(LOOP), CALLED(), SAME(SYSTEM), CALLED(0x1234), assert(g_taken == 3);
+    SKIPS_LAST(), SAME(SIGNAL), CALLED();
     // ... and without the system in the frame before, at the loop's end.
-    g_met = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(group1, group0, 0x1234), assert(!g_event && g_taken == 3);
-    SKIPS_LAST(), SAME(SIGNAL), CALLED(last), assert(!g_through);
+    g_met = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && g_taken == 3);
+    SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(!g_through);
 
     // The second system: there it waits for all of the drawing, also for what it still owes; and then not again before the signal.
     g_until[1] = THIS + 1;
 #define SECOND() ({ g_system.run++; SAME(SYSTEM); g_system.run--; })
-    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(last), assert(g_as_known);
-    GOES_ON_EARLY(), SAME(LOOP), SAME(SYSTEM), CALLED(group1, group0, 0x1234), SECOND(), CALLED(last), assert(g_through);
+    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    GOES_ON_EARLY(), SAME(LOOP), SAME(SYSTEM), CALLED(0x1234), SECOND(), CALLED(), assert(g_through);
     SECOND(), SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known && !g_through && g_met);
-    GOES_ON_EARLY(), SECOND(), CALLED(group1, group0, 0x1234, last), SAME(SYSTEM), SKIPS_LAST(), SAME(SIGNAL), CALLED();
-    GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), SAME(SYSTEM), CALLED(group1, group0, 0x1234), SECOND(), CALLED(last, with), SKIPS_LAST(), SAME(SIGNAL), CALLED(); // the effects only after all of the drawing
+    GOES_ON_EARLY(), SECOND(), CALLED(0x1234), SAME(SYSTEM), SKIPS_LAST(), SAME(SIGNAL), CALLED();
+    GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), SAME(SYSTEM), CALLED(0x1234), SECOND(), CALLED(with), SKIPS_LAST(), SAME(SIGNAL), CALLED(); // the effects only after all of the drawing
+
+    // The animations early: at the loop's start for what reads the level, with the last job; before the system for the rest.
+    static uint64_t anim[BEFORE / 8 + 2];
+    uint32_t *const flags = (uint32_t *)(void *)anim + 1;
+    const uint64_t group = (uint64_t)(uintptr_t)anim;
+    anim[BEFORE / 8] = last, *flags = 1;
+    g_game[1] = group, g_until[1] = 0, g_ways = LATER | ANIMATED;
+    GOES_ON_EARLY(), CALLED(group), assert(g_event && g_taken == 3 && g_sum.animated == 1 && anim[BEFORE / 8] == last);
+    ONLY_WAITS(), HOLDS_BACK(EFFECTS), SKIPS_LAST(), CALLED(group), SAME(SYSTEM), CALLED(0x1234, with, with), assert(!g_event && g_through && !g_drawing);
+    SAME(SIGNAL), CALLED(), assert(g_as_known);
+    GOES_ON_EARLY(), CALLED(group), SKIPS_LAST(), SAME(SIGNAL), CALLED(0x1234), assert(g_as_known && !g_met); // the system doesn't come
+    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED();
+    // The drawing was quicker: the last job may still be at work, so the animations wait for its group.
+    DRAWN(), (void)MINE(WAIT), CALLED(group), assert(g_event), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED();
+    // The views aren't as expected: all of the drawing first. The last job was another one: it doesn't go on early at all.
+    g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && !g_drawing && g_sum.animated == 3), g_readers = 2;
+    SAME(LAST), SAME(SYSTEM), g_ran++, SAME(SIGNAL), CALLED(), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event), SAME(SIGNAL), CALLED();
+    // Only a group that is in use, hasn't begun, and has the last job's before it and nothing else.
+    for (int k = 0; k < 3; k++) {
+        *flags = k == 0 ? 3 : 1, anim[BEFORE / 8] = k == 1 ? last + 8 : last, anim[BEFORE / 8 + 1] = k == 2 ? last : 0;
+        DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), GOES_ON_EARLY(), CALLED(), SAME(SYSTEM), CALLED(0x1234), SKIPS_LAST(), SAME(SIGNAL), CALLED();
+    }
     printf("ok: waits later, once, and with every register as before\n");
     return 0;
 }

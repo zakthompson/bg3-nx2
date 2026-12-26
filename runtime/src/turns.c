@@ -129,6 +129,15 @@ static Thread *g_threads;
 static uint32_t g_count;
 static Frame g_frame, g_whole; // being measured, and the last that is over
 static uint32_t g_ready;       // 1: g_whole is new
+// The jobs that animate are in two groups with the same function. From one signal to the next, as those of the second come after GameThread
+// goes on, and `look` ends there.
+static const uint64_t ANIMATES = 0x14249bbe0, ANIMATED_BY[2] = {0x147c09dc8, 0x147d200c8};
+static struct { uint64_t signal, last_begins, last_ends, next; } g_over; // the frame before the last signal
+static uint32_t g_over_ready;
+static struct { uint32_t n, before; double begin, end, work, first, last; } g_animates[3]; // of each group, and of any other; before: begun before the last job ended
+static struct { uint64_t run; uint32_t n; double work, most; } g_helps[24]; // what GameThread did from the signal until the second group was through
+static uint32_t g_overs;
+static double g_last_job;
 
 typedef struct { uint64_t run; int group, level, server, first; uint32_t n, late_n; double begin, end, work, late; } Kind;
 typedef struct { uint64_t run; uint32_t n; } Holder;
@@ -220,6 +229,10 @@ __attribute__((used)) void bg3_turns_at(int n, const uint64_t *x) {
     }
     case LAUNCHES: launches(POINTER(7), stack[0] - g_bg3_moved, now); break;
     case SIGNALS:
+        if (stack[0] - g_bg3_moved == SIGNAL && g_frame.signal && !__atomic_load_n(&g_over_ready, __ATOMIC_ACQUIRE)) {
+            g_over.signal = g_frame.signal, g_over.last_begins = g_frame.last_begins, g_over.last_ends = g_frame.last_ends, g_over.next = now;
+            __atomic_store_n(&g_over_ready, 1, __ATOMIC_RELEASE);
+        }
         if (stack[0] - g_bg3_moved == SIGNAL) memset(&g_frame, 0, sizeof g_frame), g_frame.signal = now;
         break;
     case WAITED: {
@@ -347,6 +360,49 @@ static void look(const Frame *f) {
     }
     hold(g_last_seen, last_run);
 }
+static void look_animates(void) {
+    const uint64_t a = g_over.signal, z = g_over.next, last = g_over.last_ends;
+    uint64_t through = a;
+    if (last < a) return; // drawn in another way
+    g_overs++, g_last_job += ms(a, last);
+    for (int turn = 0; turn < 2; turn++)
+        for (uint32_t t = 0; t < g_count && t < THREADS; t++) {
+            if (turn && strcmp(g_threads[t].name, "GameThread")) continue;
+            const uint32_t n = __atomic_load_n(&g_threads[t].n, __ATOMIC_ACQUIRE);
+            for (uint32_t i = n; i && n - i < RING - 64; i--) {
+                const Job j = g_threads[t].done[(i - 1) % RING];
+                if (j.end <= a) break;
+                if (j.begin < a || j.begin >= z) continue;
+                if (!turn && j.run == ANIMATES) {
+                    const int w = j.group == global(ANIMATED_BY[0]) ? 0 : j.group == global(ANIMATED_BY[1]) ? 1 : 2;
+                    const double from = ms(a, j.begin), to = ms(a, j.end);
+                    if (!g_animates[w].n || from < g_animates[w].first) g_animates[w].first = from;
+                    if (to > g_animates[w].last) g_animates[w].last = to;
+                    g_animates[w].n++, g_animates[w].before += j.begin < last, g_animates[w].begin += from, g_animates[w].end += to, g_animates[w].work += to - from;
+                    if (w == 1 && j.end > through) through = j.end;
+                }
+                if (turn && !j.depth && j.begin < through)
+                    for (int k = 0; k < 24; k++)
+                        if (g_helps[k].run == j.run || !g_helps[k].run) {
+                            const double took = ms(j.begin, j.end);
+                            g_helps[k].run = j.run, g_helps[k].n++, g_helps[k].work += took;
+                            if (took > g_helps[k].most) g_helps[k].most = took;
+                            break;
+                        }
+            }
+        }
+    if (g_overs < EVERY) return;
+    static const char *const which[3] = {"7c09dc8", "7d200c8", "another group"};
+    for (int w = 0; w < 3; w++)
+        if (g_animates[w].n)
+            fprintf(stderr, "[turns] animations in %s: %.2f times, on average from %.2f to %.2f, at the earliest %.2f, at the latest %.2f, worked %.3f in all; %u of %u begun before the last job had ended (%.2f)\n", which[w], (double)g_animates[w].n / g_overs, g_animates[w].begin / g_animates[w].n,
+                    g_animates[w].end / g_animates[w].n, g_animates[w].first, g_animates[w].last, g_animates[w].work / g_overs, g_animates[w].before, g_animates[w].n, g_last_job / g_overs);
+    char text[1200];
+    int l = snprintf(text, sizeof text, "[turns] GameThread itself until those were through (times, ms, longest):");
+    for (int k = 0; k < 24 && g_helps[k].run && l < 1100; k++) l += snprintf(text + l, sizeof text - (size_t)l, " %llx %.2f %.2f %.1f;", (unsigned long long)g_helps[k].run, (double)g_helps[k].n / g_overs, g_helps[k].work / g_overs, g_helps[k].most);
+    fprintf(stderr, "%s\n", text);
+    memset(g_animates, 0, sizeof g_animates), memset(g_helps, 0, sizeof g_helps), g_overs = 0, g_last_job = 0;
+}
 static void tell_holders(const char *what, const Holder *of) {
     char text[600];
     int n = snprintf(text, sizeof text, "[turns] %s", what);
@@ -395,6 +451,10 @@ static void tell(void) {
     forget();
 }
 void bg3_turns_frame(void) {
+    if (g_threads && __atomic_load_n(&g_over_ready, __ATOMIC_ACQUIRE)) {
+        if (bg3_played_from) look_animates();
+        __atomic_store_n(&g_over_ready, 0, __ATOMIC_RELEASE);
+    }
     if (!g_threads || !__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return;
     const Frame f = g_whole;
     __atomic_store_n(&g_ready, 0, __ATOMIC_RELEASE);

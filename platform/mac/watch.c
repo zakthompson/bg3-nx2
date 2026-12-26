@@ -46,7 +46,7 @@ enum { UNIT = 0x4000, WORDS = UNIT / 8, RANGES = 2, PER = PIECE / UNIT };
 // for the update: pages that the drawing has read or written, but that aren't watched closely.
 enum { OPEN, NEW, READ, WRITTEN, CLOSE, WAS_READ, WAS_WRITTEN };
 enum { CLOSELY = 1, NEVER = 2 }; // in Range.close
-typedef struct { uint64_t readers[WORDS], writers[WORDS]; uint32_t read[2][WORDS], write[2][WORDS]; } Close; // a bit for each kind of job; the place of the first, also of the first late one
+typedef struct { uint64_t readers[WORDS], writers[WORDS]; uint32_t read[2][WORDS], write[2][WORDS], last[2][WORDS], us[2][WORDS]; } Close; // last, us: of the last read and the last write; a bit for each kind of job; the place of the first, also of the first late one
 typedef struct { uint8_t *from, *alias; size_t units; uint8_t *mode, *close, *backed; Close **words; } Range;
 static Range g_range[RANGES];
 static const char *g_folder;
@@ -86,10 +86,10 @@ enum { CONTEXTS = 2048, KEYS = 1 << 18, PAIRS = 1 << 18, STACK = 7 };
 enum { A_SYSTEM = 1, A_JOB, GAME_THREAD, A_THREAD, OTHER_LEVEL, DRAWS }; // the last two: a system of the game's server, the drawing's thread after it has opened all groups
 typedef struct { uint64_t is; uint32_t order, first; char thread[16]; } Context; // order: when it began in the update, 1 first
 typedef struct { uint32_t context, atomic; uint64_t pc, fn, off, back[STACK]; const char *import; } Key;
-typedef struct { uint32_t by, first, kind; uint64_t readers, n, at; } Pair; // kind: 1 what was read is written, 2 what was written is read, 3 what was written is written, 4 as 1 but the drawing only read it; LATE: by the drawing when it only recorded
-enum { LATE = 8 };
+typedef struct { uint32_t by, first, kind, us; uint64_t readers, n, at; } Pair; // kind: 1 what was read is written, 2 what was written is read, 3 what was written is written, 4 as 1 but the drawing only read it; LATE: by the drawing when it only recorded
+enum { LATE = 8, LAST_READ = 5, LAST_WRITTEN = 6 }; // the two others: what the update writes and the drawing read, or uses and the drawing wrote; with the drawing's last place instead of its first, and when that was (us)
 #define EARLY ((uint64_t)1 << 55) // in a context: before the system at which BG3_OVERLAP lets GameThread wait
-static uint64_t g_early;
+static uint64_t g_early, g_began[3];
 static const uint64_t WAITS_AT = 0x143736e70; // ecl::CharacterManager
 static Context g_contexts[CONTEXTS];
 static uint32_t g_n_contexts = 1, g_n_keys = 1, g_n_pairs, g_order;
@@ -172,18 +172,19 @@ static uint32_t key_of(uint32_t who, uint64_t pc, int atomic, const struct __dar
     }
     return 0;
 }
-static void pair(uint32_t by, uint32_t first, uint32_t kind, uint64_t readers, uint64_t at) {
+static void pair(uint32_t by, uint32_t first, uint32_t kind, uint64_t readers, uint64_t at, uint32_t us) {
     for (uint32_t i = mix((uint64_t)by << 22 ^ (uint64_t)first << 4 ^ kind) % PAIRS, k = 0; k < PAIRS;) {
         Pair *p = &g_pairs[i];
         const uint64_t was = __atomic_load_n(&p->n, __ATOMIC_ACQUIRE);
         if (was && p->by == by && p->first == first && p->kind == kind) {
             __atomic_fetch_add(&p->n, 1, __ATOMIC_RELAXED), __atomic_fetch_or(&p->readers, readers, __ATOMIC_RELAXED);
+            for (uint32_t was = p->us; was < us && !__atomic_compare_exchange_n(&p->us, &was, us, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);) {}
             return;
         }
         if (was) { k++, i = (i + 1) % PAIRS; continue; }
         lock();
         const int mine = !p->n;
-        if (mine) p->by = by, p->first = first, p->kind = kind, p->readers = readers, p->at = at, g_n_pairs++, __atomic_store_n(&p->n, 1, __ATOMIC_RELEASE);
+        if (mine) p->by = by, p->first = first, p->kind = kind, p->readers = readers, p->at = at, p->us = us, g_n_pairs++, __atomic_store_n(&p->n, 1, __ATOMIC_RELEASE);
         unlock();
         if (mine) return; // else look at it again
     }
@@ -358,16 +359,20 @@ static void note(const Range *r, uint64_t at, const Insn *i, uint32_t key) {
     const uint32_t from = (uint32_t)(at % UNIT / 8), to = (uint32_t)((at % UNIT + i->size - 1) / 8);
     const uint64_t bit = bit_of(g_keys[key].context);
     const int late = g_phase == 1 && is_late(g_keys[key].context);
+    const uint32_t us = g_phase == 1 ? (uint32_t)((real_now() - g_began[1]) / 1000) : 0;
     for (uint32_t w = from; w <= to && w < WORDS; w++) {
         if (g_phase == 1) {
-            if (i->reads) { if (!c->read[late][w]) c->read[late][w] = key; if (!(c->readers[w] & bit)) __atomic_fetch_or(&c->readers[w], bit, __ATOMIC_RELAXED); }
-            if (i->writes) { if (!c->write[late][w]) c->write[late][w] = key; if (!(c->writers[w] & bit)) __atomic_fetch_or(&c->writers[w], bit, __ATOMIC_RELAXED); }
+            if (i->reads) { c->last[0][w] = key, c->us[0][w] = us; if (!c->read[late][w]) c->read[late][w] = key; if (!(c->readers[w] & bit)) __atomic_fetch_or(&c->readers[w], bit, __ATOMIC_RELAXED); }
+            if (i->writes) { c->last[1][w] = key, c->us[1][w] = us; if (!c->write[late][w]) c->write[late][w] = key; if (!(c->writers[w] & bit)) __atomic_fetch_or(&c->writers[w], bit, __ATOMIC_RELAXED); }
             continue;
         }
         const uint64_t word = (at & ~(uint64_t)7) + (w - from) * 8;
+        if (i->writes && c->last[0][w]) pair(key, c->last[0][w], LAST_READ, c->readers[w], word, c->us[0][w]);
+        if (c->last[1][w]) pair(key, c->last[1][w], LAST_WRITTEN, c->writers[w], word, c->us[1][w]);
+        if (i->writes) c->last[0][w] = c->last[1][w] = 0;
         for (int l = 0; l < 2; l++) {
-            if (i->writes && c->read[l][w]) pair(key, c->read[l][w], (c->write[0][w] || c->write[1][w] ? 1 : 4) | (l ? LATE : 0), c->readers[w], word);
-            if (c->write[l][w]) pair(key, c->write[l][w], (i->writes ? 3 : 2) | (l ? LATE : 0), c->writers[w], word);
+            if (i->writes && c->read[l][w]) pair(key, c->read[l][w], (c->write[0][w] || c->write[1][w] ? 1 : 4) | (l ? LATE : 0), c->readers[w], word, 0);
+            if (c->write[l][w]) pair(key, c->write[l][w], (i->writes ? 3 : 2) | (l ? LATE : 0), c->writers[w], word, 0);
             if (i->writes) c->read[l][w] = c->write[l][w] = 0; // from here on it is the update's own
         }
     }
@@ -480,7 +485,6 @@ static void key_line(FILE *f, uint32_t key) {
     fprintf(f, "%s", k->atomic ? " atomic" : " -");
     for (int i = 0; i < STACK; i++) fprintf(f, "%c%llx", i ? ',' : ' ', (unsigned long long)k->back[i]);
 }
-static uint64_t g_began[3];
 static void write_down(int n) {
     char path[600];
     snprintf(path, sizeof path, "%s/watch-%d.txt", g_folder, n);
@@ -488,12 +492,15 @@ static void write_down(int n) {
     if (!f) return;
     // who <bit> <order in the update> <who>
     for (uint32_t i = 1; i < CONTEXTS; i++) if (g_contexts[i].is) fprintf(f, "who\t%u\t%u\t", g_contexts[i].first - 1, g_contexts[i].order), who_line(f, i), fputc('\n', f);
+    // last <kind> <times> <an address> <bits> <the update's place> <the drawing's last place> <when that was at the latest, of 1000 of the drawing>
     // use <kind> <times> <an address> <bits of all who used it before> <the update's place> <the drawing's first place>
     for (uint32_t i = 0; i < PAIRS; i++) {
         const Pair *p = &g_pairs[i];
         if (!p->n) continue;
-        fprintf(f, "use\t%u\t%llu\t%llx\t%llx\t", p->kind, (unsigned long long)p->n, (unsigned long long)p->at, (unsigned long long)p->readers);
-        key_line(f, p->by), fputc('\t', f), key_line(f, p->first), fputc('\n', f);
+        fprintf(f, "%s\t%u\t%llu\t%llx\t%llx\t", (p->kind & 7) >= LAST_READ ? "last" : "use", p->kind, (unsigned long long)p->n, (unsigned long long)p->at, (unsigned long long)p->readers);
+        key_line(f, p->by), fputc('\t', f), key_line(f, p->first);
+        if ((p->kind & 7) >= LAST_READ) fprintf(f, "\t%llu", g_done[1] ? (unsigned long long)p->us * 1000000 / g_done[1] : 0);
+        fputc('\n', f);
     }
     fclose(f);
 }

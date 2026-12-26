@@ -44,7 +44,12 @@ static void phase(int what) { bg3_overlap_watch(what, NULL); }
 static __attribute__((noinline)) uint64_t reads(const uint64_t *p) { return *(const volatile uint64_t *)p; }
 static __attribute__((noinline)) void writes_(uint64_t *p) { *(volatile uint64_t *)p = 5; }
 
-static uint32_t pairs(void) { return *(volatile uint32_t *)&g_n_pairs; } // the compiler doesn't know that a fault can change it
+static uint32_t count(int last) { // volatile: the compiler doesn't know that a fault can change it
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < PAIRS; i++) n += ((volatile Pair *)g_pairs)[i].n && ((g_pairs[i].kind & 7) >= LAST_READ) == last;
+    return n;
+}
+static uint32_t pairs(void) { return count(0); }
 
 int main(void) {
     setenv("BG3_WATCH_EVERY", "0", 1), setenv("BG3_PIECES", "1", 1);
@@ -86,12 +91,12 @@ int main(void) {
     reads((const uint64_t *)(void *)(g_mem + 3 * UNIT)); // on a page that isn't watched closely yet
     phase(OVERLAP_GOES_ON);
     assert(g_phase == 2);
-    const uint32_t before = pairs();
+    const uint32_t before = pairs(), lasts = count(1);
     writes_(w + 1), writes_(w + 5), assert(pairs() == before);
-    writes_(w + 4), assert(pairs() == before + 1);
+    writes_(w + 4), assert(pairs() == before + 1 && count(1) == lasts + 1);
     reads(w + 8), assert(pairs() == before + 2);
     writes_(w + 8), assert(pairs() == before + 3);
-    writes_(w + 8), reads(w + 8), assert(pairs() == before + 3); // from then on it is the update's own
+    writes_(w + 8), reads(w + 8), assert(pairs() == before + 3 && count(1) == lasts + 3); // from then on it is the update's own
     assert(!((volatile uint8_t *)g_range[0].close)[3]);
     writes_((uint64_t *)(void *)(g_mem + 3 * UNIT)), assert(((volatile uint8_t *)g_range[0].close)[3]);
     assert(*(uint64_t *)(void *)(g_range[0].alias + 8192 + 32) == 5);
@@ -102,9 +107,9 @@ int main(void) {
     char path[100], line[1000];
     snprintf(path, sizeof path, "%s/watch-0.txt", folder);
     FILE *f = fopen(path, "r");
-    int uses = 0;
-    while (f && fgets(line, sizeof line, f)) uses += !strncmp(line, "use\t", 4);
-    assert(f && uses == (int)before + 3), fclose(f), unlink(path), rmdir(folder);
+    int uses = 0, last = 0;
+    while (f && fgets(line, sizeof line, f)) uses += !strncmp(line, "use\t", 4), last += !strncmp(line, "last\t", 5);
+    assert(f && uses == (int)before + 3 && last == (int)lasts + 3), fclose(f), unlink(path), rmdir(folder);
     if (bad) return printf("%d of %d instructions differ\n", bad, CASES), 1;
     printf("ok: %d kinds of instructions, pairs told apart to 8 bytes\n", CASES);
     return 0;

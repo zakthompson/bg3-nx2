@@ -1,7 +1,7 @@
 // BG3_OVERLAP: GameThread works out the next frame while the last one is still being drawn.
 //
-// RESULT: this gains nothing, and is kept for measuring only (docs/overlap.md). The animations of who is seen may only begin after the last
-// job of the drawing, as that reads their bones, and the update's fifth system already needs what they produce. So with the wait for them,
+// RESULT: this gains nothing, and is kept for measuring only (docs/overlap.md). The animations of who is seen only begin after the last job of
+// the drawing, and the update's fifth system already needs what they produce. So with the wait for them,
 // which can't be left out, the update never runs beside the drawing.
 //
 // In the game's own order GameThread updates the level, lets the drawing start, and stands still (or helps) until the last of the drawing's
@@ -18,6 +18,10 @@
 //               GameThread also does the last job itself, which takes back the marks "has changed" of all objects: done later, it would
 //               take back those of the new frame as well. When that job's own turn comes it does nothing
 //   3  both
+//   9  animated DOESN'T WORK YET, the game stands still (docs/overlap.md). As 1, but the animations of who is seen don't wait for the
+//               drawing's last job. The jobs that look for what is seen are the last to read nearly all that the animations write. So GameThread
+//               waits for those, does the last job itself as with 2, lets the animations begin, and goes on. The recording still reads a few
+//               of their words later
 //   4          for BG3_WATCH: GameThread waits as in the game, but what is held back with 1 is held back too, to see what is left
 //
 // With 2 GameThread waits a second time, now for all of the drawing, before ecl::AnimationUpdateSystem; what changes lamps, particles and the
@@ -29,7 +33,7 @@
 // it, so while GameThread waits at one, no other part of the update is at work. If the system isn't in a frame, GameThread waits before its
 // signal, and in the next frame it doesn't go on early.
 //
-//   BG3_OVERLAP=<1, 2, 3 or 4>
+//   BG3_OVERLAP=<1, 2, 3, 4 or 9>
 //   BG3_OVERLAP_UNTIL=<a>,<b>   other systems to wait at, by the address of their functions; 0: only before the signal
 //   BG3_AB=overlap:<seconds>    in turns with the game's own order
 //   BG3_OVERLAP_SLOWER=<ms>     only for tests on the Mac, where the drawing is through before the update has got anywhere: with BG3_TURNS=1
@@ -74,6 +78,12 @@ static const uint32_t literal[LITERALS + 1] = {0x3e0, 0x430, 0x440, 0x208};
 static const uint64_t UPDATE = 0x142d1e1b0, WAITS = 0x142d1af20, WAITS_GROUP = 0x142492000;
 enum { ISNT = 0x628, CALLS = 0x13cc };
 static const uint32_t ISNT_IS = 0x54006d21; // b.ne
+// The group of the animations of who is seen begins after the last job's: that is its only entry in the list of groups before it, which the
+// function that lets a group begin goes through (14249b864). When the last job's group is done, that calls the function for those after it.
+// With ANIMATED GameThread calls it earlier, with that entry taken out for as long as the call lasts.
+static const uint64_t BEGINS = 0x14249b830, ANIMATIONS_OF = 0x147d200c8;
+enum { IN_USE = 1, HAS_BEGUN = 2, IS_DONE = 8, FLAGS = 4, BEFORE = 0x268 };
+static uint64_t g_begins;
 extern uint64_t bg3_turns_on[];
 enum { TURNS_WORKER = 0, TURNS_ISNT = 13 };
 
@@ -142,7 +152,7 @@ static const struct { uint64_t fn; uint32_t at, is; } reader[READERS] = {{0x1425
               {0x147444530, 0x78d0, 0x14}, {0x1474431f0, 0xf98, 0x14}, {0x147450690, 0x5d8, 0x20}};
 extern volatile uint64_t bg3_played_from;
 typedef struct { uint64_t fn, rdi, rsi, rdx; } Call;
-enum { LATER = 1, SOONER = 2, ONLY_HOLDS = 4, NOT_YET_NS = 50000000 };
+enum { LATER = 1, SOONER = 2, ONLY_HOLDS = 4, ANIMATED = 8, LAST_FIRST = SOONER | ANIMATED, NOT_YET_NS = 50000000 };
 static int g_ways;                    // LATER: GameThread begins the next frame at once; SOONER: it waits only for what still reads the level
 static const uint64_t ADDS_EFFECTS = 0x1422e60e0; // ls::EffectsManager: adds the jobs of the next frame's effects, so this frame's have to be done
 static uint64_t g_until[2];           // the functions of the systems before which GameThread waits: for what reads the level, and for all of the drawing
@@ -152,7 +162,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 static void took(uint64_t from, uint64_t *all, uint64_t *most) {
     const uint64_t ns = os_monotonic_ns() - from;
@@ -226,7 +236,7 @@ __attribute__((used)) uint64_t bg3_overlap_holds(int which, uint64_t of, uint64_
     return 1;
 }
 
-static struct { int what, step, n; const void *of; const uint8_t *event; unsigned char *group[BG3_VIEW_READERS]; int all; } g_now; // what GameThread is waiting for
+static struct { int what, step, n; const void *of; const uint8_t *event; unsigned char *group[BG3_VIEW_READERS]; int all, first; } g_now; // what GameThread is waiting for
 static const Call *call(uint64_t fn, uint64_t rdi, uint64_t rsi, uint64_t rdx) {
     static Call c;
     c.fn = fn, c.rdi = rdi, c.rsi = rsi, c.rdx = rdx;
@@ -242,25 +252,50 @@ static int opened(void) {
     took(from, &g_sum.opens, &g_sum.most_opens);
     return is;
 }
+// The game's own function for waiting (142492000) can't be used for the groups of the drawing: it does other jobs meanwhile, and when it
+// comes back from a long one, the drawing may have ended and cleared all its groups, so that nobody wakes it; and a group wakes only one of
+// those who wait (byte 8 is 0), which for the last job's is the drawing thread. Both have been seen to stand still. So GameThread only looks
+// whether a group is done, as the function that lets the next one begin does (14249b86c). It does no jobs in that time.
+static void until_done(const void *group) {
+    const uint32_t *flags = (const uint32_t *)(const void *)((const uint8_t *)group + FLAGS);
+    while ((__atomic_load_n(flags, __ATOMIC_ACQUIRE) & (IN_USE | IS_DONE)) == IN_USE) os_sleep_ns(20000);
+}
+static void until_drawn(void) { until_done((const void *)(uintptr_t)last_group()); }
+static uint8_t *g_animations; // whose entry is taken out
+static uint64_t g_before;
+static const Call *begins(void) { // the animations. NULL: they have begun already, or something isn't as expected
+    uint8_t *group = *(uint8_t *const volatile *)(uintptr_t)(ANIMATIONS_OF + g_bg3_moved);
+    if (!group || (__atomic_load_n((const uint32_t *)(const void *)(group + FLAGS), __ATOMIC_ACQUIRE) & (IN_USE | HAS_BEGUN)) != IN_USE) return NULL;
+    uint64_t before[2];
+    memcpy(before, group + BEFORE, sizeof before);
+    if (before[0] != last_group() || before[1]) return NULL;
+    g_animations = group, g_before = before[0], g_sum.animated++;
+    __atomic_store_n((uint64_t *)(void *)(group + BEFORE), 0, __ATOMIC_SEQ_CST);
+    return call(g_begins, (uint64_t)(uintptr_t)group, 0, 0);
+}
 enum { SHORT, ITS_GROUPS, LAST_BEGINS, LAST_ENDS, EVENT, WAITED, SIGNAL_NOW, DRAWN, THEN_HELD, BEFORE_SIGNAL, GOES_ON };
 // The way through the waiting: returns what to call next, or nothing when GameThread may go on.
 static const void *on(void) {
+    if (g_animations) __atomic_store_n((uint64_t *)(void *)(g_animations + BEFORE), g_before, __ATOMIC_SEQ_CST), g_animations = NULL;
     for (;;) switch (g_now.step) {
     case SHORT:
         g_now.step = EVENT, g_now.n = 0;
-        if (!(g_ways & SOONER) || !g_as_known) break;
+        if (!(g_ways & LAST_FIRST) || !g_as_known || __atomic_load_n(&g_taken, __ATOMIC_ACQUIRE) == 3) break;
         if (!opened()) break;
         g_now.n = bg3_view_readers(g_now.group);
         if (g_now.n > 0) g_now.step = ITS_GROUPS;
         break;
     case ITS_GROUPS:
-        if (g_now.n) return call(g_waits_group, (uint64_t)(uintptr_t)g_now.group[--g_now.n], 1, 0);
+        while (g_now.n) until_done(g_now.group[--g_now.n]);
         g_now.step = LAST_BEGINS;
         break;
     case LAST_BEGINS: {
         int was = 0;
         g_now.step = EVENT;
-        if (!__atomic_compare_exchange_n(&g_taken, &was, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break; // everything is done already
+        if (!__atomic_compare_exchange_n(&g_taken, &was, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { // everything is done already, or nearly
+            if (g_now.first) until_drawn();
+            break;
+        }
         t_last = 1, g_now.step = LAST_ENDS, g_sum.sooner++;
         return call(g_last_job, g_job, 0, 0);
     }
@@ -268,7 +303,13 @@ static const void *on(void) {
         t_last = 0, g_now.step = EVENT;
         __atomic_store_n(&g_taken, 3, __ATOMIC_RELEASE);
         break;
-    case EVENT: // set by the last job. If GameThread did that itself, this only takes it back
+    case EVENT:
+        if (g_now.first) {
+            g_now.first = 0;
+            if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { g_now.step = GOES_ON; return begins(); } // the animations may begin; GameThread waits for the drawing later
+            g_event = NULL, g_later = 0; // the views weren't as expected: in the game's order
+        }
+        // set by the last job. If GameThread did that itself, this only takes it back
         g_now.step = WAITED;
         return call(g_waits, *(const uint64_t *)(uintptr_t)g_threads_at, (uint64_t)(uintptr_t)g_now.event, 2);
     case WAITED: // now it may use what the drawing used
@@ -286,9 +327,9 @@ static const void *on(void) {
         break;
     case SIGNAL_NOW: // the drawing of the last frame has to be through before the next may begin
         g_now.step = THEN_HELD;
-        if ((g_ways & SOONER) && !g_through && __atomic_load_n(&g_opened, __ATOMIC_ACQUIRE)) {
+        if ((g_ways & LAST_FIRST) && !g_through && __atomic_load_n(&g_opened, __ATOMIC_ACQUIRE)) {
             g_sum.waits = os_monotonic_ns(), g_now.step = DRAWN;
-            return call(g_waits_group, last_group(), 1, 0);
+            until_drawn();
         }
         break;
     case DRAWN: {
@@ -338,7 +379,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
         if (t_game && g_ways) {
             const uint8_t *system = *(const uint8_t *const *)(const void *)((const uint8_t *)of + 0x20);
             const uint64_t runs = system ? *(const uint64_t *)(const void *)(system + 0x18) - g_bg3_moved : 0;
-            const int all = runs && (runs == g_until[1] || (runs == ADDS_EFFECTS && g_drawing));
+            const int all = runs && (runs == g_until[1] || ((g_ways & ANIMATED) && runs == g_until[0]) || (runs == ADDS_EFFECTS && g_drawing));
             if (runs && runs == g_until[0]) g_met = 1;
             else if (!all) break;
             if (g_ways == ONLY_HOLDS && bg3_overlap_watch) bg3_overlap_watch(OVERLAP_HELD, NULL);
@@ -347,6 +388,12 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
         }
         break;
     case OVERLAP_GOES_ON:
+        g_now.step = GOES_ON;
+        if (g_event && g_later && (g_ways & ANIMATED) && g_as_known) { // not yet, but what the animations need
+            g_now.all = 0, g_now.event = g_event, g_now.what = what, g_now.of = of, g_now.first = 1, g_now.step = SHORT, g_sum.waits = os_monotonic_ns();
+            next = on(), asked = 1;
+            break;
+        }
         if (g_event && g_later) return NULL; // not yet
         if (g_event) next = owes(what, of, 0), asked = 1;
         break;
@@ -365,7 +412,7 @@ __attribute__((used)) uint64_t bg3_overlap_skips(const uint8_t *of) {
     g_met = 0, g_sum.frames++;
     if (!g_ways || !bg3_played_from || of[0xc] || bg3_ab_off("overlap")) return 0; // of[0xc]: the game ends
     if (g_ways == ONLY_HOLDS) { g_drawing = met; return 0; }
-    g_later = (g_ways & LATER) && met && opened();
+    g_later = (g_ways & LATER) && met && opened() && (!(g_ways & ANIMATED) || g_as_known); // else the wait for them would be one for all of the drawing
     if (!g_later && !((g_ways & SOONER) && g_as_known)) return 0;
     g_sum.begun = os_monotonic_ns(), g_sum.update = 0, g_drawing = 1, g_sum.early += (uint32_t)g_later, g_event = *(const uint8_t *const *)(const void *)(of + 0x28) + 0xc;
     return 1;
@@ -375,8 +422,8 @@ void bg3_overlap_frame(void) {
     if (!g_ways || ++shown < 600) return;
     shown = 0;
     const uint32_t n = g_sum.frames ? g_sum.frames : 1;
-    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job; ms on average (at most): for the drawing to begin %.2f (%.1f), before the sync %.2f, with the animations until the update %.2f (%.1f); THE UPDATE BESIDE THE DRAWING %.2f, in %u frames; at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing, the same held back again %u times, no room %u times; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
-            g_sum.frames, g_sum.early, g_sum.sooner, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.loop / n / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.beside / n / 1e6, g_sum.met, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
+    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job, %u with the animations early; ms on average (at most): for the drawing to begin %.2f (%.1f), before the sync %.2f, with the animations until the update %.2f (%.1f); THE UPDATE BESIDE THE DRAWING %.2f, in %u frames; at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing, the same held back again %u times, no room %u times; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
+            g_sum.frames, g_sum.early, g_sum.sooner, g_sum.animated, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.loop / n / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.beside / n / 1e6, g_sum.met, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
             (double)g_sum.recording / n / 1e6, (double)g_sum.drawing / n / 1e6, (double)g_sum.held / n / 1e6, (double)g_sum.most_held / 1e6, (double)g_sum.section / n / 1e6);
     memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
@@ -384,14 +431,14 @@ void bg3_overlap_frame(void) {
 static const uint64_t CHARACTERS = 0x143736e70, ANIMATIONS = 0x145b0e1f0; // ecl::CharacterManager, ecl::AnimationUpdateSystem
 int bg3_overlap_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
     const char *e = getenv("BG3_OVERLAP"), *until = getenv("BG3_OVERLAP_UNTIL"), *slower = getenv("BG3_OVERLAP_SLOWER");
-    g_ways = e ? atoi(e) & (LATER | SOONER | ONLY_HOLDS) : 0, g_until[0] = CHARACTERS, g_until[1] = ANIMATIONS;
+    g_ways = e ? atoi(e) & (LATER | SOONER | ONLY_HOLDS | ANIMATED) : 0, g_until[0] = CHARACTERS, g_until[1] = ANIMATIONS;
     g_slower = slower ? strtoull(slower, NULL, 10) * 1000000 : 0;
     if (g_slower) bg3_turns_begins = slows;
     if (until) { char *rest; g_until[0] = strtoull(until, &rest, 16), g_until[1] = *rest ? strtoull(rest + 1, NULL, 16) : 0; }
     if (!bg3_overlap_watch && !g_ways) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
-    enum { UPDATES, WAITS_AT, GROUP_AT, FNS };
-    static const uint64_t fn[FNS] = {UPDATE, WAITS, WAITS_GROUP};
+    enum { UPDATES, WAITS_AT, GROUP_AT, BEGINS_AT, FNS };
+    static const uint64_t fn[FNS] = {UPDATE, WAITS, WAITS_GROUP, BEGINS};
     uint64_t at[PLACES], of[FNS], clock[READERS];
     uint32_t found = 0, readers = 0;
     for (uint32_t i = 0; i < fns; i++) {
@@ -414,7 +461,7 @@ int bg3_overlap_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t 
     const uint64_t loop = at[LOOP] - place[LOOP].at;
     for (int k = 0; k < LITERALS; k++) memcpy(&bg3_overlap_on[PLACES + k], code + loop + literal[k], 8);
     bg3_overlap_on[PLACES + LITERALS] = runs_at + loop + literal[LITERALS];
-    bg3_overlap_on[WAITS_FOR] = runs_at + of[GROUP_AT], g_threads_at = bg3_overlap_on[PLACES + 2], g_waits = runs_at + of[WAITS_AT], g_waits_group = runs_at + of[GROUP_AT], g_last_job = runs_at + at[LAST];
+    bg3_overlap_on[WAITS_FOR] = runs_at + of[GROUP_AT], g_threads_at = bg3_overlap_on[PLACES + 2], g_waits = runs_at + of[WAITS_AT], g_waits_group = runs_at + of[GROUP_AT], g_last_job = runs_at + at[LAST], g_begins = runs_at + of[BEGINS_AT];
     g_runs_held[HOLDS_SYNC] = runs_at + at[SYNC], g_runs_held[HOLDS_EFFECTS] = runs_at + at[EFFECTS], g_runs_held[HOLDS_QUEUE] = runs_at + at[QUEUE], g_runs_held[HOLDS_CALLS] = runs_at + at[CALLS_LEFT];
     for (int k = 0; k < PLACES; k++) {
         const uint32_t jump[2] = {0x58000050 /* ldr x16, the next but one */, 0xd61f0200 /* br x16 */};
