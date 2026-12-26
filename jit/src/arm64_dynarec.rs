@@ -1039,6 +1039,8 @@ struct DynarecCompiler<'a> {
     inline_ret_lbl: Option<usize>,
     has_calls: bool,
     arm_tso: bool,
+    /// Only accesses near these addresses are ordered; `None`: all (`tso_near`).
+    tso_near: Option<Vec<u64>>,
     early_ret_lbl: usize,
     shared_finish_lbl: usize,
     /// Start of the block that is emitted right after the current one.
@@ -1222,6 +1224,32 @@ fn try_decode_inline_leaf(pe: &MappedPe, entry_pc: u64, target: u64) -> Option<I
     })
 }
 
+/// x86 bytes around a synchronizing instruction in which accesses are ordered, and from how many instructions on a function is large.
+const TSO_NEAR: u64 = 400;
+const TSO_LARGE: usize = 320;
+
+/// `SE64_JIT_TSO_NEAR=1`: the synchronizing instructions of a large function, around which alone its accesses are ordered. Without it a
+/// single XCHG orders all of them, in the largest function that records drawing commands 5,000 instructions. With a LOCK XADD in its place
+/// large functions have plain accesses anyway (`function_needs_arm_tso`), so this is no new kind of risk, but not strictly right.
+fn tso_near(decoded: &DecodedFunction) -> Option<Vec<u64>> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| std::env::var("SE64_JIT_TSO_NEAR").is_ok_and(|v| v == "1"));
+    (on && decoded.instructions.len() > TSO_LARGE).then(|| sync_points(decoded))
+}
+fn sync_points(decoded: &DecodedFunction) -> Vec<u64> {
+    let memory = |i: &Instruction| i.op0_kind() == OpKind::Memory || i.op1_kind() == OpKind::Memory;
+    decoded
+        .instructions
+        .iter()
+        .filter(|(_, i)| match i.mnemonic() {
+            Mnemonic::Pause | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg16b => true,
+            Mnemonic::Xchg => memory(i),
+            _ => false,
+        })
+        .map(|(&at, _)| at)
+        .collect()
+}
+
 impl<'a> DynarecCompiler<'a> {
     fn new(
         pe: Option<&'a MappedPe>,
@@ -1302,6 +1330,7 @@ impl<'a> DynarecCompiler<'a> {
             inline_ret_lbl: None,
             has_calls,
             arm_tso,
+            tso_near: if arm_tso { tso_near(decoded) } else { None },
             early_ret_lbl,
             shared_finish_lbl,
             next_start: None,
@@ -1424,7 +1453,11 @@ impl<'a> DynarecCompiler<'a> {
         {
             return false;
         }
-        true
+        match &self.tso_near {
+            // What isn't of this function is a leaf put into it, and stays ordered.
+            Some(near) if self.decoded.instructions.contains_key(&ins.ip()) => near.iter().any(|&at| at.abs_diff(ins.ip()) <= TSO_NEAR),
+            _ => true,
+        }
     }
 
     /// Try to represent a memory operand as `(base_reg, offset)` for 1-insn folded LDR/STR!
@@ -1492,15 +1525,16 @@ impl<'a> DynarecCompiler<'a> {
         done
     }
 
-    /// `LDAR`, or `DMB ISH + LDR + DMB ISH` for an unaligned address.
-    /// Not `LDAPR`: x86 also keeps a load behind an earlier locked instruction, and `LDAPR` may overtake its store.
+    /// `LDAPR`, or `DMB ISH + LDR + DMB ISH` for an unaligned address. x86 lets a load overtake earlier stores, and an `LDAR` would
+    /// wait for each `STLR` before it. x86 also keeps a load behind an earlier locked instruction; Arm's memory model does that for
+    /// `LDAPR` as well, as those are `CASAL`, `SWPAL`, `LDADDAL` and the like (herdtools7, aarch64hwreqs.cat, "bob").
     fn emit_tso_load(&mut self, dst: u32, addr_reg: u32, size: u32, tmp_reg: u32) {
         if size == 1 {
-            self.a.ldar(dst, addr_reg, 1);
+            self.a.ldapr(dst, addr_reg, 1);
             return;
         }
         let done = self.unaligned_elsewhere(false, dst, addr_reg, size, tmp_reg);
-        self.a.ldar(dst, addr_reg, size);
+        self.a.ldapr(dst, addr_reg, size);
         self.a.bind(done);
     }
 
