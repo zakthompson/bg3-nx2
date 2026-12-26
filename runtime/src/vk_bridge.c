@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "spv_index.h"
 #include "vk_buffer.h"
+#include "chip_time.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -4052,9 +4053,9 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
         }
     }
     free(sup);
-    // The profiler resets its queries itself.
+    // The profiler and chip_time.c reset their queries themselves.
     VkPhysicalDeviceHostQueryResetFeatures reset_feat = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES, NULL, VK_TRUE};
-    if (vk_prof_enabled() && ec < 128) {
+    if ((vk_prof_enabled() || bg3_chip_wanted()) && ec < 128) {
         int have = 0;
         for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci.pNext; s; s = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
@@ -4210,6 +4211,18 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
+    if (r == VK_SUCCESS && bg3_chip_wanted()) {
+        PFN_vkGetPhysicalDeviceProperties about = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
+        PFN_vkGetPhysicalDeviceQueueFamilyProperties queues = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceQueueFamilyProperties");
+        VkPhysicalDeviceProperties props;
+        VkQueueFamilyProperties family[8];
+        uint32_t n = 8, bits = 64;
+        if (about && queues) {
+            about(pd, &props), queues(pd, &n, family);
+            for (uint32_t i = 0; i < n; i++) if (family[i].timestampValidBits < bits) bits = family[i].timestampValidBits;
+            bg3_chip_device(g_vk_gdpa, *out_dev, props.limits.timestampPeriod, bits);
+        }
+    }
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -4917,6 +4930,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         puse = &pi_mod;
     }
     bg3_shown_present();
+    bg3_chip_frame();
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
@@ -5143,7 +5157,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     }
     if (!host_fn) return 0;
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
-    host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, (PFN_vkVoidFunction)host_fn)));
+    host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, bg3_chip_function(name, (PFN_vkVoidFunction)host_fn))));
     host_fn = (void *)bg3_vk_far_function(name, (PFN_vkVoidFunction)host_fn);
 
     pthread_mutex_lock(&g_vk_lock);

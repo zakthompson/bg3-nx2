@@ -584,4 +584,9 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   | 155 | handheld | 985x554, FSR 1 | 25.3 / 32.8 | 39.5 / 30.5 | 30.1% | 29.1 ms |
 
   So 480p costs about 3 ms per frame with handheld clocks, and the graphics chip then needs nearly the whole 33 ms. Where its time goes at 480p (middle values): depth and G-buffer 7.4 ms, compute passes 5.4, sun shadows 4.4, FSR 2's largest pass 2.2, motion vectors 1.1.
-- **Zak's choice (2026-12-26):** 853x480 with FSR 2 is the aim, if it doesn't cost much of the frame rate. Next: log 156, start 6, the same with docked clocks.
+- **Zak's choice (2026-12-26):** 853x480 with FSR 2 is the aim, if it doesn't cost much of the frame rate. Log 156 was the same with docked clocks.
+- **Log 156: 853x480 costs nothing worth mentioning when docked:** 28.8 ms per frame walking (34.8 fps) instead of 28.6 (35.0), 22.6 instead of 22.4 standing; the graphics chip needs 17.1 instead of 14.9 ms.
+- **Log 157: simpler models from nearer on don't help** (model detail multiplied by 0.3 instead of 0.5, 480p, handheld clocks, against log 154): 28% fewer draws in the picture and 26% fewer in the sun's maps, but more triangles while walking; 33.9 instead of 34.2 ms, which is
+  within the difference between runs, and the same graphics time (31.3 and 31.1 ms). With 0.15 there are clearly more triangles still (Mac, same view: 1.71 instead of 1.15 million): apparently the game shows several things merged into one model then. Not pursued.
+- **A render size that follows the load** (Zak, 2026-12-26: 360p at least, more where there is room, more when docked; not chosen area by area). Being built: `render_size.c` changes FSR 2's mode through the game's own function, as its options menu does, and `chip_time.c` measures how long the
+  graphics chip works on each frame.

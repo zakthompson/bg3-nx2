@@ -153,6 +153,13 @@ static void hand_check(void) { // every 100 ms
     }
     mutexUnlock(&g_clock_lock);
 }
+extern int bg3_render_docked; // render_size.c
+static void docked_check(void) {
+    static unsigned calls;
+    if (calls++ % 10) return;
+    const int docked = appletGetOperationMode() == AppletOperationMode_Console && !g_hand.set;
+    if (__atomic_exchange_n(&bg3_render_docked, docked, __ATOMIC_RELAXED) != docked) fprintf(stderr, "[render] sizes for %s\n", docked ? "docked" : "handheld mode");
+}
 void switch2_clock_end(void) { // also after a crash, so it doesn't wait for a lock for ever
     int locked = 0;
     for (int i = 0; i < 20 && !(locked = mutexTryLock(&g_clock_lock)); i++) svcSleepThread(10000000);
@@ -170,7 +177,7 @@ static void monitor(void *unused) {
     uint64_t frames = 0, idle[CORES] = {0}, then = os_monotonic_ns();
     int lists = 0;
     for (;;) {
-        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check(), hand_check();
+        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check(), hand_check(), docked_check();
         uint64_t now = os_monotonic_ns(), shown = bg3_frames_presented;
         double seconds = (double)(now - then) / 1e9;
         char busy[CORES * 6 + 1] = "";

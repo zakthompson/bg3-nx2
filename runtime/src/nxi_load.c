@@ -14,6 +14,7 @@
 #include "tree_rate.h"
 #include "even_time.h"
 #include "cloth_beside.h"
+#include "render_size.h"
 #include "sun_reach.h"
 #include "ui_loop.h"
 #include "system_rate.h"
@@ -90,6 +91,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_even_time_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_beside_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
+        bg3_render_size_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_sun_reach_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_ui_loop_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_system_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
