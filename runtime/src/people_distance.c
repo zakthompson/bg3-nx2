@@ -15,6 +15,7 @@
 // Figures are people and animals, but also some things that can move. What is larger than TALL stays, as it would be missed.
 // There can be several cameras, such as that of the character sheet; the nearest one of the last frames counts.
 #include "people_distance.h"
+#include "keep.h"
 #include "vk_ab.h"
 #include "../../platform/os/os.h"
 #include <math.h>
@@ -41,42 +42,19 @@ static const uint32_t move_start[5] = {SAVES, 0xd102e084 /* sub x4, x4, #0xb8 */
 
 uint64_t bg3_people_bones_on, bg3_people_rest_begin_on, bg3_people_rest_on, bg3_people_move_on;
 volatile float bg3_people_far; // squared; 0: off just now
+uint32_t bg3_people_watch;     // whether to look at the views at all
 static float g_far;
+static int g_cameras_only; // people_rate.c wants to know where the cameras are
 static struct { float at[CAMERAS][3]; uint32_t n; } g_cameras[3]; // where the views of the last frames were; one of the three is being filled
 static const void *g_noted[3][SLOTS]; // the roots of the figures left out in the last frames, by hash
 static uint32_t g_now, g_lock;
 static uint32_t g_things, g_things_out, g_figures, g_figures_out;
 extern char bg3_people_bones_hook[], bg3_people_rest_begin_hook[], bg3_people_rest_hook[], bg3_people_move_hook[];
 
-#ifdef __APPLE__
-#define SYM(s) "_" s
-#define LOAD(r, s) "adrp x16, _" s "@PAGE\n ldr " r ", [x16, _" s "@PAGEOFF]\n"
-#else
-#define SYM(s) s
-#define LOAD(r, s) "adrp x16, " s "\n ldr " r ", [x16, :lo12:" s "]\n"
-#endif
-// The game's registers are in x0 to x15 and v0 to v15, of which a C function may change most; so all are kept. x16, x17, x22
-// and x23 are the translator's own and free here.
-#define KEEP                                                                                                                       \
-    "sub sp, sp, #656\n"                                                                                                           \
-    "stp x0, x1, [sp]\n stp x2, x3, [sp, #16]\n stp x4, x5, [sp, #32]\n stp x6, x7, [sp, #48]\n stp x8, x9, [sp, #64]\n"           \
-    "stp x10, x11, [sp, #80]\n stp x12, x13, [sp, #96]\n stp x14, x15, [sp, #112]\n str x30, [sp, #128]\n"                         \
-    "stp q0, q1, [sp, #144]\n stp q2, q3, [sp, #176]\n stp q4, q5, [sp, #208]\n stp q6, q7, [sp, #240]\n"                          \
-    "stp q8, q9, [sp, #272]\n stp q10, q11, [sp, #304]\n stp q12, q13, [sp, #336]\n stp q14, q15, [sp, #368]\n"                    \
-    "stp q16, q17, [sp, #400]\n stp q18, q19, [sp, #432]\n stp q20, q21, [sp, #464]\n stp q22, q23, [sp, #496]\n"                  \
-    "stp q24, q25, [sp, #528]\n stp q26, q27, [sp, #560]\n stp q28, q29, [sp, #592]\n stp q30, q31, [sp, #624]\n"
-#define BRING_BACK                                                                                                                 \
-    "ldp q0, q1, [sp, #144]\n ldp q2, q3, [sp, #176]\n ldp q4, q5, [sp, #208]\n ldp q6, q7, [sp, #240]\n"                          \
-    "ldp q8, q9, [sp, #272]\n ldp q10, q11, [sp, #304]\n ldp q12, q13, [sp, #336]\n ldp q14, q15, [sp, #368]\n"                    \
-    "ldp q16, q17, [sp, #400]\n ldp q18, q19, [sp, #432]\n ldp q20, q21, [sp, #464]\n ldp q22, q23, [sp, #496]\n"                  \
-    "ldp q24, q25, [sp, #528]\n ldp q26, q27, [sp, #560]\n ldp q28, q29, [sp, #592]\n ldp q30, q31, [sp, #624]\n"                  \
-    "ldp x0, x1, [sp]\n ldp x2, x3, [sp, #16]\n ldp x4, x5, [sp, #32]\n ldp x6, x7, [sp, #48]\n ldp x8, x9, [sp, #64]\n"           \
-    "ldp x10, x11, [sp, #80]\n ldp x12, x13, [sp, #96]\n ldp x14, x15, [sp, #112]\n ldr x30, [sp, #128]\n"                         \
-    "add sp, sp, #656\n"
 #define ENTRY(name) ".p2align 4\n.globl " SYM(name) "\n" SYM(name) ":\n"
 #define SAVE_AS_THERE "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n"
 #define LISTS(name, size, view, which, on)                                                                                         \
-    ENTRY(name) LOAD("w17", "bg3_people_far") "cbz w17, 1f\n" KEEP "ldr x0, [x4, #" view "]\n mov w1, #" which "\n"               \
+    ENTRY(name) LOAD("w17", "bg3_people_watch") "cbz w17, 1f\n" KEEP "ldr x0, [x4, #" view "]\n mov w1, #" which "\n"               \
     "bl " SYM("bg3_people_lists") "\n" BRING_BACK                                                                                  \
     "1: add x4, x4, #" size "\n ldp x3, x12, [x4], #16\n ldp x13, x14, [x4], #16\n ldp x15, x5, [x4], #16\n"                       \
     LOAD("x16", on) "br x16\n"
@@ -143,7 +121,7 @@ static int noted(const void *root) {
     return 0;
 }
 // The root of the tree that something in a list belongs to; NULL if it is of a kind unknown here. The kinds are vtables.
-static const void *root(const uint64_t *of) {
+const void *bg3_people_root(const uint64_t *of) {
     static const uint64_t piece[] = {0x147ab9cd8, 0x147abb100, 0x147ad9c68, 0x147abafc8}, part[] = {0x147aae090, 0x147abb540, 0x147ad8c40};
     if (*of == piece[0] || *of == piece[1] || *of == piece[2] || *of == piece[3]) of = (const uint64_t *)of[0x90 / 8];
     for (int up = 0; of && (*of == part[0] || *of == part[1] || *of == part[2]); up++) {
@@ -157,6 +135,7 @@ static const void *root(const uint64_t *of) {
 __attribute__((used)) void bg3_people_lists(const View *v, int rest) {
     if (!v || !v->lists) return;
     camera(v->at);
+    if (!(bg3_people_far > 0)) return;
     uint32_t all = 0, out = 0;
     for (int i = rest; i < (rest ? 4 : 1); i++) {
         List *l = v->lists[(const int[]){5, 4, 6, 14}[i]];
@@ -164,22 +143,28 @@ __attribute__((used)) void bg3_people_lists(const View *v, int rest) {
         uint32_t n = 0;
         for (uint32_t k = 0; k < l->n; k++) {
             if (k + 8 < l->n) __builtin_prefetch(l->of[k + 8]);
-            const void *r = root(l->of[k]);
+            const void *r = bg3_people_root(l->of[k]);
             if (!r || !noted(r)) l->of[n++] = l->of[k];
         }
         all += l->n, out += l->n - n, l->n = n;
     }
     __atomic_fetch_add(&g_things, all, __ATOMIC_RELAXED), __atomic_fetch_add(&g_things_out, out, __ATOMIC_RELAXED);
 }
+float bg3_people_apart(const float *at) {
+    float least = -1;
+    for (int s = 0; s < 3; s++) {
+        const uint32_t n = __atomic_load_n(&g_cameras[s].n, __ATOMIC_ACQUIRE);
+        for (uint32_t i = 0; i < n; i++) {
+            const float d = apart(at, g_cameras[s].at[i]);
+            if (least < 0 || !(d >= least)) least = d;
+        }
+    }
+    return least;
+}
 // Whether a figure is to be left out.
 __attribute__((used)) int bg3_people_rests(const Picture *p) {
     const float far = bg3_people_far;
-    int cameras = 0, near = 0;
-    for (int s = 0; s < 3; s++) {
-        const uint32_t n = __atomic_load_n(&g_cameras[s].n, __ATOMIC_ACQUIRE);
-        for (uint32_t i = 0; i < n; i++) cameras++, near |= !(apart(p->at, g_cameras[s].at[i]) > far);
-    }
-    int rests = far > 0 && cameras && !near;
+    int rests = far > 0 && bg3_people_apart(p->at) > far;
     for (int a = 0; a < 3; a++) rests &= p->greatest[a] - p->least[a] < TALL;
     rests = rests && note(p);
     __atomic_fetch_add(&g_figures, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_figures_out, (uint32_t)rests, __ATOMIC_RELAXED);
@@ -194,7 +179,9 @@ static void jump(uint8_t *from, const char *to) {
 int bg3_people_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
     const char *e = getenv("BG3_PEOPLE_DISTANCE");
     const float metres = e ? strtof(e, NULL) : 0;
-    if (!(metres > 0)) return 0;
+    const char *bones = getenv("BG3_PEOPLE_RATE"), *cloth = getenv("BG3_CLOTH_RATE");
+    g_cameras_only = (bones && *bones && strcmp(bones, "0")) || (cloth && *cloth && strcmp(cloth, "0"));
+    if (!(metres > 0) && !g_cameras_only) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     static const uint64_t va[3] = {BONES, REST, MOVE};
     uint64_t at[3];
@@ -207,20 +194,23 @@ int bg3_people_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t c
         memcmp(code + at[1], rest_start, sizeof rest_start) || memcmp(code + at[1] + REST_END, rest_end, sizeof rest_end) ||
         memcmp(code + at[2], move_start, sizeof move_start)) {
         fprintf(stderr, "[people] the game's code isn't what was expected; people stay as they were\n");
+        g_cameras_only = 0;
         return 0;
     }
     bg3_people_bones_on = runs_at + at[0] + BONES_END + 16, bg3_people_rest_on = runs_at + at[1] + REST_END + 16;
-    bg3_people_rest_begin_on = runs_at + at[1] + 16, bg3_people_move_on = runs_at + at[2] + 16, bg3_people_far = g_far = metres * metres;
+    bg3_people_rest_begin_on = runs_at + at[1] + 16, bg3_people_move_on = runs_at + at[2] + 16, bg3_people_far = g_far = metres > 0 ? metres * metres : 0;
+    bg3_people_watch = 1;
     jump(code + at[0] + BONES_END, bg3_people_bones_hook), jump(code + at[1] + REST_END, bg3_people_rest_hook);
     jump(code + at[1], bg3_people_rest_begin_hook), jump(code + at[2], bg3_people_move_hook);
-    fprintf(stderr, "[people] beyond %g m of the camera they are neither drawn nor moved\n", metres);
+    if (metres > 0) fprintf(stderr, "[people] beyond %g m of the camera they are neither drawn nor moved\n", metres);
     return 1;
 }
 void bg3_people_frame(void) {
     static uint32_t frame, on;
-    if (!(g_far > 0)) return;
-    const int off = bg3_ab_off("people");
+    if (!(g_far > 0) && !g_cameras_only) return;
+    const int off = !(g_far > 0) || bg3_ab_off("people");
     bg3_people_far = off ? 0 : g_far, on += !off;
+    bg3_people_watch = !off || g_cameras_only;
     lock();
     const uint32_t next = (g_now + 1) % 3;
     __atomic_store_n(&g_cameras[next].n, 0, __ATOMIC_RELEASE);
