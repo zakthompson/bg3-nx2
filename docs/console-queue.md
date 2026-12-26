@@ -452,3 +452,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   unpacks models and animations (Granny's BitKnit format), 2.55 samples per long frame against 0.22; `14323c310` works on entities under a shared lock, 2.06 against 0.04.
   All of their work in the game's code is 9.6 samples per long frame against 1.5. Unpacking in native code would help only a little; first log 114. (The many samples at
   `svcWaitForAddress` are threads that sleep, not work.)
+- Log 113 (start 13, `systems+prefer:3`): the slow systems and GameThread first together 1.38 ± 0.24 ms less standing (20 pairs of turns), 1.39 ± 0.32 walking (95 pairs),
+  frames over 35 ms 21.7% instead of 29.1%. The slowest are as before: 95% under 41.5 instead of 42.0 ms, 99% under 48.0 with both. Defaults on the console from now on.
