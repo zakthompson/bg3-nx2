@@ -462,7 +462,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   a row would happen by chance about one time in eight. The guard never saw the others without a core for more than 20 ms (it acts at 60), so nothing supports the
   suspicion yet. It acted 25 to 28 times in each run because no picture came for 300 ms, all of it normal for loading. Next: `stuck.txt`, and start 13, where the guard only watches.
 - Log 117, Act 3 held at 30, docked: standing 33.33 ms, 6.6% of the frames over 35 ms; walking 33.74 ms (29.6 per second), 21.2% over 35 ms, 1.1% over 45 ms. No gaps in the sound.
-- **A lead for the longest frames** (those the log writes out, 59 of about 20,000 in log 117, so the last 0.3%, not the 21% over 35 ms): in 28 of them the program waits more than 8 ms
-  for fences, 25 ms on average, and the driver's own counters name `join`, with single waits up to 18 ms. In the other 31 it is 0.8 ms. The same in logs 112 (140 of 338), 114 (94 of
-  276) and 115 (58 of 206), so the threads that go first didn't bring it. Not known yet: which thread waits there, and whether the frame waits for it.
-
+- **Waiting for fences is not what makes the longest frames long** (those the log writes out, 59 of about 20,000 in log 117). In 28 of them the program waits 25 ms for fences on average, in
+  the others 0.8, but it is always the four threads that load, after their own uploads. The thread that hands over the picture never waited more than 4 ms there in any of
+  276 such frames (logs 112, 115, 117). The waits only show that something is being loaded. What is long in these frames is the game's own thread: 41 to 62 ms of computing.
+- Logs 122 to 129 (start 13, the guard only watches): eight of eight loaded. In all logs of Act 3 so far, 15 loadings with the six threads first went through and one stood still (116);
+  65 without them went through. That fits the priorities as the cause, but chance would give the same often enough. **The cause is not known.** `stuck.txt` stays on in every start.
