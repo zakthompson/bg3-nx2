@@ -142,7 +142,7 @@ int main(void) {
     for (int i = 0; i < READERS; i++) { const uint8_t *copy; memcpy(&copy, code + READERS_AT + reader[i].at, 8), assert(copy == g_clock + reader[i].is); }
     assert(!memcmp(before + PLAIN, code + PLAIN, SIZE - PLAIN) && !os_code_seal(&place_));
 
-    g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2];
+    g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2], g_game[1] = 0x5678;
     uint64_t *const clock = (uint64_t *)(uintptr_t)(CLOCK + g_bg3_moved);
     g_runs_held[HOLDS_SYNC] = g_runs_held[HOLDS_EFFECTS] = g_runs_held[HOLDS_QUEUE] = waits;
     g_node.system = &g_system, g_system.run = THIS + g_bg3_moved, g_ways = LATER;
@@ -175,11 +175,13 @@ int main(void) {
     // What touches the lamps and particles has to wait too, and what was left for GameThread until its next signal.
 #define CALLED(...) ({ const uint64_t is[] = {__VA_ARGS__}; assert(test_waited[0] == sizeof is / 8 && !memcmp(is, test_first, sizeof is)); test_waited[0] = 0; })
 #define HOLDS_BACK(k) ({ const State b = MINE(k), a = PLAIN_(OPENED); assert(b.x[17] == 0 && b.x[16] == b.guest[33] && b.x[4] == a.x[4] + 8 && b.x[7] == with && b.x[11] == 0x1111111111111111ull * 11 + 11); })
-    const uint64_t with = (uint64_t)(uintptr_t)g_loop;
+    const uint64_t with = (uint64_t)(uintptr_t)g_loop, moves = 0x5678;
+    // Of the sync it does the first wait, for the animations, in its place: called as the game would, and back to where the sync goes.
+#define ONLY_WAITS() ({ const State b = MINE(SYNC), a = PLAIN_(OPENED); assert(b.x[17] == 2 && b.x[16] == b.guest[33] && b.x[4] == a.x[4] + 8 && test_waited[1] == 1); })
     test_waited[0] = 0, SAME(SYNC), SAME(EFFECTS), SAME(QUEUE), SAME(SYSTEM), SAME(SIGNAL), CALLED();
     GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), HOLDS_BACK(QUEUE), SAME(SYSTEM), CALLED(0x1234, with), SAME(EFFECTS), SAME(QUEUE), SAME(SYSTEM), CALLED();
     SAME(SIGNAL), CALLED(with), SAME(SIGNAL), CALLED();
-    SAME(SYSTEM), GOES_ON_EARLY(), HOLDS_BACK(SYNC), HOLDS_BACK(EFFECTS), HOLDS_BACK(QUEUE), SAME(SYSTEM), CALLED(0x1234, with, with), SAME(SYNC), SAME(SIGNAL), CALLED(with);
+    SAME(SYSTEM), GOES_ON_EARLY(), ONLY_WAITS(), HOLDS_BACK(EFFECTS), HOLDS_BACK(QUEUE), CALLED(moves), SAME(SYSTEM), CALLED(0x1234, with, with), SAME(SYNC), SAME(SIGNAL), CALLED(with);
     GOES_ON_EARLY(), HOLDS_BACK(QUEUE), HOLDS_BACK(EFFECTS), SAME(SIGNAL), CALLED(0x1234, with, with); // the system doesn't come
     SAME(SYSTEM), GOES_ON_EARLY(), HOLDS_BACK(EFFECTS), g_system.run = ADDS_EFFECTS + g_bg3_moved, SAME(SYSTEM), CALLED(0x1234, with), SAME(SYSTEM), CALLED(); // the one that adds the next effects does
     g_system.run = THIS + g_bg3_moved, SAME(SYSTEM), CALLED(), SAME(SIGNAL), CALLED();

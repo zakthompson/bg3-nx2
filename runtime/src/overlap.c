@@ -68,7 +68,8 @@ static const uint32_t ISNT_IS = 0x54006d21; // b.ne
 extern uint64_t bg3_turns_on[];
 enum { TURNS_WORKER = 0, TURNS_ISNT = 13 };
 
-uint64_t bg3_overlap_on[PLACES + MORE];
+enum { WAITS_FOR = PLACES + MORE, ITS_GROUP, ENTRIES }; // the game's function that waits for a group, and the group with the jobs that move objects
+uint64_t bg3_overlap_on[ENTRIES];
 extern char bg3_overlap_hooks[];
 void (*bg3_overlap_watch)(int what, const void *of);
 
@@ -116,7 +117,7 @@ __asm__(".text\n.p2align 10\n.globl " SYM("bg3_overlap_hooks") "\n" SYM("bg3_ove
         "1: ldr x16, [x4], #8\n mov w17, #0\n ret\n" // as the job returns
         ".p2align 10\n stp x29, x30, [sp, #-16]!\n" KEEP "ldr x0, [x4, #0x78]\n bl " SYM("bg3_overlap_opened") "\n" BRING_BACK "ldp x29, x30, [sp], #16\n"
         "add x22, x3, #4\n mov w23, #4\n .inst 0xb8f732d9\n mov x22, x3\n" THEN("5")
-        ".p2align 10\n" HOLDS("0") "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n" THEN("6") RETURNS
+        ".p2align 10\n" HOLDS("0") "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n" THEN("6") "1: " LOAD("x7", "14") "mov x6, #1\n" THEN("13")
         ".p2align 10\n" HOLDS("1") "stp x29, x30, [sp, #-16]!\n add x28, x7, #48\n ldarb w22, [x28]\n cmp w22, #0\n" THEN("7") RETURNS
         ".p2align 10\n" HOLDS("2") "stp x29, x30, [sp, #-16]!\n str x3, [x4, #-8]!\n add x28, x7, #16\n ubfx w27, w28, #0, #3\n" THEN("8") RETURNS);
 
@@ -124,6 +125,7 @@ extern uint64_t g_bg3_moved;
 // The game's clock of this frame. GameThread sets it at the start of its loop, while jobs of the drawing still read it; those get a copy made
 // before the signal. They take the address from a word behind their code. Nothing but the drawing calls these functions.
 enum { CLOCK_BYTES = 48, READERS = 10 };
+_Static_assert(WAITS_FOR == 13 && ITS_GROUP == 14, "the numbers in the hooks");
 static const uint64_t CLOCK = 0x147d9deb0;
 static uint8_t g_clock[CLOCK_BYTES] __attribute__((aligned(16)));
 static const struct { uint64_t fn; uint32_t at, is; } reader[READERS] = {{0x142595e30, 0x11d0, 0x14}, {0x1425ec4b0, 0x4790, 0x20}, {0x142608e80, 0xa0b0, 8}, {0x1428a16f0, 0x6ef0, 8}, {0x1428a70d0, 0xf20, 8}, {0x142930ff0, 0x1b90, 8}, {0x142930ff0, 0x1c10, 0x18},
@@ -140,7 +142,13 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t frames, early, late, sooner, wrong; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, most_opens, most_waited, most_held; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t frames, early, late, sooner, wrong; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+
+static void took(uint64_t from, uint64_t *all, uint64_t *most) {
+    const uint64_t ns = os_monotonic_ns() - from;
+    *all += ns;
+    if (ns > *most) *most = ns;
+}
 
 // Of the drawing of this frame. The thread that draws sets the job and then "opened"; GameThread clears both before its next signal, when
 // all groups of the frame are done.
@@ -166,7 +174,9 @@ __attribute__((used)) uint64_t bg3_overlap_last(uint64_t job) {
 
 // Three things that GameThread does early in its loop have to wait for the drawing too, so each is held back until that is through:
 //   sync     first of all GameThread waits for every group of the drawing (at once, in the game's order), tidies up after it, and lets
-//            the jobs run that update what was seen
+//            the jobs run that update what was seen. Only its first wait stays where it was: for the jobs of the animations (14249bbe0,
+//            in the group at 147d200c8), which run during the drawing and mark what they moved. Many systems go through what is marked,
+//            and would miss what is marked after them. GameThread helps with those jobs, and most of the drawing comes after them
 //   effects  before its graph of systems the update lets the jobs begin that move all lamps and particles on, and waits for them
 //   queue    also before the graph, it works off what other threads have left for it to do, which can be anything. That comes right before
 //            the signal, as if it had been left there a little later and this were already the next update
@@ -176,6 +186,8 @@ static int g_drawing;                            // GameThread went on, and hasn
 __attribute__((used)) uint64_t bg3_overlap_holds(int which, uint64_t of) {
     if (!t_game || !g_drawing) return 0;
     g_held[which] = of;
+    if (which == HOLDS_SYNC) bg3_overlap_on[ITS_GROUP] = *(const volatile uint64_t *)(uintptr_t)(0x147d200c8 + g_bg3_moved), g_sum.syncs = os_monotonic_ns();
+    else if (which == HOLDS_EFFECTS && g_sum.syncs) took(g_sum.syncs, &g_sum.moves, &g_sum.most_moves), g_sum.syncs = 0;
     return 1;
 }
 
@@ -188,11 +200,6 @@ static const Call *call(uint64_t fn, uint64_t rdi, uint64_t rsi, uint64_t rdx) {
 static uint64_t last_group(void) { return *(const volatile uint64_t *)(uintptr_t)(0x147d200c0 + g_bg3_moved); }
 // The thread that draws first gathers what changed, with the clock and the camera of the frame, opens all groups and adds the last job; that
 // is about a millisecond after the signal. Then it works through the views itself, which takes nearly as long as all the drawing. Waits until then. 0: it doesn't come.
-static void took(uint64_t from, uint64_t *all, uint64_t *most) {
-    const uint64_t ns = os_monotonic_ns() - from;
-    *all += ns;
-    if (ns > *most) *most = ns;
-}
 static int opened(void) {
     const uint64_t from = os_monotonic_ns();
     int is;
@@ -328,10 +335,10 @@ void bg3_overlap_frame(void) {
     if (!g_ways || ++shown < 600) return;
     shown = 0;
     const uint32_t n = g_sum.frames ? g_sum.frames : 1;
-    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job; ms on average (at most): for the drawing to begin %.2f (%.1f); then at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
-            g_sum.frames, g_sum.early, g_sum.sooner, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong,
+    fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job; ms on average (at most): for the drawing to begin %.2f (%.1f), with the animations until the update %.2f (%.1f); at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
+            g_sum.frames, g_sum.early, g_sum.sooner, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong,
             (double)g_sum.recording / n / 1e6, (double)g_sum.drawing / n / 1e6, (double)g_sum.held / n / 1e6, (double)g_sum.most_held / 1e6, (double)g_sum.section / n / 1e6);
-    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
+    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 
 static const uint64_t CHARACTERS = 0x143736e70, ANIMATIONS = 0x145b0e1f0; // ecl::CharacterManager, ecl::AnimationUpdateSystem
@@ -365,7 +372,7 @@ int bg3_overlap_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t 
     const uint64_t loop = at[LOOP] - place[LOOP].at;
     for (int k = 0; k < LITERALS; k++) memcpy(&bg3_overlap_on[PLACES + k], code + loop + literal[k], 8);
     bg3_overlap_on[PLACES + LITERALS] = runs_at + loop + literal[LITERALS];
-    g_threads_at = bg3_overlap_on[PLACES + 2], g_waits = runs_at + of[WAITS_AT], g_waits_group = runs_at + of[GROUP_AT], g_last_job = runs_at + at[LAST];
+    bg3_overlap_on[WAITS_FOR] = runs_at + of[GROUP_AT], g_threads_at = bg3_overlap_on[PLACES + 2], g_waits = runs_at + of[WAITS_AT], g_waits_group = runs_at + of[GROUP_AT], g_last_job = runs_at + at[LAST];
     g_runs_held[HOLDS_SYNC] = runs_at + at[SYNC], g_runs_held[HOLDS_EFFECTS] = runs_at + at[EFFECTS], g_runs_held[HOLDS_QUEUE] = runs_at + at[QUEUE];
     for (int k = 0; k < PLACES; k++) {
         const uint32_t jump[2] = {0x58000050 /* ldr x16, the next but one */, 0xd61f0200 /* br x16 */};
