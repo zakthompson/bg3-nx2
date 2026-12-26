@@ -371,8 +371,8 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 
 Tests can run without a person now: `mlpad` starts the game, walks a fixed route, quits, and turns on FTP. The console is docked then.
 
-**For handheld mode, by hand (from 2026-12-26 on; replaces the older list).** NOT YET: the program of log 116 can stop for good while loading. Wait for the one
-with the guard (log 118 on).
+**For handheld mode, by hand (from 2026-12-26 on; replaces the older list).** NOT YET: the program of log 116 can stop for good while loading. The one with
+the guard is on the card since 05:17, but not proven yet (logs 117 to 121).
 
 1. **14. Act 3 with all savings, held at 30 frames**: close the message about avatars, then walk through the city for three minutes, also where you
    haven't been. How often does it drop below 30, and does it feel steady? Do houses, people or textures appear late, now that loading comes last?

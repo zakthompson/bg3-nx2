@@ -57,9 +57,11 @@ static void like_the_others(void *arg) {
 }
 static void before_all(void *arg) {
     (void)arg;
-    const int ahead = !os_thread_ahead();
-    if (!ahead) fprintf(stderr, "[prefer] the guard can't go before the others, so nobody does\n");
-    for (; ahead; os_sleep_ns(10 * MS))
+    if (os_thread_ahead()) {
+        fprintf(stderr, "[prefer] the guard can't go before the others, so nobody does\n");
+        os_thread_exit();
+    }
+    for (;; os_sleep_ns(10 * MS))
         guard(os_monotonic_ns(), __atomic_load_n(&g_beat, __ATOMIC_RELAXED), __atomic_load_n(&bg3_frames_presented, __ATOMIC_RELAXED));
 }
 void bg3_prefer_frame(void) {
