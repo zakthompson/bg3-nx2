@@ -14,9 +14,10 @@
 // which is the corner furthest along n. As long as lo <= hi, the larger product is always that of hi if n.x >= 0, else that of
 // lo, and rounding doesn't change that. So this takes the right corner to begin with. Odd boxes, for which lo <= hi
 // isn't true (nor when it isn't a number), are tested the game's way with the three beside them. The others of their sixteen
-// aren't held up: an empty box, from +much to -much, is never out, so waiting for it would mean going through all planes. In
-// Act 3 a fifth of all boxes have an odd one among their sixteen. BG3_AB=odd:<seconds> tests all of those the game's way in turns.
-// So are all boxes if a plane is infinite or if there are fewer than sixteen.
+// aren't held up: an empty box, from +much to -much, is never out, so waiting for it would mean going through all planes. For an
+// odd plane, which is infinite or not the same for all four boxes, both products are worked out as in the game, but also for
+// sixteen boxes at a time. BG3_AB=odd:<seconds> tests the game's way whatever has an odd box or plane, in turns. Fewer than sixteen
+// boxes always are.
 //
 // The game has this as a function (BOXES) and once more in the middle of another (LISTS). Both have checks of ours at the start
 // that do the work and go on behind it.
@@ -103,23 +104,40 @@ static uint32x4_t too_small(const Boxes *b, uint32_t i, float32x4_t near, float3
 // ---- The quick way
 static int g_odd_off;
 static inline uint32x4_t beyond(float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t d) { return vclezq_f32(vaddq_f32(vaddq_f32(z, d), vaddq_f32(y, x))); }
+static inline float32x4_t larger(float32x4_t a, float32x4_t b, float32x4_t n) { // maxps: the second, if one isn't a number
+    a = vmulq_f32(a, n), b = vmulq_f32(b, n);
+    return vbslq_f32(vcgtq_f32(a, b), a, b);
+}
+static uint32_t g_odd_planes, g_odd_calls, g_told;
 static uint64_t test(const Boxes *b) { // how many were tested the game's way | how many were beside those, but weren't << 32
-    typedef struct { const float *at[3]; float32x4_t n[3], d; } Plane;
+    typedef struct { const float *at[3]; float32x4_t n[3], d; int odd; } Plane;
     Plane plane[MOST_PLANES];
     uint8_t order[MOST_PLANES]; // the one that left out the last sixteen comes first
     const int planes = b->n_planes < 0 ? 0 : (int)(b->n_planes > MOST_PLANES ? 0 : b->n_planes);
-    uint32_t slow = b->n_planes > MOST_PLANES;
+    uint32_t slow = b->n_planes > MOST_PLANES, odd_planes = 0;
     uint64_t did = 0;
     const int odd_off = __atomic_load_n(&g_odd_off, __ATOMIC_RELAXED);
     for (int p = 0; p < planes; p++) {
         const float *n = b->planes + 16 * p;
-        order[p] = (uint8_t)p;
+        order[p] = (uint8_t)p, plane[p].odd = 0;
         for (int k = 0; k < 3; k++) {
             plane[p].n[k] = vdupq_n_f32(n[4 * k]), plane[p].at[k] = n[4 * k] < 0 ? b->lo[k] : b->hi[k];
             const float32x4_t is = vld1q_f32(n + 4 * k);
-            slow |= vminvq_u32(vandq_u32(vceqq_f32(plane[p].n[k], is), vcaltq_f32(is, vdupq_n_f32(__builtin_inff())))) == 0; // four times the same number
+            plane[p].odd |= vminvq_u32(vandq_u32(vceqq_f32(plane[p].n[k], is), vcaltq_f32(is, vdupq_n_f32(__builtin_inff())))) == 0; // else four times the same number
+            plane[p].n[k] = is;
         }
+        odd_planes += (uint32_t)plane[p].odd;
         plane[p].d = vld1q_f32(n + 12);
+    }
+    if (odd_planes) {
+        slow |= (uint32_t)odd_off;
+        __atomic_fetch_add(&g_odd_planes, odd_planes, __ATOMIC_RELAXED), __atomic_fetch_add(&g_odd_calls, 1, __ATOMIC_RELAXED);
+        if (__atomic_load_n(&g_told, __ATOMIC_RELAXED) < 6 && __atomic_fetch_add(&g_told, 1, __ATOMIC_RELAXED) < 6)
+            for (int p = 0; p < planes; p++) {
+                const float *n = b->planes + 16 * p;
+                if (plane[p].odd) fprintf(stderr, "[boxes] plane %d of %d is odd: x %g %g %g %g y %g %g %g %g z %g %g %g %g d %g %g %g %g; %u boxes\n", p, planes, (double)n[0], (double)n[1], (double)n[2], (double)n[3], (double)n[4], (double)n[5],
+                                          (double)n[6], (double)n[7], (double)n[8], (double)n[9], (double)n[10], (double)n[11], (double)n[12], (double)n[13], (double)n[14], (double)n[15], b->n);
+            }
     }
     const float32x4_t near = b->sized ? vld1q_f32((const float *)(NEAR + g_bg3_moved)) : vdupq_n_f32(0), least = b->sized ? vld1q_f32((const float *)(LEAST + g_bg3_moved)) : near;
     const float32x4_t half = b->sized ? vld1q_f32((const float *)(HALF + g_bg3_moved)) : near;
@@ -143,8 +161,17 @@ static uint64_t test(const Boxes *b) { // how many were tested the game's way | 
             for (int j = 0; j < planes; j++) {
                 const int p = order[j];
                 const float32x4_t *n = plane[p].n;
-                const float32x4x4_t x = vld1q_f32_x4(plane[p].at[0] + i), y = vld1q_f32_x4(plane[p].at[1] + i), z = vld1q_f32_x4(plane[p].at[2] + i);
-                for (int q = 0; q < 4; q++) out[q] = vorrq_u32(out[q], beyond(vmulq_f32(x.val[q], n[0]), vmulq_f32(y.val[q], n[1]), vmulq_f32(z.val[q], n[2]), plane[p].d));
+                if (__builtin_expect(plane[p].odd, 0)) {
+                    float32x4x4_t of[3];
+                    for (int k = 0; k < 3; k++) {
+                        const float32x4x4_t lo = vld1q_f32_x4(b->lo[k] + i), hi = vld1q_f32_x4(b->hi[k] + i);
+                        for (int q = 0; q < 4; q++) of[k].val[q] = larger(lo.val[q], hi.val[q], n[k]);
+                    }
+                    for (int q = 0; q < 4; q++) out[q] = vorrq_u32(out[q], beyond(of[0].val[q], of[1].val[q], of[2].val[q], plane[p].d));
+                } else {
+                    const float32x4x4_t x = vld1q_f32_x4(plane[p].at[0] + i), y = vld1q_f32_x4(plane[p].at[1] + i), z = vld1q_f32_x4(plane[p].at[2] + i);
+                    for (int q = 0; q < 4; q++) out[q] = vorrq_u32(out[q], beyond(vmulq_f32(x.val[q], n[0]), vmulq_f32(y.val[q], n[1]), vmulq_f32(z.val[q], n[2]), plane[p].d));
+                }
                 if (!vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))) continue;
                 if (!odd) for (int q = 0; q < 4; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
                 for (int m = j; m; m--) order[m] = order[m - 1];
@@ -372,8 +399,8 @@ void bg3_quick_boxes_frame(void) {
 #define TAKE(what) __atomic_exchange_n(&g_did.what, 0, __ATOMIC_RELAXED)
     const uint32_t calls = TAKE(calls), in_lists = TAKE(in_lists), plainly = TAKE(plainly), spared = TAKE(spared);
     const double boxes = TAKE(boxes) / 300.0, more = TAKE(boxes_in_lists) / 300.0, ms = TAKE(ns) / 300e6, ms_in_lists = TAKE(ns_in_lists) / 300e6, out = TAKE(out) / 300.0;
-    fprintf(stderr, "[boxes] 300 frames, %u of them the game's way; per frame: %.1f times %.0f boxes in %.3f ms, and %.1f times %.0f boxes within the lists in %.3f ms; %.0f the game's way, %.0f beside such not", off,
-            calls / 300.0, boxes, ms, in_lists / 300.0, more, ms_in_lists, plainly / 300.0, spared / 300.0);
+    fprintf(stderr, "[boxes] 300 frames, %u of them the game's way; per frame: %.1f times %.0f boxes in %.3f ms, and %.1f times %.0f boxes within the lists in %.3f ms; %.0f the game's way, %.0f beside such not; %.1f times with odd planes, %.1f of them", off,
+            calls / 300.0, boxes, ms, in_lists / 300.0, more, ms_in_lists, plainly / 300.0, spared / 300.0, __atomic_exchange_n(&g_odd_calls, 0, __ATOMIC_RELAXED) / 300.0, __atomic_exchange_n(&g_odd_planes, 0, __ATOMIC_RELAXED) / 300.0);
     if (g_way == 2) fprintf(stderr, "; %.0f out; %u came out differently", out, __atomic_load_n(&g_did.wrong, __ATOMIC_RELAXED));
     fprintf(stderr, "\n"), off = 0;
     if (g_way != 2) return;
