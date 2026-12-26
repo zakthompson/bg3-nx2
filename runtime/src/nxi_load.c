@@ -14,6 +14,7 @@
 #include "sun_reach.h"
 #include "ui_loop.h"
 #include "cloth_mesh.h"
+#include "quick_groups.h"
 #include "quick_loads.h"
 #include "turns.h"
 #include "move_code.h"
@@ -85,6 +86,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_sun_reach_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_ui_loop_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_mesh_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_quick_groups_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_turns_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_systems_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size, g_bg3_moved);
