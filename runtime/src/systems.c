@@ -19,6 +19,8 @@
 //                    the whole time until the last system has ended, so this says what to shorten: in how many of the frames a
 //                    system was on it, how long it worked, and how long it was ready before a thread took it
 //   the systems      with the most work, and those that waited longest for a thread
+//   the order        every 3000 frames, for tools that try out other orders: all systems as they begin on average, when they begin and end, their work,
+//                    G: only GameThread, A: may use anything, and the places in this list of those before it that use the same components
 //
 // "Waits": time in a system that went into the game's function that waits for a group of jobs and helps meanwhile. Systems that
 // ran in it as well don't count, other jobs do.
@@ -251,7 +253,7 @@ __attribute__((used)) void bg3_systems_ends(int what) {
 }
 
 // ---- Making sense of it, on the thread that shows the frames
-typedef struct { double work, waits, wait, way, way_work; uint32_t times, on_way; } Sum; // wait: from ready to begun; way: work and wait on the longest way
+typedef struct { double work, waits, wait, way, way_work, begin, end; uint32_t times, on_way; } Sum; // wait: from ready to begun; begin, end: from the update's beginning; way: work and wait on the longest way
 typedef struct { uint64_t begin, end, ready; double longest, work; uint32_t after, waits; int thread; } Run; // after: the one before it that ended last, + 1; longest: ms to its end if nobody waited
 static Sum *g_sums;
 static Run *g_runs;
@@ -317,6 +319,7 @@ static void look(const Frame *f) {
         r->longest += r->work, longest = r->longest > longest ? r->longest : longest;
         work += r->work, own += g_nodes[k].own ? r->work : 0;
         s->times++, s->work += r->work, s->waits += r->waits / 1e6, s->wait += ms(r->ready, r->begin);
+        s->begin += ms(f->update, r->begin), s->end += ms(f->update, r->end);
         for (uint32_t l = 0; l < g_nodes[k].links; l++) {
             Run *to = &g_runs[g_links[g_nodes[k].first + l]];
             if (!to->end) continue;
@@ -384,6 +387,26 @@ static void read_names(void) { // the address of the number of each type, and it
     for (uint32_t i = 0; g_names && i < g_graph.n; i++)
         if (g_nodes[i].index < NAMES && *g_names[g_nodes[i].index] && g_nodes[i].run) fprintf(stderr, "[systems] name %llx %s\n", (unsigned long long)g_nodes[i].run, g_names[g_nodes[i].index]);
 }
+static int by_mean(const void *a, const void *b) {
+    const Sum *x = &g_sums[*(const uint16_t *)a], *y = &g_sums[*(const uint16_t *)b];
+    const double p = x->begin / x->times, q = y->begin / y->times;
+    return p < q ? -1 : p > q;
+}
+static void tell_order(void) {
+    static uint16_t order[NODES];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < g_graph.n; i++) if (g_sums[i].times) order[n++] = (uint16_t)i;
+    qsort(order, n, sizeof *order, by_mean);
+    if (!g_compared) compare_uses();
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t k = order[i];
+        const Sum *s = &g_sums[k];
+        static char text[4000];
+        int l = snprintf(text, sizeof text, "%u %s %s%s %.3f %.3f %.3f:", i, name((int)k), g_nodes[k].own ? "G" : "-", g_nodes[k].alone ? "A" : "-", s->begin / s->times, s->end / s->times, s->work / s->times);
+        for (uint32_t b = 0; b < i && l < 3900; b++) if (g_after[k][order[b] / 64] >> order[b] % 64 & 1) l += snprintf(text + l, sizeof text - (size_t)l, " %u", b);
+        fprintf(stderr, "[order] %s\n", text);
+    }
+}
 static void forget(void) {
     memset(g_sums, 0, NODES * sizeof *g_sums), memset(&g_all, 0, sizeof g_all), memset(g_by, 0, sizeof g_by), g_frames = g_declared = g_unknown = g_cut = 0;
 }
@@ -414,6 +437,8 @@ static void tell(uint32_t shown) {
     uint8_t *told_of = calloc(g_graph.n, 1);
     if (told_of) list("the longest way", way_of, MOST_ON_WAY, told_of), rest_of_way(told_of), list("most work of the others", work_of, MOST_WORK, told_of), list("waited for a thread of the others", wait_of, MOST_LATE, told_of);
     free(told_of);
+    static int tells;
+    if (tells++ % 10 == 1) tell_order();
     forget(), g_from = sum;
 }
 void bg3_systems_frame(void) {
