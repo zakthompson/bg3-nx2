@@ -26,5 +26,8 @@ int main(void) {
     const uint32_t range[] = {306000000, 1389750000}; // handheld clocks: only within the system's range, and only if it has them then
     assert(clock_in_range(range, 2, 561000000) && !clock_in_range(range, 2, 204000000) && !clock_in_range(range, 2, 1400000000) && !clock_in_range(range, 0, 561000000));
     assert(clock_is(561000000, 561000000) && clock_is(2133333333, 2133000000) && !clock_is(1007250000, 561000000) && !clock_is(0, 561000000) && !clock_is(0, 1000000));
+    // Going back: to what was there, but never to a handheld rate that a crashed run left behind
+    assert(clock_docked(2, 3200000000u) == 3200000000u && clock_docked(2, 2133000000) == 3200000000u && clock_docked(2, 2132800000) == 3200000000u);
+    assert(clock_docked(0, 998400000) == 998400000 && clock_docked(0, 1100800000) == 998400000 && clock_docked(1, 561000000) == 1007250000);
     puts("ok");
 }

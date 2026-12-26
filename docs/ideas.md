@@ -196,7 +196,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Simplified models in the main picture, too, for what is far away | guess: 2 to 4 ms; the chip is limited by triangles | dropped: in shadow maps an error of 10 mm saves only 10% of the triangles, and the picture needs its normals, too |
 | A cheaper upscaler: Arm ASR or Snapdragon GSR 2 | guess: 1 to 2 ms | open; see below |
 | Another render size | measured with handheld clocks while walking in Act 3: 853x480 instead of 640x360 costs about 3 ms per frame (6 ms of the graphics chip's time) | 480p with FSR 2 is the aim (Zak); the game has no render size that follows the load by itself, none was found among its names |
-| The render size follows the load | up to 3 ms per frame with handheld clocks where 480p is too much; a sharper picture elsewhere | being built (`render_size.c`): the game's options menu changes the size without a restart, and calling the same function works; 1067x600, 853x480, 752x423 and 640x360 are in its table |
+| The render size follows the load | measured with handheld clocks while walking in Act 3: 31.6 fps between 360p and 480p, against 32.2 at fixed 360p and 29.2 at fixed 480p | works (`render_size.c`, logs 158, 159, 161); a change costs one frame about 7 ms. Not the default yet. Docked with 600p is being measured; earlier acts are still to be measured |
 | A cheaper FSR 2: its largest pass reads 35 points for each of the output's 921,600 pixels, 16 of them of the picture before | FSR 2 takes about 4.2 ms at 480p with handheld clocks; estimated gain 0.6 to 0.9 ms with 5 filtered reads instead of 16 and of 9, as in Arm's ASR (MIT) | open; its shaders can be exchanged one by one where the game creates them |
 
 ## Radical

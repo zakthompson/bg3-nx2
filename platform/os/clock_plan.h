@@ -23,6 +23,10 @@ static inline int clock_plan(ClockPlan *p, unsigned seconds, uint64_t now, int d
 // console. Only these rates, only if they lie in the range that the system names, and only if it then says that it has them.
 enum { HANDHELD_CLOCKS = 3 };
 static const uint32_t handheld_hz[HANDHELD_CLOCKS] = {1100800000, 561000000, 2133000000}; // processor, graphics chip, memory: as logged in handheld mode (1100, 561, 2133 MHz)
+// The system's own docked rates. A crash leaves the memory at the handheld rate: the system sets only the other two again (log 157).
+static const uint32_t docked_hz[HANDHELD_CLOCKS] = {998400000, 1007250000, 3200000000};
 static inline int clock_in_range(const uint32_t *range, int n, uint32_t hz) { return n == 2 && range[0] <= hz && hz <= range[1]; }
 static inline int clock_is(uint32_t is, uint32_t wanted) { return is && (is > wanted ? is - wanted : wanted - is) < 2000000; } // the chip has steps
+// What to go back to: the rate found before, unless that was one we had left behind
+static inline uint32_t clock_docked(int what, uint32_t found) { return clock_is(found, handheld_hz[what]) ? docked_hz[what] : found; }
 #endif

@@ -127,6 +127,13 @@ static void hand_back(void) { // with the lock held
     if (wrong) appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad), appletSetCpuBoostMode(ApmCpuBoostMode_Normal); // the system sets all of them again
     fprintf(stderr, "[clock] docked clocks again: CPU %u, GPU %u, memory %u MHz\n", mhz(PcvModuleId_CpuBus), mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
 }
+static void hand_repair(void) { // at the start: did a run that crashed leave the memory at the handheld rate?
+    if (appletGetOperationMode() != AppletOperationMode_Console) return;
+    if (!clock_is(hertz(PcvModuleId_EMC), handheld_hz[2]) || !clock_is(hertz(PcvModuleId_CpuBus), docked_hz[0]) || !clock_is(hertz(PcvModuleId_GPU), docked_hz[1])) return;
+    if (!allowed(PcvModuleId_EMC, docked_hz[2])) return;
+    const Result rc = set_clock(PcvModuleId_EMC, docked_hz[2]);
+    fprintf(stderr, "[clock] the memory was still at a rate of an earlier run; put back: 0x%x, now %u MHz\n", rc, mhz(PcvModuleId_EMC));
+}
 static void hand_check(void) { // every 100 ms
     static unsigned calls;
     static int want = -1;
@@ -137,7 +144,7 @@ static void hand_check(void) { // every 100 ms
     const int playing = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load;
     if (!g_hand.over && playing) {
         if (!g_hand.before[0]) for (int i = 0; i < HANDHELD_CLOCKS; i++) {
-            g_hand.before[i] = hertz(hand_module[i]);
+            g_hand.before[i] = clock_docked(i, hertz(hand_module[i]));
             if (!allowed(hand_module[i], handheld_hz[i]) || !g_hand.before[i]) g_hand.over = 1;
         }
         int changed = 0;
@@ -172,6 +179,7 @@ static void monitor(void *unused) {
     const char *want = getenv("BG3_FAST_LOAD");
     g_may_fast_load = !want || atoi(want);
     fprintf(stderr, "[monitor] at the start: CPU %u, GPU %u, memory %u MHz\n", mhz(PcvModuleId_CpuBus), mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
+    hand_repair();
     if (g_may_fast_load) fast_load(1);
     enum { EVERY = 15, CORES = 8 };
     uint64_t frames = 0, idle[CORES] = {0}, then = os_monotonic_ns();
