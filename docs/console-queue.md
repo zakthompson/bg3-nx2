@@ -467,3 +467,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   276 such frames (logs 112, 115, 117). The waits only show that something is being loaded. What is long in these frames is the game's own thread: 41 to 62 ms of computing.
 - Logs 122 to 129 (start 13, the guard only watches): eight of eight loaded. In all logs of Act 3 so far, 15 loadings with the six threads first went through and one stood still (116);
   65 without them went through. That fits the priorities as the cause, but chance would give the same often enough. **The cause is not known.** `stuck.txt` stays on in every start.
+- Logs 130 and 131: the hang report tried out during normal play (`BG3_STUCK_TEST=200`). It names what each thread waits for and the game's calls that led there, and the game goes on
+  afterwards. The system gives no registers for a thread that sleeps, so both come from the threads' own stacks.

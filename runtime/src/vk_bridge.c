@@ -4833,6 +4833,17 @@ static int vk_read_adreno_gpu_busy(void) {
 #endif
 }
 
+/* BG3_PACE_LOG=1: how long each frame took without the pacer's sleep, in tenths of a millisecond, 100 to a line. */
+static void pace_log(uint64_t frame, uint64_t ns) {
+    static int on = -1, n;
+    static char line[700];
+    if (on < 0) on = getenv("BG3_PACE_LOG") && atoi(getenv("BG3_PACE_LOG"));
+    if (!on) return;
+    n += snprintf(line + n, sizeof line - (size_t)n, " %u", (unsigned)(ns / 100000 > 99999 ? 99999 : ns / 100000));
+    if (frame % 100) return;
+    fprintf(stderr, "[pace] to %llu:%s\n", (unsigned long long)frame, line);
+    n = 0;
+}
 static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
     bg3_vk_room_frame();
@@ -4940,6 +4951,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     /* Drift-compensated kernel-sleep frame pacer (0% CPU & 0% GPU while idling!).
      * Only sleeps when the frame finished ahead of the 16.67ms budget; zero cost when behind. */
     uint64_t t_end = t_post;
+    static uint64_t t_end_before = 0;
+    pace_log(frames + 1, t_end_before ? t_post - t_end_before : 0);
     if (pace_period_ns > 0) {
         if (next_pace_ns == 0 || t_post >= next_pace_ns) {
             next_pace_ns = t_post + pace_period_ns;
@@ -4959,6 +4972,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
         }
     }
 
+    t_end_before = t_end;
     bg3_frames_presented = ++frames;
     if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
