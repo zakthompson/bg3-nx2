@@ -65,6 +65,27 @@ void bg3_view_groups(void (*each)(Group *, unsigned, unsigned, int, void *), voi
     }
 }
 
+typedef struct { Group *of[MOST][17]; } Views;
+static void keeps(Group *g, unsigned view, unsigned place, int holds, void *with) { if (holds) ((Views *)with)->of[view - 1][place / 8] = g; }
+// The groups in which jobs read the level as it is (overlap.c), the first to end last: 58, 70 and 00 of each view. Of one that starts
+// after 78 of another only 00. Returns how many, 0 if the views aren't as expected.
+int bg3_view_readers(Group *to[BG3_VIEW_READERS]) {
+    static const int its[3] = {0, 0x70 / 8, 0x58 / 8};
+    Views v = {0};
+    int n = 0;
+    bg3_view_groups(keeps, &v);
+    for (int i = 0; i < 3; i++) for (int k = 0; k < MOST; k++) {
+        Group *const *g = v.of[k];
+        if (!g[0x40 / 8]) continue;
+        int later = 0;
+        for (int j = 0; j < MOST; j++) for (int l = 0; before(g[0x40 / 8], l); l++) later |= j != k && before(g[0x40 / 8], l) == v.of[j][0x78 / 8];
+        if (its[i] && later) continue;
+        if (!g[its[i]]) return 0;
+        to[n++] = g[its[i]];
+    }
+    return n;
+}
+
 static int g_state = -1; // 0: not asked for; 1: off just now; 2: on
 typedef struct { Group *g58; int changed; } Change;
 static int at_work(const Group *g) { // DONE comes after it has started those after it

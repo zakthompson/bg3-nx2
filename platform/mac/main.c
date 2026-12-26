@@ -21,7 +21,9 @@
 #include <unistd.h>
 
 #include "../os/pieces.h"
+void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off);
 #include "touch.h"
+#include "watch.h"
 
 extern char **environ;
 extern char g_bg3_nxi_path[512];
@@ -66,7 +68,7 @@ static int without_aslr(char **argv, int tries) {
 }
 
 static void crashed(int sig, siginfo_t *si, void *context) {
-    if ((sig == SIGSEGV || sig == SIGBUS) && touch_fault(si->si_addr)) return;
+    if ((sig == SIGSEGV || sig == SIGBUS) && (touch_fault(si->si_addr) || watch_fault(si, context))) return;
     static int busy;
     if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) for (;;) pause();
     const _STRUCT_ARM_THREAD_STATE64 *h = &((ucontext_t *)context)->uc_mcontext->__ss;
@@ -117,7 +119,9 @@ int main(int argc, char **argv) {
     }
     snprintf(bin, sizeof bin, "%s/bin", game);
     snprintf(exe, sizeof exe, "%s/bg3", bin);
+    if (watch_wanted()) lx_mmap(NULL, 1 << 14, 3, 0x22, -1, 0); // this starts it, and the hooks are put in while loading
     if (bg3_elf_load_all(bin, "")) return 1;
+    watch_globals((uint8_t *)0x147af8000, 0x147dd8000 - 0x147af8000); // .data and .bss
 
     char *args[16] = {exe};
     int n = 1;

@@ -184,6 +184,11 @@ static void ends(uint64_t now) {
     t->done[t->n % RING] = *j;
     __atomic_store_n(&t->n, t->n + 1, __ATOMIC_RELEASE);
 }
+uint64_t bg3_turns_job(int *depth) {
+    const Thread *t = g_threads ? self() : NULL;
+    *depth = t ? (int)t->depth : 0;
+    return t && t->depth && t->depth <= DEPTH ? t->now[t->depth - 1].run : 0;
+}
 static int drawing(uint64_t from) { return from >= DRAWING && from < DRAWING_END; }
 static void launches(const uint8_t *group, uint64_t from, uint64_t now) {
     if ((*(const volatile uint32_t *)(const void *)(group + 4) & 3) != 1) return; // not open, or launched before

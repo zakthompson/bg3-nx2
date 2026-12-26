@@ -1,6 +1,7 @@
 // os.h on macOS, for the test harness.
 #include "../os/os.h"
 #include "../os/place.h"
+#include "watch.h"
 #include <errno.h>
 #include <limits.h>
 #include <os/clock.h>
@@ -55,6 +56,8 @@ uint64_t os_total_memory(void) { return megabytes("BG3_TOTAL_MB", 8800); }
 uint64_t os_free_memory(void) { return megabytes("BG3_FREE_MB", 6000); }
 
 int os_futex_wait(uint32_t *word, uint32_t expected, int64_t timeout_ns) {
+    word = watch_way_in(word); // wakers take the same way
+    (void)*(volatile uint32_t *)word; // the kernel fails if nobody has used this address yet
     int r = timeout_ns < 0
         ? os_sync_wait_on_address(word, expected, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE)
         : os_sync_wait_on_address_with_timeout(word, expected, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE,
@@ -62,6 +65,7 @@ int os_futex_wait(uint32_t *word, uint32_t expected, int64_t timeout_ns) {
     return r < 0 && errno == ETIMEDOUT ? OS_TIMED_OUT : 0;
 }
 void os_futex_wake(uint32_t *word, int count) {
+    word = watch_way_in(word);
     int e = errno; // waking nobody counts as an error here, and callers may have set theirs already
     if (count == 1) os_sync_wake_by_address_any(word, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
     else os_sync_wake_by_address_all(word, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE);
@@ -105,7 +109,7 @@ void os_sleep_ns(uint64_t ns) {
     struct timespec t = {(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
     nanosleep(&t, NULL);
 }
-uint64_t os_monotonic_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+uint64_t os_monotonic_ns(void) { return watch_clock(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)); }
 uint64_t os_realtime_ns(void) { return clock_gettime_nsec_np(CLOCK_REALTIME); }
 void os_random(void *out, size_t size) { arc4random_buf(out, size); }
 int os_cpu_count(void) { return 6; } // as many as the console has
