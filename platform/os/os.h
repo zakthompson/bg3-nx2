@@ -43,6 +43,7 @@ void os_driver_times(char *text, size_t size); // the same for the graphics driv
 uint64_t os_thread_cpu_ns(void); // how long the calling thread has computed
 void os_yield(void);
 int os_thread_ahead(void); // from now on the calling thread runs before the others whenever it can: only for one that does little. 0: it worked
+int os_thread_prefer(const char *name, int on); // threads of that name ("main": the first) run before the others whenever they can, or no longer. How many there are
 void os_sleep_ns(uint64_t ns);
 static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }
 

@@ -461,6 +461,15 @@ uint64_t os_thread_cpu_ns(void) {
     return armTicksToNs(ticks);
 }
 int os_thread_ahead(void) { return (int)svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2C); } // all others have 0x3B
+int os_thread_prefer(const char *name, int on) {
+    const s32 priority = on ? 0x3A : 0x3B;
+    int n = 0;
+    if (!strcmp(name, "main")) return R_SUCCEEDED(svcSetThreadPriority(envGetMainThreadHandle(), priority));
+    mutexLock(&g_threads);
+    for (Started *s = g_running; s; s = s->older) if (!strcmp(s->name, name)) n += R_SUCCEEDED(svcSetThreadPriority(s->t.handle, priority));
+    mutexUnlock(&g_threads);
+    return n;
+}
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 

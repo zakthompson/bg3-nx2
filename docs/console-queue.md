@@ -416,3 +416,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   or the walk is what logs 107 (program of log 97) and 108 (the current one) are for, both start 15.
 - `BG3_SLOW_SYSTEMS=3`: three of the update's systems run only every third frame, each in another one: what stands between the camera and the characters (0.48 ms), which
   sounds are muffled (0.37), what is picked (0.31; all from log 94). All are on the longest way, so at most 0.77 ms of the frame (calculated). Measured next, start 14.
+- Log 106 (`BG3_SYSTEMS=1`): the update takes as long as in log 94, system by system. Log 107 (program of log 97, start 15): as slow while walking as the current program,
+  before the signal 19.3 ms (18.5 to 20.1), so nothing had become slower; log 97 had an easier walk. Standing, `1424e8540` takes 4.2 ms with the old program and 3.4 with
+  the current one, so the box test does help there.
+- While walking nearly all systems take about a quarter longer than standing, also those that have the same to do (log 106). Either the caches, which all cores share, or
+  GameThread queues for a core, as all threads have the same priority. `BG3_PREFER=GameThread` lets it go first; start 12 compares, log 110.
