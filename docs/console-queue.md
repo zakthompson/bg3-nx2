@@ -556,3 +556,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   single frames with them by chance, to see whether they close the gaps at all.
 - **The walk's own time hasn't become shorter:** 30.2 ms in log 115, 30.0, 30.5, 30.1, 29.8 and 30.4 in logs 143, 144, 146, 147 and 148 (with savings partly off), though clothes beside, distances and the scripts' garbage add up to 1.8 ms in turns. Standing it has: 22.9 to 21.9 ms, where turns say 1.3.
   Runs differ, as other people cross the way each time, but that is a guess. Next: log 150, start 8, `beside+ranges+lua:3`: the three together.
+- **Log 149** (start 15, single frames, `waker/wake:3`, 280 frames): with WorkerThreadScheduler first the time in which a worker sleeps though a job is ready falls from 3.1 to 1.8 ms per frame (2.17 to 1.40 ± 0.21 where it is to be woken, 0.92 to 0.41 ± 0.08 where all that are wanted are busy).
+  The drawing isn't shorter for it (10.9 and 10.4 ± 0.3 ms), nor the frame (−0.04 ± 0.27 ms walking). So the jobs that wait aren't those the frame waits for: a few long ones after each other and GameThread's own work are. More work side by side doesn't help here,
+  shorter long jobs do. Both ways and `BG3_QUICK_HIDDEN` are out of the program again (last in commit d939f48).

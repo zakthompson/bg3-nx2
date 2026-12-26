@@ -5,11 +5,6 @@
 //   BG3_PREFER=<name>[,<name>…]  lets these threads (GameThread, main, WT/High/WT_0) go first: one step above the others. With
 //                                BG3_AB=prefer:<seconds> in turns with the same priority for all.
 //
-// The game's workers don't take a job by themselves when they sleep: every job goes through one thread, WorkerThreadScheduler, that wakes them. With
-// the priority of the others it queues for a core behind the server and what loads. In log 145 jobs of the drawing were ready while a worker slept for
-// 2.3 ms of each frame (10 at worst), nearly always the last one it would have woken.
-//   BG3_WAKER_FIRST=1            it goes first as well. With BG3_AB=waker:<seconds> in turns with not.
-//
 // Six threads that go first can keep everybody else from running, and where they wait in a loop for one of the others that never ends:
 // that is suspected, not proven, for log 116, where the program stood still while the city was loading. So a thread like the others
 // tells every few ms that it got a core, and a guard before all of them puts all threads on one step again when that stops, or when no
@@ -29,7 +24,6 @@
 enum { MS = 1000000, NO_CORE = 60, NO_PICTURE = 300, PAUSE = 250 }; // ms
 extern volatile uint64_t bg3_frames_presented;
 static uint32_t g_beat, g_want, g_again; // of the thread like the others; whether they are to go first; count of when to name them again
-static uint32_t g_waker; // whether the one that wakes the workers goes first, too
 static uint32_t g_no_core, g_no_picture, g_longest; // how often, and the longest time without a core in ms
 
 static void tell(int on, int say) {
@@ -41,11 +35,6 @@ static void tell(int on, int say) {
         if (l && say) fprintf(stderr, "[prefer] %s: %d threads go %s\n", name, threads, on ? "first" : "with the others");
         n += l, n += *n == ',';
     }
-    static int waker; // was told to go first
-    const int first = on && __atomic_load_n(&g_waker, __ATOMIC_RELAXED);
-    if (!first && !waker) return;
-    const int threads = os_thread_prefer("WorkerThreadSch", waker = first);
-    if (say) fprintf(stderr, "[prefer] what wakes the workers: %d threads go first\n", threads);
 }
 static int stuck(uint32_t no_picture) { // 1: nobody goes first any more, for good
     enum { FINE, ONCE, ALIKE, LOOKED, OVER };
@@ -107,9 +96,6 @@ void bg3_prefer_frame(void) {
     if (!names || !*names) return;
     if (!runs) runs = os_thread_start(like_the_others, NULL, 0x4000) || os_thread_start(before_all, NULL, 0x10000) ? -1 : 1;
     __atomic_store_n(&g_want, runs > 0 && !bg3_ab_off("prefer"), __ATOMIC_RELAXED);
-    const char *w = getenv("BG3_WAKER_FIRST");
-    const uint32_t waker = w && atoi(w) && !bg3_ab_off("waker");
-    if (waker != __atomic_exchange_n(&g_waker, waker, __ATOMIC_RELAXED)) __atomic_fetch_add(&g_again, 1, __ATOMIC_RELAXED); // the guard tells it
     if (++frame % 300) return;
     __atomic_fetch_add(&g_again, 1, __ATOMIC_RELAXED);
     fprintf(stderr, "[prefer] since the start: all alike again %u times as the others got no core, %u times as no picture came; the longest without a core %u ms\n",
