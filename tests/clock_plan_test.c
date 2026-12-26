@@ -23,5 +23,7 @@ int main(void) {
     assert(clock_plan(&p, 300, 1 * s, 1, 1, 1) && !clock_plan(&p, 300, 2 * s, 0, 1, 1) && !clock_plan(&p, 300, 3 * s, 1, 1, 1)); // undocked: over
     p = (ClockPlan){.fast = 1700000000};
     assert(!clock_plan(&p, 300, 1 * s, 1, 1, 1));
+    const uint32_t rates[] = {306000000, 561000000, 1007250000}; // handheld clocks: only what the system lists
+    assert(clock_listed(rates, 3, 561) == 561000000 && clock_listed(rates, 3, 1007) == 1007250000 && !clock_listed(rates, 3, 1100) && !clock_listed(rates, 0, 561));
     puts("ok");
 }

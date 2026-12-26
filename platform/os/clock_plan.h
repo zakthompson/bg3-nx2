@@ -18,4 +18,13 @@ static inline int clock_plan(ClockPlan *p, unsigned seconds, uint64_t now, int d
     if (!p->first) p->first = now;
     return 1;
 }
+
+// BG3_HANDHELD_CLOCKS=1: docked, but with the clocks of handheld mode, to see how the game would run there without anybody holding the
+// console. Only rates that the system lists itself, and no others than these.
+enum { HANDHELD_CLOCKS = 3 };
+static const uint32_t handheld_mhz[HANDHELD_CLOCKS] = {1100, 561, 2133}; // processor, graphics chip, memory, as logged in handheld mode
+static inline uint32_t clock_listed(const uint32_t *rates, int n, uint32_t mhz) { // 0: the system doesn't have it
+    for (int i = 0; i < n; i++) if (rates[i] / 1000000 == mhz) return rates[i];
+    return 0;
+}
 #endif

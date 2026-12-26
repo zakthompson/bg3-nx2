@@ -94,11 +94,74 @@ static void clock_check(void) { // every 100 ms
     if (g_plan.over && !over) fprintf(stderr, "[clock] over: stays at the normal rate from here on\n");
     mutexUnlock(&g_clock_lock);
 }
+// BG3_HANDHELD_CLOCKS=1, see clock_plan.h. The system sets its own rates again now and then (after its loading mode, for one), so
+// this looks every second. When the console is taken out of the dock it is over: then the system has the right ones.
+static struct { u32 to[HANDHELD_CLOCKS], before[HANDHELD_CLOCKS]; int set, over; unsigned again; } g_hand;
+static const PcvModuleId hand_module[HANDHELD_CLOCKS] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
+static Result set_clock(PcvModuleId what, u32 hz) {
+    ClkrstSession s;
+    Result rc = clkrstOpenSession(&s, what, 3);
+    if (R_FAILED(rc)) return rc;
+    rc = clkrstSetClockRate(&s, hz);
+    clkrstCloseSession(&s);
+    return rc;
+}
+static u32 listed(PcvModuleId what, u32 wanted) {
+    ClkrstSession s;
+    u32 rates[64];
+    s32 n = 0;
+    PcvClockRatesListType type = 0;
+    if (R_FAILED(clkrstOpenSession(&s, what, 3))) return 0;
+    const Result rc = clkrstGetPossibleClockRates(&s, rates, 64, &type, &n);
+    clkrstCloseSession(&s);
+    if (R_FAILED(rc) || n < 0 || n > 64) n = 0;
+    char text[700] = "";
+    int l = 0;
+    for (s32 i = 0; i < n && l < 660; i++) l += snprintf(text + l, sizeof text - (size_t)l, " %u", rates[i]);
+    fprintf(stderr, "[clock] module %d: 0x%x, list of kind %d:%s\n", (int)what, rc, (int)type, text);
+    return type == PcvClockRatesListType_Discrete ? clock_listed(rates, n, wanted) : 0;
+}
+static void hand_back(void) { // with the lock held
+    if (!g_hand.set) return;
+    g_hand.set = 0;
+    if (appletGetOperationMode() != AppletOperationMode_Console) return;
+    int wrong = 0;
+    for (int i = 0; i < HANDHELD_CLOCKS; i++) set_clock(hand_module[i], g_hand.before[i]);
+    for (int i = 0; i < HANDHELD_CLOCKS; i++) wrong += hertz(hand_module[i]) != g_hand.before[i];
+    if (wrong) appletSetCpuBoostMode(ApmCpuBoostMode_FastLoad), appletSetCpuBoostMode(ApmCpuBoostMode_Normal); // the system sets all of them again
+    fprintf(stderr, "[clock] docked clocks again: CPU %u, GPU %u, memory %u MHz\n", mhz(PcvModuleId_CpuBus), mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
+}
+static void hand_check(void) { // every 100 ms
+    static unsigned calls;
+    static int want = -1;
+    if (want < 0) want = getenv("BG3_HANDHELD_CLOCKS") && atoi(getenv("BG3_HANDHELD_CLOCKS")) && !getenv("BG3_CPU_TEST");
+    if (!want || ++calls % 10) return;
+    mutexLock(&g_clock_lock);
+    if (!g_hand.over && appletGetOperationMode() != AppletOperationMode_Console) g_hand.over = 1, fprintf(stderr, "[clock] not docked: the system's own clocks\n");
+    const int playing = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load;
+    if (!g_hand.over && playing) {
+        if (!g_hand.to[0]) for (int i = 0; i < HANDHELD_CLOCKS; i++) {
+            g_hand.before[i] = hertz(hand_module[i]);
+            if (!(g_hand.to[i] = listed(hand_module[i], handheld_mhz[i])) || !g_hand.before[i]) g_hand.over = 1;
+        }
+        int changed = 0;
+        for (int i = 0; i < HANDHELD_CLOCKS && !g_hand.over; i++) {
+            if (hertz(hand_module[i]) == g_hand.to[i]) continue;
+            const Result rc = set_clock(hand_module[i], g_hand.to[i]);
+            changed = g_hand.set = 1;
+            if (R_FAILED(rc) || hertz(hand_module[i]) != g_hand.to[i]) g_hand.over = 1, fprintf(stderr, "[clock] module %d refuses %u Hz: 0x%x\n", (int)hand_module[i], g_hand.to[i], rc);
+        }
+        if (changed && (g_hand.again++ < 5 || g_hand.again % 100 == 0))
+            fprintf(stderr, "[clock] handheld clocks set, time %u: CPU %u, GPU %u, memory %u MHz\n", g_hand.again, mhz(PcvModuleId_CpuBus), mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
+        if (g_hand.over) hand_back(), fprintf(stderr, "[clock] NO HANDHELD CLOCKS in this run\n");
+    }
+    mutexUnlock(&g_clock_lock);
+}
 void switch2_clock_end(void) { // also after a crash, so it doesn't wait for a lock for ever
     int locked = 0;
     for (int i = 0; i < 20 && !(locked = mutexTryLock(&g_clock_lock)); i++) svcSleepThread(10000000);
-    g_plan.over = 1;
-    cpu_clock(0);
+    g_plan.over = 1, g_hand.over = 1;
+    cpu_clock(0), hand_back();
     if (locked) mutexUnlock(&g_clock_lock);
 }
 static void monitor(void *unused) {
@@ -111,7 +174,7 @@ static void monitor(void *unused) {
     uint64_t frames = 0, idle[CORES] = {0}, then = os_monotonic_ns();
     int lists = 0;
     for (;;) {
-        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check();
+        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check(), hand_check();
         uint64_t now = os_monotonic_ns(), shown = bg3_frames_presented;
         double seconds = (double)(now - then) / 1e9;
         char busy[CORES * 6 + 1] = "";
