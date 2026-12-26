@@ -47,6 +47,7 @@ int bg3_ab_off(const char *name) {
     for (const char *c = g_names; c < at; c++) place += *c == '+';
     return many_off >> place & 1;
 }
+int bg3_ab_side(void) { return __atomic_load_n(&g_off, __ATOMIC_RELAXED); }
 static double part(const Side *s, double p) {
     unsigned seen = 0;
     for (int i = 0; i < BINS; i++) if ((seen += s->bin[i]) >= p * s->n) return (i + 1) * 0.25;

@@ -7,7 +7,9 @@
 //
 // BG3_PROFILE_STACKS=1 also writes stacks.bin: for each place in the game, what on its stack looks like a return address into
 // the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
+// With BG3_AB=<name>:<seconds> each also tells the turn it is from, and tools/profile.py --sides compares both.
 #include "profile.h"
+#include "vk_ab.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,12 +19,13 @@ enum { PLACES = 1 << 17, PENDING = 1 << 15, NAMES = 48, KINDS = 3 };
 typedef struct { uint64_t place; uint32_t n[KINDS]; } Count; // place: which code << 56 | name << 48 | offset / 16; 0: free
 static Count *g_count;
 static uint64_t g_pending[PENDING], g_code, g_code_size, g_lost;
-static uint32_t *g_stacks; // each: how many addresses | kind << 8 | name << 16; offset in the code / 4; the addresses - 0x140000000
+static uint32_t *g_stacks; // each: how many addresses | kind << 8 | 1 << 10 in the off turns of BG3_AB | name << 16; offset in the code / 4; the addresses - 0x140000000
 static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
-enum { STACKS = 4 << 20, DEPTH = 48, LOOK = 1024 };
+enum { STACKS = 8 << 20, DEPTH = 48, LOOK = 1024 };
 extern uint64_t g_bg3_moved;
 static uint32_t g_pending_n, g_frames[KINDS], g_samples[KINDS];
-static double g_ms[KINDS];
+static double g_ms[KINDS], g_side_ms[2]; // the latter only while there is room for stacks
+static uint32_t g_side_frames[2];
 static char g_name[NAMES][16];
 static uint32_t g_names, g_ended, g_kind; // the frames that have ended, and what the last one was like
 static double g_last_ms;
@@ -61,7 +64,9 @@ static void got(void *unused, const char *name, uint64_t pc, uint64_t x4) { // w
     if (g_stacks && which == 'g') stack(x4, (uint32_t)name_of(name), at);
 }
 static void count(int kind) {
-    for (uint32_t i = g_stacks_from; i < g_stacks_n; i += (g_stacks[i] & 255) + 2) g_stacks[i] |= (uint32_t)kind << 8;
+    const int off = bg3_ab_side();
+    if (g_stacks && g_stacks_n + DEPTH + 2 <= STACKS) g_side_frames[off]++, g_side_ms[off] += g_last_ms;
+    for (uint32_t i = g_stacks_from; i < g_stacks_n; i += (g_stacks[i] & 255) + 2) g_stacks[i] |= (uint32_t)kind << 8 | (uint32_t)off << 10;
     g_stacks_from = g_stacks_n;
     for (uint32_t i = 0; i < g_pending_n; i++) {
         const uint64_t p = g_pending[i];
@@ -80,6 +85,7 @@ static void write_all(void) {
     if (!f) return;
     static const char *const kinds[KINDS] = {"usual", "long, waiting for the graphics chip", "long, processor"};
     for (int k = 0; k < KINDS; k++) fprintf(f, "kind %d %u frames %.0f ms %u samples: %s\n", k, g_frames[k], g_ms[k], g_samples[k], kinds[k]);
+    for (int s = 0; s < 2; s++) fprintf(f, "side %d %u frames %.0f ms\n", s, g_side_frames[s], g_side_ms[s]);
     fprintf(f, "lost %llu\n", (unsigned long long)g_lost);
     for (uint32_t i = 0; i < g_names; i++) fprintf(f, "name %u %s\n", i, g_name[i]);
     for (uint32_t i = 0; i < PLACES; i++) {

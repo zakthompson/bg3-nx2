@@ -6,6 +6,7 @@
 With stacks.bin beside it (BG3_PROFILE_STACKS=1):
   --all                 what each function takes together with all that it calls
   --callers-of 14297e400   the chains of callers that lead there
+  --sides               with BG3_AB: what each function takes with all that it calls, in the turns that are on and off
 The names come from the game's own files on this computer, so don't commit the output."""
 import argparse, bisect, collections, os, re, struct, subprocess, sys
 
@@ -87,14 +88,19 @@ def stacks(a):
     d = struct.unpack(f"<{len(d) // 4}I", d)
     i, total, by, chains, threads = 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
     paths = collections.Counter()
+    sides = [collections.Counter(), collections.Counter()]
     while i < len(d):
         n, thread, at = d[i] & 255, names.get(d[i] >> 16, "?"), d[i + 1] * 4
+        off = d[i] >> 10 & 1
         chain = [fns[bisect.bisect_right(offs, at + 15) - 1][1]] + [f for f in map(function, d[i + 2:i + 2 + n]) if f]
         i += n + 2
         if a.thread and not thread.startswith(a.thread):
             continue
         total += 1
+        sides[off][0] += 1
+        sides[off][-chain[0]] += 1  # the function itself, without what it calls
         for f in set(chain):
+            sides[off][f] += 1
             by[f] += 1
             threads[f][thread] += 1
         if a.tree_from in chain:
@@ -104,6 +110,18 @@ def stacks(a):
         if a.callers_of and chain[0] == a.callers_of:
             chains[tuple(chain[:a.depth])] += 1
     print(f"{total} samples in the game's code")
+    if a.sides:
+        frames = [(int(w[2]), float(w[4])) for w in map(str.split, open(a.file)) if w[0] == "side"]
+        print("frames: on %d of %.2f ms, off %d of %.2f ms" % (frames[0][0], frames[0][1] / frames[0][0], frames[1][0], frames[1][1] / frames[1][0]))
+        per = [{f: k / frames[s][0] for f, k in sides[s].items()} for s in (0, 1)]
+        for what, keep in (("with what they call", lambda f: f >= 0), ("by themselves", lambda f: f < 0)):
+            rows = sorted(((per[0].get(f, 0) - per[1].get(f, 0), f) for f in set(per[0]) | set(per[1]) if keep(f)), key=lambda r: -abs(r[0]))[:a.top]
+            label = demangle([sym.get(abs(f), "") for _, f in rows])
+            print(f"samples per frame, functions {what}: difference, on, off")
+            for x, f in rows:
+                noise = (sides[0][f] / frames[0][0] ** 2 + sides[1][f] / frames[1][0] ** 2) ** .5
+                print(f"  {x:+7.3f} ± {noise:.3f} {per[0].get(f, 0):8.3f} {per[1].get(f, 0):8.3f}  {'all' if not f else format(abs(f), 'x')}  {label.get(sym.get(abs(f), ''), '')[:90]}")
+        return
     label = demangle([sym.get(f, "") for f, _ in by.most_common(a.top)]) if a.all else {}
     if a.all:
         for f, k in by.most_common(a.top):
@@ -130,12 +148,13 @@ def main():
     a.add_argument("--thread")
     a.add_argument("--top", type=int, default=40)
     a.add_argument("--all", action="store_true")
+    a.add_argument("--sides", action="store_true")
     a.add_argument("--callers-of", type=lambda x: int(x, 16))
     a.add_argument("--tree-from", type=lambda x: int(x, 16), help="what this function calls, --depth levels down")
     a.add_argument("--least", type=float, default=1, help="percent; smaller branches aren't shown")
     a.add_argument("--depth", type=int, default=9)
     a = a.parse_args()
-    if a.all or a.callers_of or a.tree_from:
+    if a.all or a.callers_of or a.tree_from or a.sides:
         return stacks(a)
     kinds, names, rows = [], {}, []
     for line in open(a.file):

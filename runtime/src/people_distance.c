@@ -4,6 +4,7 @@
 //
 //   BG3_PEOPLE_DISTANCE=<metres>  how far people are drawn and moved; 0 or unset: as far as the game wants.
 //                                 With BG3_AB=people:<seconds> in turns with the game's own way.
+//   BG3_PEOPLE_NEAR=<metres>      only to measure what people cost: with BG3_AB=near:<seconds> every other turn has only those so near.
 //
 // 1. Moving: a check at the start of the game's function for one figure. If the figure is far, the check notes it and leaves the
 //    function as the game itself does with figures that needn't move. The server's own figures aren't touched.
@@ -212,7 +213,9 @@ void bg3_people_frame(void) {
     static uint32_t frame, on;
     if (!(g_far > 0) && !g_cameras_only) return;
     const int off = !(g_far > 0) || bg3_ab_off("people");
-    bg3_people_far = off ? 0 : g_far, on += !off;
+    static float near = -1;
+    if (near < 0) near = getenv("BG3_PEOPLE_NEAR") ? strtof(getenv("BG3_PEOPLE_NEAR"), NULL) : 0;
+    bg3_people_far = off ? 0 : near > 0 && bg3_ab_off("near") ? near * near : g_far, on += !off;
     bg3_people_watch = !off || g_cameras_only;
     lock();
     const uint32_t next = (g_now + 1) % 3;
