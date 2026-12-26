@@ -496,4 +496,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   program now asks for the limit and keeps to it. A second one in reserve would need pictures of our own and a copy for each; the calculation gives 2.2 instead of 3.2% shown too long for it.
 - `BG3_EVEN_TIME=1` (`even_time.c`): the game moves everything by the time between two looks at the clock (`142d1b730`), and with a reserve those are less even than the pictures on the screen. Calculated from log 133 with
   one in reserve, walking: the step and the time on the screen differ by 1.3 ms on average, 0.9 with the smoothed clock. So the reserve hardly makes movement uneven even without it. Start 12 (`time:3`), log 137.
+- **Even time steps** (log 137, start 12, `time:3`): how far the game's step is from the time its picture's successor took on the screen. Walking 2.0 ms on average instead of 3.8, by more than 8 ms in 3.9 instead of
+  8.4% of the pictures; standing 0.35 instead of 1.9 ms, and never by more than 8 instead of 4.2%. More than calculated. The frames take as long as before. Default on the console from now on; it only acts with a picture in reserve.
+- **What makes the walk slow** (log 133, 62 blocks of 300 frames, 24.6 to 36.5 ms): not single frames, but stretches. Means over 3 s are above 33.3 ms for 21% of the time; with every frame 3 ms shorter it
+  would be 4%, with 4 ms 2%. What goes along with them is the number of figures with cloth close by: 8.3 in the slowest quarter, 3.2 in the fastest, about 0.6 ms for each, whether its cloth is
+  moved in that frame or rests. Together with the number of times that boxes are tested and the length of the lists that explains 87% of the differences. **It doesn't show a cause yet.** Next: start 2 with
+  `BG3_AB=near:3 | BG3_PEOPLE_NEAR=14`, people further than 14 m from the camera left out in every other turn, and a profile that keeps the turns apart (`tools/profile.py --sides`); log 139.
 
