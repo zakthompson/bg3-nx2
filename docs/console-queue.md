@@ -454,8 +454,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - Log 115 (start 13, `systems+prefer:3` with the six threads): standing 2.28 ± 0.20 ms less (20 pairs of turns), walking 2.78 ± 0.32 less (95 pairs). Over 35 ms 10.0% of the
   frames instead of 22.3%, 95% under 37.8 instead of 41.2 ms. The game's server ticks as often as before, 152 against 151 ms apart (150 asked for with `BG3_SERVER_US`), but 20
   of 2343 ticks come more than 0.2 s after the last instead of 1 of 2355, so the game's time loses a little there. Loading takes as long as without, to within 5 s.
-- Log 116 (start 14, everything on, held at 30) **stood still for good at 75% of loading**, with the default of six threads that go first. Not even the monitor's thread and the
-  sound's wrote anything any more, so all threads of the lower step had stopped. Logs 114 and 115 loaded with the same setting, so it depends on chance. Suspected: the six
+- Log 116 (start 14, everything on, held at 30) **stood still for good at 75% of loading**, with the default of six threads that go first. The log ends there too, but it
+  is written by a thread of the lower step, so it can't tell whether others went on. Logs 114 and 115 loaded with the same setting, so it depends on chance. Suspected: the six
   wait in loops for one of the others, which gets no core. Now a thread like the others tells every 4 ms that it runs, and a guard before all puts all threads on one step when
   that stops for 60 ms or no picture comes for 300. Both are counted (`[prefer] since the start`), which will tell whether the suspicion is right.
-
+- Logs 117 to 121 (start 14 with the guard, `elf-117`): five of five loaded. **That doesn't prove the guard:** only one of three loadings without it had hung, and five good ones in
+  a row would happen by chance about one time in eight. The guard never saw the others without a core for more than 20 ms (it acts at 60), so nothing supports the
+  suspicion yet. It acted 25 to 28 times in each run because no picture came for 300 ms, all of it normal for loading. Next: `stuck.txt`, and start 13, where the guard only watches.
+- Log 117, Act 3 held at 30, docked: standing 33.33 ms, 6.6% of the frames over 35 ms; walking 33.74 ms (29.6 per second), 21.2% over 35 ms, 1.1% over 45 ms. No gaps in the sound.

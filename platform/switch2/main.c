@@ -155,6 +155,8 @@ int main(void) {
     if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     switch2_log_start();
+    snprintf(text, sizeof text, "%s/stuck.txt", logs);
+    switch2_stuck_file(text);
     read_settings(ROOT "/settings.txt");
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);

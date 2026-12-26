@@ -10,6 +10,7 @@ void switch2_start_monitor(void);
 void switch2_clock_end(void); // the processor back at its normal rate, if it was raised (monitor.c)
 void switch2_memory_test(const char *file); // tells in the log which ways of mapping memory in pieces work; `file` is one to read
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
+void switch2_stuck_file(const char *path); // for os_stuck_report; made at the start, as nothing may be left that could open it later
 void switch2_log_start(void); // from now on a thread writes stderr to its file
 void switch2_log_flush(void);
 void switch2_error_reports(int newest, int all_names); // what is about crashes among the system's newest reports, into the log

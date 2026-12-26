@@ -6,9 +6,13 @@
 //                                BG3_AB=prefer:<seconds> in turns with the same priority for all.
 //
 // Six threads that go first can keep everybody else from running, and where they wait in a loop for one of the others that never ends:
-// in log 116 the whole program stood still while the city was loading. So a thread like the others tells every few ms that it got a
-// core, and a guard before all of them puts all threads on one step again when that stops, or when no picture comes: loading is
-// the others' work.
+// that is suspected, not proven, for log 116, where the program stood still while the city was loading. So a thread like the others
+// tells every few ms that it got a core, and a guard before all of them puts all threads on one step again when that stops, or when no
+// picture comes: loading is the others' work.
+//
+// When no picture comes for 10 s, the guard writes down twice where all threads are (stuck.txt beside the log), then puts them on one
+// step and looks again: pictures after that show that it was the priorities.
+//   BG3_PREFER_GUARD=0  it only does that, and doesn't step in before: to find out what happens without it.
 #include "prefer.h"
 #include "vk_ab.h"
 #include "../../platform/os/os.h"
@@ -31,22 +35,38 @@ static void tell(int on, int say) {
         n += l, n += *n == ',';
     }
 }
+static int stuck(uint32_t no_picture) { // 1: nobody goes first any more, for good
+    enum { FINE, ONCE, ALIKE, LOOKED, OVER };
+    static int step;
+    static const uint32_t at[LOOKED] = {10000, 12000, 20000};
+    if (step != FINE && step != OVER && no_picture < 1000) {
+        os_stuck_report(step == ONCE ? "pictures again, by itself" : "PICTURES AGAIN, with the same priority for all");
+        step = step == ONCE ? FINE : OVER;
+    } else if (step < LOOKED && no_picture >= at[step]) {
+        os_stuck_report(step == FINE ? "no picture for 10 s" : step == ONCE ? "none for 12 s; now all threads get the same priority" : "none for 20 s, for 8 of them with the same priority for all");
+        step++;
+    }
+    return step >= ALIKE;
+}
 // What the guard does each time, with what it sees: 1 if they go first now.
 static int guard(uint64_t now, uint32_t beat, uint64_t pictures) {
-    static uint64_t beat_at, picture_at, not_before, seen;
+    static uint64_t beat_at, picture_at, not_before, seen, last;
     static uint32_t beat_seen, again;
-    static int on, said;
+    static int on, said, only_watch = -1;
+    if (only_watch < 0) only_watch = getenv("BG3_PREFER_GUARD") && !atoi(getenv("BG3_PREFER_GUARD"));
+    if (last && now - last > 1000ull * MS) beat_at += now - last, picture_at += now - last; // the console slept, or its home screen was open
+    last = now;
     if (beat != beat_seen || !beat_at) beat_seen = beat, beat_at = now;
     if (pictures != seen || !picture_at) seen = pictures, picture_at = now;
     const uint32_t core = (uint32_t)((now - beat_at) / MS), picture = (uint32_t)((now - picture_at) / MS);
     if (core > g_longest) g_longest = core;
-    const int stuck = core > NO_CORE || picture > NO_PICTURE;
-    if (stuck) {
+    const int over = stuck(picture);
+    if (!only_watch && (core > NO_CORE || picture > NO_PICTURE)) {
         if (on) core > NO_CORE ? g_no_core++ : g_no_picture++;
         not_before = now + (uint64_t)PAUSE * MS;
     }
     const uint32_t a = __atomic_load_n(&g_again, __ATOMIC_RELAXED);
-    const int want = __atomic_load_n(&g_want, __ATOMIC_RELAXED) && now >= not_before;
+    const int want = __atomic_load_n(&g_want, __ATOMIC_RELAXED) && !over && now >= not_before;
     if (want != on || (on && a != again)) tell(want, want && !said), said |= want; // now and then again: the game may have started another thread of that name
     again = a;
     return on = want;

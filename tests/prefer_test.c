@@ -1,6 +1,7 @@
 // Which threads are told to go first, and when; and that the guard lets the others run.
 #define os_thread_prefer told_to
 #define os_thread_start starts
+#define os_stuck_report reports
 #include "../runtime/src/prefer.c"
 #include <assert.h>
 
@@ -13,6 +14,9 @@ int told_to(const char *name, int on) {
     strcat(strcat(g_names, name), ";");
     return 1;
 }
+static int g_reports;
+static const char *g_why = "";
+void reports(const char *why) { g_reports++, g_why = why; }
 int starts(void (*fn)(void *), void *arg, size_t stack) { return (void)arg, (void)stack, g_started += fn == like_the_others ? 1 : 10, 0; }
 
 static uint64_t g_ms = 1000, g_pictures;
@@ -40,6 +44,14 @@ int main(void) {
     assert(!after(240, 1, 1) && after(10, 1, 1) && g_on && g_calls == 18); // they run again, and a little later the six go first again
     assert(after(300, 1, 0) && !after(10, 1, 0) && !g_on && g_no_picture == 1 && g_no_core == 1); // no picture
     assert(!after(3000, 1, 0) && !after(240, 1, 1) && after(10, 1, 1) && g_on && g_longest == 570);
+    assert(!g_reports); // 3 s without a picture are nothing special while loading
+
+    g_ms += 60000, assert(after(100, 1, 1) && !g_reports); // the console slept
+    assert(!after(10500, 1, 0) && g_reports == 1 && !after(100, 1, 1) && g_reports == 2 && strstr(g_why, "by itself"));
+    assert(after(1000, 1, 1) && g_reports == 2); // that wasn't a reason to stop it for good
+    assert(!after(13000, 1, 0) && g_reports == 4 && !after(60000, 1, 0) && g_reports == 5);
+    assert(!after(10, 1, 1) && g_reports == 6 && strstr(g_why, "PICTURES AGAIN"));
+    assert(!after(30000, 1, 1) && !after(30000, 1, 0) && g_reports == 6); // for good, and nothing more to say
     puts("ok");
     return 0;
 }

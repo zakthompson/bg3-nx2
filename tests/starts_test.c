@@ -22,7 +22,7 @@ int main(void) {
     starts_use(&s[11]);
     assert(!strcmp(getenv("BG3_PREFER"), "GameThread,main,WT/High/WT_0,WT/High/WT_1,WT/High/WT_2,WT/High/WT_3") && !strcmp(getenv("BG3_AB"), "prefer:3") && !getenv("BG3_CPU_TEST"));
     starts_use(&s[12]);
-    assert(!strcmp(getenv("BG3_SLOW_SYSTEMS"), "3") && !strcmp(getenv("BG3_AB"), "systems+prefer:3"));
+    assert(!strcmp(getenv("BG3_PREFER_GUARD"), "0") && !strcmp(getenv("BG3_FPS_CAP"), "30"));
     starts_use(&s[13]);
     assert(!strcmp(getenv("BG3_QUICK_LOADS"), "1") && !strcmp(getenv("BG3_AB"), "nothing:7") && !strcmp(getenv("BG3_FPS_CAP"), "30") && // the end of the longest line
             !strcmp(getenv("BG3_TILE_CACHE_MB"), "128") && !strcmp(getenv("BG3_CLOTH_RATE"), "6:2,15:4,25:10"));

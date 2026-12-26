@@ -271,7 +271,7 @@ typedef struct Started {
     void *arg;
     struct Started *next;
     char name[16];
-    uint64_t sample_ticks; // the same for os_sample_threads
+    uint64_t sample_ticks, stuck_ticks; // the same for os_sample_threads and os_stuck_report
     uint64_t ticks, frame_ticks; // what it had used when switch2_busy_threads and os_thread_times last looked
     struct Started *newer, *older; // among the running ones
 } Started;
@@ -469,6 +469,53 @@ int os_thread_prefer(const char *name, int on) {
     for (Started *s = g_running; s; s = s->older) if (!strcmp(s->name, name)) n += R_SUCCEEDED(svcSetThreadPriority(s->t.handle, priority));
     mutexUnlock(&g_threads);
     return n;
+}
+static int g_stuck = -1;
+void switch2_stuck_file(const char *path) { g_stuck = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+// Any lock may be held by a thread that has stopped, so this waits for none: not for the log's, not for
+// the list of threads, and not for the heap's (printing a number with a fraction allocates).
+void os_stuck_report(const char *why) {
+    static uint64_t main_ticks;
+    static char line[1500];
+    if (g_stuck < 0) return;
+    int locked = 0;
+    for (int i = 0; i < 50 && !(locked = mutexTryLock(&g_threads)); i++) svcSleepThread(1000000);
+    int n = snprintf(line, sizeof line, "\n%llu ms: %s; the program is at %llx%s\n", (unsigned long long)os_monotonic_ns() / 1000000, why, (unsigned long long)os_program_start(),
+                     locked ? "" : "; SOMEONE HOLDS THE LIST OF THREADS");
+    write(g_stuck, line, (size_t)n);
+    int left = 100;
+    for (Started *s = g_running; left--; s = s->older) {
+        const Handle h = s ? s->t.handle : envGetMainThreadHandle();
+        uint64_t *before = s ? &s->stuck_ticks : &main_ticks;
+        u64 all = 0;
+        s32 priority = -1;
+        svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1), svcGetThreadPriority(&priority, h);
+        n = snprintf(line, sizeof line, "%-15s handle %x priority %x computed %llu us", !s ? "main" : s->name[0] ? s->name : "?", h, (unsigned)priority, (unsigned long long)armTicksToNs(all - *before) / 1000);
+        *before = all;
+        ThreadContext c;
+        Result rc = 1;
+        if (s != t_started && R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) rc = svcGetThreadContext3(&c, h), svcSetThreadActivity(h, ThreadActivity_Runnable);
+        if (R_SUCCEEDED(rc)) {
+            uint32_t word = 0;
+            const size_t got = os_read_other(c.cpu_gprs[0].x & ~3ull, &word, sizeof word);
+            n += snprintf(line + n, sizeof line - (size_t)n, " pc %lx lr %lx x0 %lx", c.pc.x, c.lr, c.cpu_gprs[0].x);
+            if (got == sizeof word) n += snprintf(line + n, sizeof line - (size_t)n, " (holds %x)", word);
+            n += snprintf(line + n, sizeof line - (size_t)n, " x1 %lx x2 %lx x4 %lx; from", c.cpu_gprs[1].x, c.cpu_gprs[2].x, c.cpu_gprs[4].x);
+            uint64_t frame[2], at = c.fp;
+            for (int i = 0; i < 8 && at && !(at & 7) && os_read_other(at, frame, sizeof frame) == sizeof frame; i++, at = frame[0])
+                n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)frame[1]);
+            uint64_t words[128];
+            const size_t have = c.cpu_gprs[4].x & 7 ? 0 : os_read_other(c.cpu_gprs[4].x, words, sizeof words) / sizeof *words;
+            n += snprintf(line + n, sizeof line - (size_t)n, "; the game's stack");
+            for (size_t i = 0, shown = 0; i < have && shown < 20; i++)
+                if (words[i] >= 0x140000000 && words[i] < 0x14a000000) n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)words[i]), shown++;
+        }
+        line[n++] = '\n';
+        write(g_stuck, line, (size_t)n);
+        if (!s) break;
+    }
+    fsync(g_stuck);
+    if (locked) mutexUnlock(&g_threads);
 }
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
