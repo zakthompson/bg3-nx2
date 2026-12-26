@@ -552,3 +552,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   are jobs besides those that run. Next: log 147, start 8, `lua/waker/wake:3`; then single frames again (start 15).
 - **Log 147** (start 8, `lua/waker/wake:3`, 118 pairs of turns walking, 19 standing; what each saves): `lua` 0.69 ± 0.14 ms standing, 0.26 ± 0.25 walking; `waker` 0.16 ± 0.17 and 0.38 ± 0.25; `wake` 0.37 ± 0.16 and 0.27 ± 0.25. Frames over 35 ms walking: 0.0, −2.1
   and −1.1 ± 1.3 points. No hang. `BG3_LUA_LAZY=1` is a **default**: clear while standing, not shown while walking. The other two are each within what turns of 3 s can feign, so they are measured once more as one. Next: log 148, start 8, `waker+wake:3`.
+- **Log 148** (start 8, `waker+wake:3`, both worker fixes as one, 116 pairs of turns walking, 20 standing): on minus off −0.07 ± 0.28 ms walking, +0.07 ± 0.14 standing. **No gain**; what log 147 showed was chance. Both stay off. Log 149 (start 15) records
+  single frames with them by chance, to see whether they close the gaps at all.
+- **The walk's own time hasn't become shorter:** 30.2 ms in log 115, 30.0, 30.5, 30.1, 29.8 and 30.4 in logs 143, 144, 146, 147 and 148 (with savings partly off), though clothes beside, distances and the scripts' garbage add up to 1.8 ms in turns. Standing it has: 22.9 to 21.9 ms, where turns say 1.3.
+  Runs differ, as other people cross the way each time, but that is a guess. Next: log 150, start 8, `beside+ranges+lua:3`: the three together.
