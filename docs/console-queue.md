@@ -536,4 +536,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   fewer; standing 0.15 ± 0.15. No hang. On the Mac it also ran through the inventory, the journal, the map and the way to the camp and back into play. `BG3_CLOTH_BESIDE=2` is the default on the console now.
 - Distances only every third frame (log 143): nothing, 0.22 ± 0.23 ms more walking. Taken out again (556454f has it).
 - Calculated from log 142: by what the systems say they use, another order gains 0.5 ms at most, except for the interface.
+- The same again with the walks that pass over kinds (log 144, start 12, three by chance, 117 pairs walking): clothes 0.68 ± 0.26 ms, frames over 35 ms 2.5 ± 1.5 points fewer, so log 143 holds. `kinds`: nothing, 0.11 ± 0.26 ms more;
+  taken out again (5076ae2 has it). That was the third try at these loops (logs 90 and 111). No hang.
 
