@@ -20,7 +20,7 @@ static int g_off;
 static unsigned char g_group[3][16];
 static int g_readers = 2;
 int bg3_view_readers(unsigned char *to[BG3_VIEW_READERS]) { to[0] = g_group[0], to[1] = g_group[1]; return g_readers; }
-int bg3_ab_off(const char *name) { return !strcmp(name, "overlap") && g_off; }
+int bg3_ab_off(const char *name) { return !strcmp(name, g_off == 2 ? "helps" : "overlap") && g_off; }
 
 enum { SIZE = 0x40000, LOOP_AT = 0, UPDATE_AT = 0x1000, SYSTEM_AT = 0x3000, WAITS_AT = 0x3400, GROUP_AT = 0x3500, LAST_AT = 0x3c00, DRAWS_AT = 0x4000, SYNC_AT = 0x6f00, EFFECTS_AT = 0x7000, QUEUE_AT = 0x7100, CALLS_AT = 0x7200, READERS_AT = 0x10000, PLAIN = 0x20000 };
 typedef struct { uint64_t x[31], sp, v[32][2], guest[64]; } State; // sp: how far the thread's stack is from where it was
@@ -62,7 +62,7 @@ static uint64_t g_game[0x10000] __attribute__((aligned(16))); // of the game's m
 static const uint64_t FIRST = 0x147d200b0;
 #define GAME(at) g_game[((at) - FIRST) / 8]
 static uint64_t g_pool = 0x1234;
-uint64_t test_waited[4], test_first[64]; // how often, and with which event, pool and number; the first value of each call
+uint64_t test_waited[4], test_first[64], test_clears = 1; // how often, and with which event, pool and number; the first value of each call; the 48 bytes with groups that it clears
 // Stands in for the game's function that waits. It changes all it may, and more.
 void test_waits(void);
 #ifdef __APPLE__
@@ -74,6 +74,7 @@ __asm__(".text\n.p2align 4\ntest_waits:\n"
 #endif
         GLOBAL("x9", "test_waited") "ldr x10, [x9]\n " GLOBAL("x12", "test_first") "str x7, [x12, x10, lsl #3]\n add x10, x10, #1\n str x10, [x9]\n str x6, [x9, #8]\n str x7, [x9, #16]\n"
         "add x11, x4, #8\n and x11, x11, #15\n lsl x11, x11, #32\n orr x11, x11, x2\n str x11, [x9, #24]\n" // the stack has to be even, not counting what was pushed
+        GLOBAL("x13", "test_clears") "ldr x13, [x13]\n sub x13, x7, x13\n cmp x13, #48\n b.hs 1f\n str wzr, [x7, #4]\n 1:\n"
         "ldr x16, [x4], #8\n mov x17, #2\n mov x0, #1\n mov x1, #1\n mov x2, #1\n mov x3, #1\n mov x5, #1\n mov x6, #1\n mov x7, #1\n mov x8, #1\n mov x9, #1\n mov x10, #1\n mov x11, #1\n"
         "mov x12, #1\n mov x13, #1\n mov x14, #1\n mov x15, #1\n mov x22, #1\n mov x23, #1\n mov x25, #1\n mov x27, #1\n mov x28, #1\n"
         "movi v0.16b, #1\n movi v7.16b, #1\n movi v8.16b, #1\n movi v15.16b, #1\n movi v31.16b, #1\n ret\n");
@@ -293,6 +294,13 @@ int main(void) {
     // The views aren't as expected: all of the drawing first. The last job was another one: it doesn't go on early at all.
     g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && !g_drawing && g_sum.animated == 4), g_readers = 2;
     SAME(LAST), SAME(SYSTEM), g_ran++, SAME(SIGNAL), CALLED(), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event), SAME(SIGNAL), CALLED();
+    // It helps while it isn't known yet what is seen: those groups come first, by the game's function alone, and then not again.
+    g_ways |= HELPS, DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    test_clears = (uint64_t)(uintptr_t)g_beside;
+    BESIDE(0, 9), BESIDE(2, 2), g_slept = 0, GOES_ON_EARLY(), CALLED(IS(0), IS(2), group), assert(!g_slept && g_sum.helped == 2), SKIPS_LAST(), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED();
+    // Off in its turn: as without it.
+    g_off = 2, BESIDE(0, 9), BESIDE(1, 1), g_slept = 0, GOES_ON_EARLY(), CALLED(group, IS(0), IS(1)), assert(g_slept == 9 && g_sum.helped == 2), SKIPS_LAST(), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED(), g_off = 0;
+    g_ways &= ~HELPS, test_clears = 1, memset(g_beside, 0, sizeof g_beside);
     // And on past the system: there it only takes back the event, and all of the drawing, with what was held back, comes before the second one.
     g_ways = LATER | SOONER | ANIMATED, g_until[1] = THIS + 1;
     DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), assert(g_as_known);

@@ -23,6 +23,10 @@
 //               of their words later
 //  11  both       as 9, but it doesn't wait before ecl::CharacterManager for the rest of the drawing: only before ecl::AnimationUpdateSystem.
 //               What is seen has been looked for by then, but as with 2 the recording can find an object that moves where it is a frame later
+// +16  helps      with 9 and 11: GameThread doesn't stand still until it is known what is seen, but clears the groups with the physics and the
+//               scripts' garbage meanwhile (BESIDES) with the game's own function, which does other jobs as long as they aren't done. Without
+//               this it only turns to them afterwards, which took 2 ms of every frame on the console (logs 252 and 253). BG3_AB=helps:<seconds>
+//               compares the two
 //   4          for BG3_WATCH: GameThread waits as in the game, but what is held back with 1 is held back too, to see what is left
 //
 // With 2 GameThread waits a second time, now for all of the drawing, before ecl::AnimationUpdateSystem; what changes lamps, particles and the
@@ -34,7 +38,7 @@
 // it, so while GameThread waits at one, no other part of the update is at work. If the system isn't in a frame, GameThread waits before its
 // signal, and in the next frame it doesn't go on early.
 //
-//   BG3_OVERLAP=<1, 2, 3, 4, 9 or 11>
+//   BG3_OVERLAP=<1, 2, 3, 4, 9, 11, 25 or 27>
 //   BG3_OVERLAP_UNTIL=<a>,<b>   other systems to wait at, by the address of their functions; 0: only before the signal
 //   BG3_AB=overlap:<seconds>    in turns with the game's own order
 //   BG3_OVERLAP_SLOWER=<ms>     only for tests on the Mac, where the drawing is through before the update has got anywhere: with BG3_TURNS=1
@@ -153,7 +157,7 @@ static const struct { uint64_t fn; uint32_t at, is; } reader[READERS] = {{0x1425
               {0x147444530, 0x78d0, 0x14}, {0x1474431f0, 0xf98, 0x14}, {0x147450690, 0x5d8, 0x20}};
 extern volatile uint64_t bg3_played_from;
 typedef struct { uint64_t fn, rdi, rsi, rdx; } Call;
-enum { LATER = 1, SOONER = 2, ONLY_HOLDS = 4, ANIMATED = 8, LAST_FIRST = SOONER | ANIMATED, NOT_YET_NS = 50000000 };
+enum { LATER = 1, SOONER = 2, ONLY_HOLDS = 4, ANIMATED = 8, HELPS = 16, LAST_FIRST = SOONER | ANIMATED, NOT_YET_NS = 50000000 };
 static int g_ways;                    // LATER: GameThread begins the next frame at once; SOONER: it waits only for what still reads the level
 static const uint64_t ADDS_EFFECTS = 0x1422e60e0; // ls::EffectsManager: adds the jobs of the next frame's effects, so this frame's have to be done
 static uint64_t g_until[2];           // the functions of the systems before which GameThread waits: for what reads the level, and for all of the drawing
@@ -163,7 +167,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t nested, alone, added[3], still_begun, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, besides, most_besides, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t nested, alone, helped, added[3], still_begun, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, besides, most_besides, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 // The way of one frame, from its signal to the next, in ns after the signal: added up for the frames that took longer than 35 ms and for the others
 // of those in which GameThread went on early. "Drawn" is seen by GameThread only where it asks, so it's the last job's beginning that counts.
@@ -249,7 +253,7 @@ __attribute__((used)) uint64_t bg3_overlap_holds(int which, uint64_t of, uint64_
     return 1;
 }
 
-static struct { int what, step, n; const void *of; const uint8_t *event; unsigned char *group[BG3_VIEW_READERS]; int all, first; } g_now; // what GameThread is waiting for
+static struct { int what, step, n; const void *of; const uint8_t *event; unsigned char *group[BG3_VIEW_READERS]; int all, first, beside; } g_now; // what GameThread is waiting for
 static const Call *call(uint64_t fn, uint64_t rdi, uint64_t rsi, uint64_t rdx) {
     static Call c;
     c.fn = fn, c.rdi = rdi, c.rsi = rsi, c.rdx = rdx;
@@ -291,12 +295,12 @@ enum { ALL_BESIDES = 3 };
 static const uint64_t BESIDES[ALL_BESIDES] = {0x147d200b0, 0x147d200b8, 0x147d200d0};
 static const uint8_t *beside(int i) { return *(const uint8_t *const volatile *)(uintptr_t)(BESIDES[i] + g_bg3_moved); }
 static uint32_t flags_of(const uint8_t *group) { return __atomic_load_n((const uint32_t *)(const void *)(group + FLAGS), __ATOMIC_ACQUIRE); }
-static const Call *clears(void) { // the next of them. NULL: all are cleared
-    while (g_now.n < ALL_BESIDES) {
-        const uint8_t *group = beside(g_now.n++);
+static const Call *clears(int helps) { // the next of them. NULL: all are cleared. helps: the game's function does the waiting. Only GameThread ever waits for these
+    while (g_now.beside < ALL_BESIDES) {
+        const uint8_t *group = beside(g_now.beside++);
         if (!group || !(flags_of(group) & IN_USE)) continue;
         const uint64_t from = os_monotonic_ns();
-        if (!(flags_of(group) & IS_DONE)) until_done(group), g_sum.alone++, took(from, &g_sum.besides, &g_sum.most_besides);
+        if (!helps && !(flags_of(group) & IS_DONE)) until_done(group), g_sum.alone++, took(from, &g_sum.besides, &g_sum.most_besides);
         return call(g_waits_group, (uint64_t)(uintptr_t)group, 1, 0);
     }
     return NULL;
@@ -322,7 +326,7 @@ static const Call *begins(void) { // the animations. NULL: they have begun alrea
     __atomic_store_n((uint64_t *)(void *)(group + BEFORE), 0, __ATOMIC_SEQ_CST);
     return call(g_begins, (uint64_t)(uintptr_t)group, 0, 0);
 }
-enum { SHORT, ITS_GROUPS, LAST_BEGINS, LAST_ENDS, EVENT, WAITED, SIGNAL_NOW, DRAWN, THEN_HELD, BEFORE_SIGNAL, ALONE, GOES_ON };
+enum { SHORT, MEANWHILE, ITS_GROUPS, LAST_BEGINS, LAST_ENDS, EVENT, WAITED, SIGNAL_NOW, DRAWN, THEN_HELD, BEFORE_SIGNAL, ALONE, GOES_ON };
 // The way through the waiting: returns what to call next, or nothing when GameThread may go on.
 static const void *on(void) {
     if (g_animations) __atomic_store_n((uint64_t *)(void *)(g_animations + BEFORE), g_before, __ATOMIC_SEQ_CST), g_animations = NULL;
@@ -332,8 +336,14 @@ static const void *on(void) {
         if (!(g_ways & LAST_FIRST) || !g_as_known || __atomic_load_n(&g_taken, __ATOMIC_ACQUIRE) == 3) break;
         if (!opened()) break;
         g_now.n = bg3_view_readers(g_now.group);
-        if (g_now.n > 0) g_now.step = ITS_GROUPS;
+        if (g_now.n > 0) g_now.step = MEANWHILE, g_now.beside = g_now.first && (g_ways & HELPS) && !bg3_ab_off("helps") ? 0 : ALL_BESIDES;
         break;
+    case MEANWHILE: {
+        const Call *c = clears(1);
+        if (c) { g_sum.helped++; return c; }
+        g_now.step = ITS_GROUPS;
+        break;
+    }
     case ITS_GROUPS:
         while (g_now.n) until_done(g_now.group[--g_now.n]);
         until_seen();
@@ -358,7 +368,7 @@ static const void *on(void) {
         if (g_now.first) {
             g_now.first = 0;
             if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { // the animations may begin; GameThread waits for the drawing later
-                g_now.step = ALONE, g_now.n = 0, passes(AT_EARLY);
+                g_now.step = ALONE, g_now.beside = 0, passes(AT_EARLY);
                 const Call *c = begins();
                 if (c) return c;
                 break;
@@ -409,7 +419,7 @@ static const void *on(void) {
         g_now.step = g_now.what == OVERLAP_SIGNALS ? BEFORE_SIGNAL : GOES_ON;
         break;
     case ALONE: {
-        const Call *c = clears();
+        const Call *c = clears(0);
         if (c) return c;
         g_now.n = 0, g_now.step = GOES_ON;
         break;
@@ -476,7 +486,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             next = on(), asked = 1;
             break;
         }
-        if (g_event && g_later) { g_now.what = what, g_now.of = of, g_now.n = 0, g_now.step = ALONE, next = on(), asked = 1; break; } // not yet
+        if (g_event && g_later) { g_now.what = what, g_now.of = of, g_now.beside = 0, g_now.step = ALONE, next = on(), asked = 1; break; } // not yet
         if (g_event) next = owes(what, of, 0), asked = 1;
         break;
     case OVERLAP_WAITED:
@@ -514,8 +524,8 @@ void bg3_overlap_frame(void) {
                 k ? "over" : "under", g_way[k].n, at[AT_OPENED], at[AT_SEEN], at[AT_EARLY], at[AT_SYNC], at[AT_UPDATE], at[AT_LAST], at[AT_MEETS], at[AT_SIGNAL]);
     }
     memset(g_way, 0, sizeof g_way);
-    fprintf(stderr, "[overlap] waited for the physics and the scripts %u times, %.2f ms each (at most %.1f); added by the update and kept for the drawing: %u physics, %u after it, %u for the scripts; groups not cleared by then: %u\n",
-            g_sum.alone, g_sum.alone ? (double)g_sum.besides / g_sum.alone / 1e6 : 0., (double)g_sum.most_besides / 1e6, g_sum.added[0], g_sum.added[1], g_sum.added[2], g_sum.still_begun);
+    fprintf(stderr, "[overlap] waited for the physics and the scripts %u times, %.2f ms each (at most %.1f), and cleared %u groups while the drawing looked for what is seen; added by the update and kept for the drawing: %u physics, %u after it, %u for the scripts; groups not cleared by then: %u\n",
+            g_sum.alone, g_sum.alone ? (double)g_sum.besides / g_sum.alone / 1e6 : 0., (double)g_sum.most_besides / 1e6, g_sum.helped, g_sum.added[0], g_sum.added[1], g_sum.added[2], g_sum.still_begun);
     memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.besides = g_sum.most_besides = g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 
@@ -541,7 +551,7 @@ void bg3_overlap_tell(void) {
 static const uint64_t CHARACTERS = 0x143736e70, ANIMATIONS = 0x145b0e1f0; // ecl::CharacterManager, ecl::AnimationUpdateSystem
 int bg3_overlap_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
     const char *e = getenv("BG3_OVERLAP"), *until = getenv("BG3_OVERLAP_UNTIL"), *slower = getenv("BG3_OVERLAP_SLOWER");
-    g_ways = e ? atoi(e) & (LATER | SOONER | ONLY_HOLDS | ANIMATED) : 0, g_until[0] = CHARACTERS, g_until[1] = ANIMATIONS;
+    g_ways = e ? atoi(e) & (LATER | SOONER | ONLY_HOLDS | ANIMATED | HELPS) : 0, g_until[0] = CHARACTERS, g_until[1] = ANIMATIONS;
     g_slower = slower ? strtoull(slower, NULL, 10) * 1000000 : 0;
     if (g_slower) bg3_turns_begins = slows;
     if (until) { char *rest; g_until[0] = strtoull(until, &rest, 16), g_until[1] = *rest ? strtoull(rest + 1, NULL, 16) : 0; }
