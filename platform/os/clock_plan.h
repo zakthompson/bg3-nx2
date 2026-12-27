@@ -27,6 +27,9 @@ static const uint32_t handheld_hz[HANDHELD_CLOCKS] = {1100800000, 561000000, 213
 static const uint32_t docked_hz[HANDHELD_CLOCKS] = {998400000, 1007250000, 3200000000};
 static inline int clock_in_range(const uint32_t *range, int n, uint32_t hz) { return n == 2 && range[0] <= hz && hz <= range[1]; }
 static inline int clock_is(uint32_t is, uint32_t wanted) { return is && (is > wanted ? is - wanted : wanted - is) < 2000000; } // the chip has steps
+// BG3_HANDHELD_CPU=<1200 or 1300>, with BG3_HANDHELD_CLOCKS: a processor a little faster than in handheld mode, for a measurement only (Zak,
+// 2026-12-27). Nothing else is taken, and it is the chip's step below, never one above.
+static inline uint32_t clock_processor(int mhz) { return mhz == 1200 ? 1190400000 : mhz == 1300 ? 1292800000 : handheld_hz[0]; }
 // What to go back to: the rate found before, unless that was one we had left behind
 static inline uint32_t clock_docked(int what, uint32_t found) { return clock_is(found, handheld_hz[what]) ? docked_hz[what] : found; }
 #endif

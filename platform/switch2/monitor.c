@@ -9,6 +9,7 @@
 #include "../../runtime/src/vk_ab.h"
 #include "../os/os.h"
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <switch.h>
 #include <unistd.h>
@@ -139,20 +140,25 @@ static void hand_check(void) { // every 100 ms
     static int want = -1;
     if (want < 0) want = getenv("BG3_HANDHELD_CLOCKS") && atoi(getenv("BG3_HANDHELD_CLOCKS")) && !getenv("BG3_CPU_TEST");
     if (!want || ++calls % 10) return;
+    static u32 hz[HANDHELD_CLOCKS];
+    if (!hz[0]) {
+        const char *cpu = getenv("BG3_HANDHELD_CPU");
+        memcpy(hz, handheld_hz, sizeof hz), hz[0] = clock_processor(cpu ? atoi(cpu) : 0);
+    }
     mutexLock(&g_clock_lock);
     if (!g_hand.over && appletGetOperationMode() != AppletOperationMode_Console) g_hand.over = 1, fprintf(stderr, "[clock] not docked: the system's own clocks\n");
     const int playing = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load;
     if (!g_hand.over && playing) {
         if (!g_hand.before[0]) for (int i = 0; i < HANDHELD_CLOCKS; i++) {
             g_hand.before[i] = clock_docked(i, hertz(hand_module[i]));
-            if (!allowed(hand_module[i], handheld_hz[i]) || !g_hand.before[i]) g_hand.over = 1;
+            if (!allowed(hand_module[i], hz[i]) || !g_hand.before[i]) g_hand.over = 1;
         }
         int changed = 0;
         for (int i = 0; i < HANDHELD_CLOCKS && !g_hand.over; i++) {
-            if (clock_is(hertz(hand_module[i]), handheld_hz[i])) continue;
-            const Result rc = set_clock(hand_module[i], handheld_hz[i]);
+            if (clock_is(hertz(hand_module[i]), hz[i])) continue;
+            const Result rc = set_clock(hand_module[i], hz[i]);
             changed = g_hand.set = 1;
-            if (R_FAILED(rc) || !clock_is(hertz(hand_module[i]), handheld_hz[i])) g_hand.over = 1, fprintf(stderr, "[clock] module %x refuses %u Hz: 0x%x, has %u\n", (unsigned)hand_module[i], handheld_hz[i], rc, hertz(hand_module[i]));
+            if (R_FAILED(rc) || !clock_is(hertz(hand_module[i]), hz[i])) g_hand.over = 1, fprintf(stderr, "[clock] module %x refuses %u Hz: 0x%x, has %u\n", (unsigned)hand_module[i], hz[i], rc, hertz(hand_module[i]));
         }
         if (changed && (g_hand.again++ < 5 || g_hand.again % 100 == 0))
             fprintf(stderr, "[clock] handheld clocks set, time %u: CPU %u, GPU %u, memory %u MHz\n", g_hand.again, mhz(PcvModuleId_CpuBus), mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
