@@ -690,3 +690,9 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   bring only 8 of the 84 frames over 35 ms under 33.3.
 - **How much is missing:** of those 84 frames, 26 would fit into 33.3 ms if each were 3 ms shorter, 44 with 5 ms and 63 with 8 (calculated). Only having update and drawing at the same time, or a
   much cheaper update, is of that size.
+- **Log 231: the update's systems, held at 30, handheld clocks, fixed 360p** (`BG3_SYSTEMS=1`; 11 reports standing, 9 walking, about 300 frames each). GameThread's part 15.0 ms standing and 19.6 walking, of it the update 13.3
+  and 17.4. The longest way without waiting for a thread is 12.2 and 15.7 ms, so more threads alone can't help. On that way while walking, and how much more than standing: `CharacterManager` 2.07 (+0.71), the interface
+  (`14240e980`) 1.40 (+0.34), the clothes' solver 1.00 (+0.49), `VisualStreamSystem` 0.87 (+0.05), `TransformSystem` 0.78 (+0.20), `TimelineSystem` 0.72 (0), crowds 0.48 (+0.14), `SurfaceManager` 0.43 (+0.12),
+  the controller's `PhysicsSystem` 0.28 (+0.28); 265 others 3.9 together. The changes made at the end 1.32 (+0.67). No single step is several ms.
+- **Idea: leave out work only in frames that are late already.** Calculated from the 250 walking frames of log 230: with 3 ms less in late frames only, 46 instead of 84 would be over 35 ms, with 2 ms 51, with 1.5 ms 57.
+  Open: which systems can miss a frame without losing news that is there for one frame only.
