@@ -2,6 +2,7 @@
 #include "spv_index.h"
 #include "vk_buffer.h"
 #include "chip_time.h"
+#include "visible.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -557,6 +558,7 @@ typedef struct ProfCBInfo {
     uint64_t cur_cvrs3_prep;
     uint8_t skip_draws;
     uint8_t in_zpre_rp;
+    uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
     uint8_t skip_gpipe;
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
@@ -3056,6 +3058,13 @@ static int32_t vk_opt_CmdBindPipeline_tramp(SeCpu *c) {
     return sysv_ret_void(c);
 }
 
+/* To measure what they cost, never for playing: BG3_AB=effects:<s> leaves out what is see-through (fire, smoke), and BG3_AB=lamps:<s>
+ * what the lamps' shadow maps show. */
+static int vk_test_passes(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BG3_AB"); on = e && (strstr(e, "effects") || strstr(e, "lamps")); }
+    return on;
+}
 static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                      VkRenderPassBeginInfo *bi_mod, const VkRenderPassBeginInfo **bi_use,
                                      ProfCBInfo *cbi, int has_rp, const ProfRPInfo *rpi,
@@ -3063,7 +3072,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; cbi->seen = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3076,6 +3085,15 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     /* Lamps have D32, the sun D16, and the picture's own depth has a stencil. */
     if (cbi) cbi->index.shadow = att_cnt == 1 && w == h && (f0 == VK_FORMAT_D16_UNORM || f0 == VK_FORMAT_D32_SFLOAT);
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
+    if (cbi && bg3_visible_wanted()) cbi->seen = att_cnt == 6 && w > h && is_main_depth(df);
+    if (cbi && __builtin_expect(vk_test_passes(), 0)) {
+        const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
+        const int lamp = att_cnt == 1 && w == h && w <= 512 && f0 == VK_FORMAT_D32_SFLOAT;
+        if ((see_through && bg3_ab_off("effects")) || (lamp && bg3_ab_off("lamps"))) {
+            cbi->skip_draws = 1;
+            return;
+        }
+    }
     if (vk_hide_world()) {
         if (att_cnt == 6 && h > w) preview_drawn(fidx);
         /* The page itself has the same depth format on the console, but another colour format (37). */
@@ -3258,6 +3276,7 @@ static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
     if (cbi) {
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
+        cbi->seen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
@@ -3346,6 +3365,7 @@ static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommand
     if (cbi) {
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
+        cbi->seen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
@@ -3662,7 +3682,9 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
+    const int query = __builtin_expect(cbi && cbi->seen, 0) ? bg3_visible_begin(cb, (uint64_t)(ic / 3) * insc) : -1;
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
+    if (__builtin_expect(query >= 0, 0)) bg3_visible_end(cb, query);
 }
 
 static int32_t vk_prof_CmdDrawIndexed_tramp(SeCpu *c) {
@@ -4055,7 +4077,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     free(sup);
     // The profiler and chip_time.c reset their queries themselves.
     VkPhysicalDeviceHostQueryResetFeatures reset_feat = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES, NULL, VK_TRUE};
-    if ((vk_prof_enabled() || bg3_chip_wanted()) && ec < 128) {
+    if ((vk_prof_enabled() || bg3_chip_wanted() || bg3_visible_wanted()) && ec < 128) {
         int have = 0;
         for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci.pNext; s; s = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
@@ -4211,6 +4233,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
+    if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev);
     if (r == VK_SUCCESS && bg3_chip_wanted()) {
         PFN_vkGetPhysicalDeviceProperties about = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
         PFN_vkGetPhysicalDeviceQueueFamilyProperties queues = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceQueueFamilyProperties");
@@ -4931,6 +4954,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
     bg3_shown_present();
     bg3_chip_frame();
+    bg3_visible_frame();
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);

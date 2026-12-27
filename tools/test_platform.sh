@@ -40,7 +40,7 @@ console_heap &
 tests=($!)
 spv_index &
 tests+=($!)
-for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_ab_test render_size_test place_test move_code_test lua_lazy_test game_set_test server_tick_test people_distance_test people_rate_test shadow_parts_test quick_boxes_test sun_reach_test ui_loop_test system_rate_test prefer_test prefer_watch_test vk_buffer_test vk_ab_many_test even_time_test cloth_beside_test quick_ranges_test fetch_ahead_test cloth_mesh_test quick_loads_test tree_rate_test turns_test systems_test hold_first_test page_time_test clock_plan_test report_text_test; do
+for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_ab_test render_size_test visible_test place_test move_code_test lua_lazy_test game_set_test server_tick_test people_distance_test people_rate_test shadow_parts_test quick_boxes_test sun_reach_test ui_loop_test system_rate_test prefer_test prefer_watch_test vk_buffer_test vk_ab_many_test even_time_test cloth_beside_test quick_ranges_test fetch_ahead_test cloth_mesh_test quick_loads_test tree_rate_test turns_test systems_test hold_first_test page_time_test clock_plan_test report_text_test; do
   run $t &
   tests+=($!)
 done
