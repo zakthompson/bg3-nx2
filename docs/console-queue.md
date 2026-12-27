@@ -704,3 +704,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   pairs of runs, `bias.py`). Repeating such a run therefore confirms the bias as well. Less that: `late` −0.15 ± 0.19 ms and +1.5 ± 3.3 points over 35 ms; loading on one core +0.03 ± 0.19 ms (still nothing).
   Comparisons "by chance" (`/`) always draw the same sides, too, so a repeated run isn't a second opinion there either. Standing figures aren't affected.
 - `BG3_AB_SWAP=1` makes every turn the other one. **From now on a walking figure counts only from as many runs with it as without.** Logs 234 and 235 are the other half of 232 and 233.
+- **Logs 234 and 235, the sides swapped: leaving out work in late frames gains nothing.** With all four runs (about 9,500 frames a side, walking) −0.08 ± 0.18 ms; over 35 ms 30.2 and 32.6%, over 45 ms 4.3 and 3.8%. The ± come from two
+  runs each way and are rough. `BG3_LATE_SYSTEMS` stays off. The walk itself makes 0.35 ms of difference between the sides.
