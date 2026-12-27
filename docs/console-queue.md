@@ -776,3 +776,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   grows by 3.2 ms, the shadow maps by 1.9, the depth pass by 1.2.
 - **`BG3_UNSEEN` was off in many of these stretches:** where it ran it left out up to 29% of the picture's known triangles, but at 27 to 30 ms chip time boxes were tested in 17 of 34 reports only. `worth_it` wants 92% of the frame's time or 12 ms to spare on the busiest thread; in a battle neither is given.
   Logs 270 and 271 (running) compare it always on with off, sides swapped.
+- **Logs 270 and 271** (end battle, `BG3_AB=unseen:3`, always on against off, second with swapped sides): both ended regularly. The chip's time 0.1 to 0.2 ms less, late pictures 7.6 and 5.5% with it, 9.1 and 6.5% without; the runs themselves differ by more (8.4 and 6.0%). Frames over 35 ms rather more with it.
+  **No change to `worth_it`.** In turns of 3 s a part of the things isn't known yet each time (31 to 77% in the lines looked at), so a run with it on throughout could gain a little more.
+- **Correction to "what makes pictures late" above:** "fences" in the lines of long frames adds up the waiting of all threads, those that load as well. Of 2206 long frames (over 45 ms; logs 265, 266, 269 to 271, after loading) 1348 have more than 5 ms of it, but in these GameThread itself was busy for
+  44.5 ms in the middle, over 30 ms in 96%; images were made in 59%. In the others 38.1 ms and 86%. So GameThread is at the limit in nearly all of them, and that the late share rises with the chip's time shows no cause: heavier views cost both.
