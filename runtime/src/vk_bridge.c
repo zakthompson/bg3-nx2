@@ -5345,9 +5345,9 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             os_driver_times(tell ? driver : NULL, sizeof driver);
             const uint64_t copied = __atomic_exchange_n(&g_copied_buffer, 0, __ATOMIC_RELAXED), texels = __atomic_exchange_n(&g_copied_image, 0, __ATOMIC_RELAXED);
             if (tell) {
-                LOGI("%s frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms",
+                LOGI("%s frame %llu: %.1f ms; waiting for the graphics chip %.1f, submit %.1f, threads%s; acquire %.1f, fences %.1f, present %.1f, sleep %.1f; %u images, %u allocations %.1f ms, %u pipelines %.1f ms%s",
                      dt_ms > long_ms ? "LONG" : "USUAL", (unsigned long long)frames, dt_ms, (double)semaphore_ns / 1e6, (double)submit_ns / 1e6, threads, (double)(acq < acq0 ? acq : acq - acq0) / 1e6, (double)(fence < fence0 ? fence : fence - fence0) / 1e6,
-                     (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6);
+                     (double)(t_post - t_pre) / 1e6, (double)(t_end - t_post) / 1e6, images, memory, (double)memory_ns / 1e6, pipes, (double)pipes_ns / 1e6, bg3_ab_side() ? "; an off turn" : "");
                 LOGI("frame %llu, driver:%s; copies recorded: %.1f MiB to buffers, %.1f million texels to images, %.0f since the start", (unsigned long long)frames, driver,
                      (double)copied / 1048576, (double)texels / 1e6, (double)__atomic_load_n(&g_copied_ever, __ATOMIC_RELAXED) / 1e6);
                 vk_done_print(frames, began_ns);

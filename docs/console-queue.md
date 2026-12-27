@@ -653,3 +653,14 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **The depth pass with less in it, on the console** (`BG3_NO_ZPRE=3`, handheld clocks, 360p, turns of 3 s, the graphics chip's own time): Act 3 0.46 ± 0.05 ms less standing and
   1.33 ± 0.43 walking (log 212; whole frames 0.03 ± 0.17 and 1.66 ± 0.53), Nautiloid 1.22 ± 0.04 and 0.65 ± 0.15 (log 217; whole frames the same). In Act 3 many of the triangles have holes of
   other kinds and stay. Nine pictures of the Nautiloid looked at, nothing wrong. **On by default on the console now.**
+- **Logs 220 and 221: held at 30, handheld clocks, all defaults, 120 s standing and 3 min walking.** Act 3: 15 to 20% of the frames over 35 ms by the game's own count (193: 15 to 23%), 5.2% of the last 5400
+  pictures shown late. No slow frame waited for the graphics chip. (218 and 219 don't count: a wrong call of the script, the character never walked.)
+- **Many of the longest frames are the thread that draws standing still in `vkQueueSubmit`**, which the finding of log 117 missed because it only looked at waits for fences. Of the 196 frames
+  over 45 ms while walking in log 220 it stood there for more than 15 ms in 84, for 39 ms in the middle and 66 at the most; in 221 (Nautiloid) in 129 of 135. Without that time the frames would take 28 ms
+  in the middle. In 76 of the 84 it went on within 1 ms of the end of a loading thread's wait for its upload. 66 ms are two pictures at 30: calculated, the upload stands behind two finished
+  pictures that wait to be shown, and the driver lets no other thread have a turn while one waits (`vk_wait.c`). In log 212, the same place without the cap, it never happened.
+- `BG3_ASK_FENCES=1` (`vk_wait.c`) is made for this but had only been compared without the cap, where there is nothing to gain in Act 3. Logs 222 and 223 compare it held at 30.
+- **Logs 222 and 223, the two ways to wait in turns of 3 s** (56 turns each side). Act 3: 1.06% of the frames over 45 ms with it and 2.54% without; walking 1.8 and 4.5%. Runs that compared
+  nothing with nothing gave 1.53 and 2.23 (220), 1.32 and 1.65 (193), 1.98 and 2.15 (191), so one run isn't proof; it is being repeated (224, 225). Frames over 35 ms: 15.5 and 17.7%, within chance.
+  Nautiloid: an even 33.3 ms on both sides, hardly a frame over 35. **So there the standing still in `vkQueueSubmit` is mostly harmless:** the game is ahead of the screen and has to wait somewhere.
+  The frames "over 45 ms" that the log writes out count from one hand-over of a picture to the next, not what is seen. Since log 224 they tell the side of the comparison, and `[shown]` counts by side.

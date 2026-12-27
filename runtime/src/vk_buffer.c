@@ -79,7 +79,7 @@ static void watch(void *unused) {
     (void)unused;
     uint64_t before = ~0ull, free_now;
     os_thread_name("shown"), os_thread_ahead(); // it only sleeps, asks, and looks at the clock
-    for (; !plat_vk_free_images(&free_now); os_sleep_ns(500000)) look(&before, free_now, os_monotonic_ns(), bg3_ab_off("buffer"));
+    for (; !plat_vk_free_images(&free_now); os_sleep_ns(500000)) look(&before, free_now, os_monotonic_ns(), bg3_ab_side() || bg3_ab_off("buffer"));
     fprintf(stderr, "[shown] the system doesn't tell which pictures are free\n");
     os_thread_exit();
 }
