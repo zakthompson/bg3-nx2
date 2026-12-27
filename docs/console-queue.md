@@ -682,3 +682,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   it perhaps in the other side's turns, so it isn't an exact upper limit.)
 - In the slow frames of log 226 GameThread also waits 7.8 ms for other threads (`svcWaitForAddress`), with no time left over from the cap. Log 229 should have recorded whole frames job by job
   (`BG3_TURNS=2`) but holds nothing: `BG3_RENDER_SIZE` changes one of the places (`1436682f0`). The log names the place now. Log 230 does it at a fixed 360p, every 20th frame (`BG3_TURNS=3`).
+- **Log 230: whole frames job by job, held at 30, handheld clocks, fixed 360p** (250 walking frames, one in 20). From the end of one drawing section to the next 33.6 ms in the middle half and 40.8 in
+  the slowest quarter. **The two parts follow each other:** the update 19.4 and 24.8 ms (in the faster frames with some waiting for the cap in it), the drawing section 14.2 and 16.0, in which GameThread stands still and helps with
+  jobs for 8 to 9 ms. So 5.3 of the 7.2 ms more are in the update.
+- In the drawing section the longest way is still visibility (`1424e8540`, 3.5 to 4.6 ms), `142608e70`, then the recording job `142884800` (4.1 and 5.5 ms), the later one of the two long recordings in 177 of 177
+  frames. Played again with these split: 0.8 ms less at most. In 49 of 250 frames the drawing begins more than 4 ms late, mostly in frames with a short update; beginning after 1.5 ms every time would
+  bring only 8 of the 84 frames over 35 ms under 33.3.
+- **How much is missing:** of those 84 frames, 26 would fit into 33.3 ms if each were 3 ms shorter, 44 with 5 ms and 63 with 8 (calculated). Only having update and drawing at the same time, or a
+  much cheaper update, is of that size.
