@@ -53,6 +53,8 @@ typedef struct Indices {
         struct Indices *next; // with the same vertex buffer
     } shadow;
     struct Indices *users; // of a vertex buffer: whose shadow models have its vertices
+    const uint8_t *start; // where the processor finds it; right if start_known is g_mappings
+    uint32_t start_known;
 } Indices; // also stands for a vertex buffer, with only the first few fields
 
 static Indices *g_bucket[BUCKETS], *g_free;
@@ -61,7 +63,7 @@ static struct { uint64_t memory; const uint8_t *start; } g_memory[MEMORIES];
 static struct { VkBuffer buffer; uint8_t *start; uint8_t used[BLOCK / UNIT]; } g_block[BLOCKS];
 static uint64_t g_pipe[PIPES];
 static uint64_t g_about[PIPES]; // of the pipeline at the same place
-static uint32_t g_frame, g_serial;
+static uint32_t g_frame, g_serial, g_mappings = 1; // the last: counts what was mapped and unmapped
 static int g_no_holes; // asked once per frame, as asking takes a while
 static VkDevice g_dev;
 static PFN_vkGetDeviceProcAddr g_gdpa;
@@ -197,7 +199,7 @@ void bg3_vk_index_placed(VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
     if (!bg3_vk_index_on()) return;
     pthread_mutex_lock(&g_lock);
     Indices *x = find((uint64_t)b);
-    if (x) x->memory = (uint64_t)m, x->at = at;
+    if (x) change_begins(), x->memory = (uint64_t)m, x->at = at, x->start_known = 0, change_ends();
     pthread_mutex_unlock(&g_lock);
 }
 void bg3_vk_index_mapped(VkDeviceMemory m, void *start) {
@@ -206,7 +208,7 @@ void bg3_vk_index_mapped(VkDeviceMemory m, void *start) {
     int i = 0, room = -1;
     for (; i < MEMORIES && g_memory[i].memory != (uint64_t)m; i++) if (room < 0 && !g_memory[i].memory) room = i;
     if (i == MEMORIES) i = room;
-    if (i >= 0) g_memory[i].memory = start ? (uint64_t)m : 0, g_memory[i].start = start;
+    if (i >= 0) change_begins(), g_memory[i].memory = start ? (uint64_t)m : 0, g_memory[i].start = start, g_mappings++, change_ends();
     pthread_mutex_unlock(&g_lock);
 }
 static const uint8_t *start_of(uint64_t memory) {
@@ -240,6 +242,26 @@ static uint32_t instance_stride_of(uint64_t about) { return about >> 24 & 255; }
 #define PLACED (1ull << 34)
 static uint32_t place_binding_of(uint64_t about) { return about >> 35 & 7; }
 static uint32_t place_stride_of(uint64_t about) { return about >> 56 & 255; }
+// Also, of one that draws the picture: where it finds the position, if there is only one thing that can be it. In bits that only TEXTURE uses otherwise.
+#define BOXED (1ull << 38)
+static uint32_t corner_binding_of(uint64_t about) { return about >> 40 & 7; }
+static uint32_t corner_offset_of(uint64_t about) { return (uint32_t)(about >> 43 & 63) * 4; }
+static uint32_t corner_stride_of(uint64_t about) { return (uint32_t)(about >> 49 & 63) * 4; }
+static uint64_t cornered(const VkGraphicsPipelineCreateInfo *in) {
+    const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
+    uint64_t found = 0;
+    for (uint32_t i = 0; v && i < v->vertexAttributeDescriptionCount; i++) {
+        const VkVertexInputAttributeDescription *a = &v->pVertexAttributeDescriptions[i];
+        if (a->format != VK_FORMAT_R32G32B32_SFLOAT) continue;
+        for (uint32_t k = 0; k < v->vertexBindingDescriptionCount; k++) {
+            const VkVertexInputBindingDescription *b = &v->pVertexBindingDescriptions[k];
+            if (b->binding != a->binding || b->inputRate != VK_VERTEX_INPUT_RATE_VERTEX) continue;
+            if (found || b->binding >= 8 || b->stride > 252 || b->stride % 4 || a->offset % 4 || a->offset + 12 > b->stride) return 0;
+            found = BOXED | (uint64_t)b->binding << 40 | (uint64_t)(a->offset / 4) << 43 | (uint64_t)(b->stride / 4) << 49;
+        }
+    }
+    return found;
+}
 static uint64_t placed(const VkGraphicsPipelineCreateInfo *in) {
     const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
     uint32_t rows = 0, binding = 8;
@@ -303,7 +325,8 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
               d != VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
     }
     const uint64_t h = (uint64_t)p;
-    const uint64_t about = placed(in) | (any ? ANY_ORDER | positions(in) : 0);
+    uint64_t about = placed(in) | (any ? ANY_ORDER | positions(in) : 0);
+    if (!(about & POSITIONS)) about |= cornered(in);
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0, k = hash_of(h); i < 64; i++) {
         uint64_t *e = &g_pipe[(k + i) % PIPES];
@@ -376,23 +399,49 @@ static void want_shadow(IndexState *s, Indices *x, uint32_t instances, int32_t v
 }
 // What makes a thing in the picture the same one as in the last frame: its model, how it is turned, and how large it is; `place` is where
 // it stands. 0: that isn't known.
-uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, float *place) {
-    if (!s->of || !(s->pipeline & PLACED)) return 0;
-    const uint32_t binding = place_binding_of(s->pipeline);
-    uint32_t row[3][4];
-    pthread_mutex_lock(&g_lock);
-    const Indices *b = find(s->vertices[binding].buffer);
-    const uint8_t *start = b ? start_of(b->memory) : NULL;
-    const uint64_t at = s->vertices[binding].at + (uint64_t)first_instance * place_stride_of(s->pipeline);
-    const int there = start && at + sizeof row <= b->size;
-    if (there) memcpy(row, start + b->at + at, sizeof row);
-    pthread_mutex_unlock(&g_lock);
-    if (!there) return 0;
-    uint64_t h = (uint64_t)(uintptr_t)s->of ^ (uint64_t)first << 40 ^ (uint64_t)(uint32_t)vertex << 8 ^ instances;
-    for (int i = 0; i < 3; i++) {
-        for (int k = 0; k < 3; k++) h = (h ^ row[i][k]) * 0x9e3779b97f4a7c15ull, h ^= h >> 29;
-        memcpy(place + i, &row[i][3], 4);
+// Where the processor finds the bytes of a buffer, and how many there are; NULL if it can't. This is asked for several hundred draws per frame, by several
+// threads. Going through the list of all memory for it, with the lock, took 4 us each (log 177), so the answer is kept with
+// the buffer, and read without the lock in the way of find_without_lock.
+static const uint8_t *bytes_of(uint64_t buffer, uint64_t *size) {
+    const uint32_t before = __atomic_load_n(&g_changes, __ATOMIC_ACQUIRE);
+    Indices *b = NULL;
+    if (!(before & 1) && find_without_lock(buffer, &b)) {
+        if (!b) return NULL;
+        const uint32_t known = __atomic_load_n(&b->start_known, __ATOMIC_ACQUIRE);
+        const uint8_t *start = __atomic_load_n(&b->start, __ATOMIC_RELAXED);
+        const uint64_t at = __atomic_load_n(&b->at, __ATOMIC_RELAXED);
+        *size = __atomic_load_n(&b->size, __ATOMIC_RELAXED);
+        const int right = known == __atomic_load_n(&g_mappings, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (right && __atomic_load_n(&g_changes, __ATOMIC_RELAXED) == before) return start ? start + at : NULL;
     }
+    const uint8_t *start = NULL;
+    pthread_mutex_lock(&g_lock);
+    if ((b = find(buffer))) {
+        if (b->start_known != g_mappings) {
+            __atomic_store_n(&b->start, start_of(b->memory), __ATOMIC_RELAXED);
+            __atomic_store_n(&b->start_known, g_mappings, __ATOMIC_RELEASE);
+        }
+        start = b->start ? b->start + b->at : NULL, *size = b->size;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return start;
+}
+uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, Placement *to, uint32_t room) {
+    if (!s->of || !instances || !(s->pipeline & PLACED)) return 0;
+    const uint32_t binding = place_binding_of(s->pipeline), stride = place_stride_of(s->pipeline), n = instances < room ? instances : room;
+    uint64_t size = 0;
+    const uint8_t *start = bytes_of(s->vertices[binding].buffer, &size);
+    const uint64_t at = s->vertices[binding].at + (uint64_t)first_instance * stride;
+    if (!start || at + (uint64_t)(n - 1) * stride + sizeof *to > size) return 0;
+    for (uint32_t i = 0; i < n; i++) memcpy(to + i, start + at + (uint64_t)i * stride, sizeof *to);
+    uint64_t h = (uint64_t)(uintptr_t)s->of ^ (uint64_t)first << 40 ^ (uint64_t)(uint32_t)vertex << 8 ^ instances;
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; k < 3; k++) {
+            uint32_t w;
+            memcpy(&w, &to->row[i][k], 4);
+            h = (h ^ w) * 0x9e3779b97f4a7c15ull, h ^= h >> 29;
+        }
     return h ? h : 1;
 }
 // With a count of 0: the game's own indices, for draws that aren't seen here.
@@ -789,6 +838,169 @@ static void worker(void *unused) {
         os_sleep_ns(best || shadow || made ? took + 1000000 : 50000000);
     }
     free(in), free(out);
+}
+// ---- Boxes around models
+// Worked out on a thread of their own, once for each part of a model that is asked for. What a box was made of isn't looked at again:
+// a buffer that goes away takes its serial with it, and the game doesn't change a model that it draws.
+// One box around something long and bent is mostly empty: on the Mac a quarter of the things that couldn't be seen had one that could. So there are
+// up to 16, each around some of the triangles; the largest is halved until there are enough.
+enum { MODELS = 1 << 12, ASKED = 256, BOX_NEW = 0, BOX_ASKED, BOX_READY, BOX_NEVER };
+static struct { uint64_t key; int state; ModelBox box; } g_box[MODELS];
+typedef struct { uint32_t slot, first, count, serial, vertex_serial, stride; int32_t vertex; int bytes; uint64_t indices, vertices, at, key; } BoxJob;
+static BoxJob g_boxes[ASKED];
+static uint32_t g_boxes_asked, g_boxes_done, g_boxes_known;
+static pthread_mutex_t g_box_lock = PTHREAD_MUTEX_INITIALIZER; // taken inside g_lock or alone, never the other way round
+static void box_worker(void *unused);
+int bg3_vk_index_box(const IndexState *s, uint32_t first, uint32_t count, int32_t vertex, ModelBox *box) {
+    if (!s->of || !(s->pipeline & BOXED) || s->pipeline & POSITIONS || !count) return 0;
+    static int started;
+    if (!__atomic_exchange_n(&started, 1, __ATOMIC_RELAXED) && os_thread_start(box_worker, NULL, 0x10000)) fprintf(stderr, "[index] no boxes around models\n");
+    const uint32_t binding = corner_binding_of(s->pipeline);
+    int known = 0;
+    pthread_mutex_lock(&g_lock);
+    const Indices *v = find(s->vertices[binding].buffer);
+    if (v) {
+        const BoxJob j = {.first = first, .count = count, .serial = s->of->serial, .vertex_serial = v->serial, .stride = corner_stride_of(s->pipeline), .vertex = vertex, .bytes = s->bytes,
+                          .indices = s->of->buffer, .vertices = v->buffer, .at = s->vertices[binding].at + corner_offset_of(s->pipeline)};
+        uint64_t h = 1469598103934665603ull;
+        const uint64_t part[] = {j.first, j.count, j.serial, j.vertex_serial, j.stride, (uint32_t)j.vertex, j.at};
+        for (unsigned i = 0; i < sizeof part / sizeof *part; i++) h = (h ^ part[i]) * 0x9e3779b97f4a7c15ull, h ^= h >> 31;
+        h |= 1;
+        pthread_mutex_lock(&g_box_lock);
+        if (g_boxes_known > MODELS * 3 / 4 && g_boxes_done == g_boxes_asked) memset(g_box, 0, sizeof g_box), g_boxes_known = 0; // others by now
+        uint32_t i = (uint32_t)(h >> 40) % MODELS;
+        while (g_box[i].key && g_box[i].key != h) i = (i + 1) % MODELS;
+        if (g_box[i].key && g_box[i].state == BOX_READY) *box = g_box[i].box, known = 1;
+        else if (!g_box[i].key && g_boxes_known <= MODELS * 3 / 4 && g_boxes_asked - g_boxes_done < ASKED) {
+            g_box[i].key = h, g_box[i].state = BOX_ASKED, g_boxes_known++;
+            BoxJob *to = &g_boxes[g_boxes_asked++ % ASKED];
+            *to = j, to->slot = i, to->key = h;
+        }
+        pthread_mutex_unlock(&g_box_lock);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return known;
+}
+typedef struct { float low[3], high[3]; } Corners;
+static void widen(Corners *c, const float *p) {
+    for (int k = 0; k < 3; k++) c->low[k] = fminf(c->low[k], p[k]), c->high[k] = fmaxf(c->high[k], p[k]);
+}
+static const Corners NOWHERE = {{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
+static Corners around_triangles(const uint32_t *index, uint32_t n, const float (*p)[3]) {
+    Corners c = NOWHERE;
+    for (uint32_t i = 0; i < n * 3; i++) widen(&c, p[index[i]]);
+    return c;
+}
+// The model's triangles, sorted into parts, and a box around each
+static void divide(uint32_t *index, uint32_t triangles, const float (*p)[3], ModelBox *box) {
+    struct { uint32_t from, n; Corners c; } part[MODEL_PARTS] = {{0, triangles, around_triangles(index, triangles, p)}};
+    const Corners all = part[0].c;
+    int parts = 1;
+    uint32_t done = 0; // parts that can't be halved
+    while (parts < MODEL_PARTS) {
+        int best = -1;
+        float most = -1;
+        for (int i = 0; i < parts; i++) {
+            const float x = part[i].c.high[0] - part[i].c.low[0], y = part[i].c.high[1] - part[i].c.low[1], z = part[i].c.high[2] - part[i].c.low[2], area = x * y + y * z + z * x;
+            if (!(done >> i & 1) && part[i].n > 1 && area > most) best = i, most = area;
+        }
+        if (best < 0) break;
+        uint32_t *const t = index + (size_t)part[best].from * 3;
+        const uint32_t n = part[best].n;
+        Corners middles = NOWHERE; // three times those of the triangles
+        for (uint32_t i = 0; i < n; i++) {
+            float m[3];
+            for (int k = 0; k < 3; k++) m[k] = p[t[i * 3]][k] + p[t[i * 3 + 1]][k] + p[t[i * 3 + 2]][k];
+            widen(&middles, m);
+        }
+        int k = 0;
+        for (int o = 1; o < 3; o++) if (middles.high[o] - middles.low[o] > middles.high[k] - middles.low[k]) k = o;
+        const float half = (middles.low[k] + middles.high[k]) / 2;
+        uint32_t left = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (p[t[i * 3]][k] + p[t[i * 3 + 1]][k] + p[t[i * 3 + 2]][k] > half) continue;
+            for (int c = 0; c < 3; c++) { const uint32_t x = t[i * 3 + (uint32_t)c]; t[i * 3 + (uint32_t)c] = t[left * 3 + (uint32_t)c], t[left * 3 + (uint32_t)c] = x; }
+            left++;
+        }
+        if (!left || left == n) { done |= 1u << best; continue; }
+        part[parts].from = part[best].from + left, part[parts].n = n - left, part[parts].c = around_triangles(t + (size_t)left * 3, n - left, p), parts++;
+        part[best].n = left, part[best].c = around_triangles(t, left, p);
+    }
+    memcpy(box->low, all.low, sizeof box->low), memcpy(box->high, all.high, sizeof box->high), box->parts = (uint8_t)parts;
+    for (int i = 0; i < parts; i++)
+        for (int k = 0; k < 3; k++) {
+            const float size = all.high[k] - all.low[k], to = size > 0 ? 255 / size : 0;
+            const float low = floorf((part[i].c.low[k] - all.low[k]) * to), high = ceilf((part[i].c.high[k] - all.low[k]) * to);
+            box->part[i][k] = (uint8_t)(low < 0 ? 0 : low > 255 ? 255 : low), box->part[i][3 + k] = (uint8_t)(high < 0 ? 0 : high > 255 ? 255 : high);
+        }
+}
+static int box_of(const BoxJob *j, ModelBox *box) { // reads a piece at a time, as the game's threads want the lock, too
+    enum { MOST = 1 << 21 };
+    const uint32_t count = j->count / 3 * 3;
+    if (!count || count > MOST) return 0;
+    uint32_t *index = malloc((size_t)count * 4), low = UINT32_MAX, high = 0;
+    float(*p)[3] = NULL;
+    int ok = 0;
+    for (uint32_t at = 0; index && at < count;) {
+        const uint32_t n = count - at < 2048 ? count - at : 2048;
+        const uint64_t from = ((uint64_t)j->first + at) * (uint32_t)j->bytes;
+        uint16_t small[2048];
+        pthread_mutex_lock(&g_lock);
+        const Indices *x = find(j->indices);
+        const uint8_t *start = x && x->serial == j->serial && from + (uint64_t)n * (uint32_t)j->bytes <= x->size ? start_of(x->memory) : NULL;
+        if (start) memcpy(j->bytes == 4 ? (void *)(index + at) : (void *)small, start + x->at + from, n * (uint32_t)j->bytes);
+        pthread_mutex_unlock(&g_lock);
+        if (!start) goto out;
+        for (uint32_t i = 0; i < n; i++) {
+            if (j->bytes != 4) index[at + i] = small[i];
+            const uint32_t v = index[at + i];
+            low = v < low ? v : low, high = v > high ? v : high;
+        }
+        at += n;
+    }
+    if (!index || high < low || high - low >= MOST || (int64_t)low + j->vertex < 0) goto out;
+    const uint32_t vertices = high - low + 1;
+    if (!(p = malloc((size_t)vertices * sizeof *p))) goto out;
+    for (uint32_t v = 0; v < vertices;) {
+        const uint32_t n = vertices - v < 256 ? vertices - v : 256;
+        const uint64_t from = j->at + ((uint64_t)((int64_t)low + j->vertex) + v) * j->stride;
+        pthread_mutex_lock(&g_lock);
+        const Indices *b = find(j->vertices);
+        const uint8_t *start = b && b->serial == j->vertex_serial && from + (uint64_t)(n - 1) * j->stride + 12 <= b->size ? start_of(b->memory) : NULL;
+        for (uint32_t i = 0; start && i < n; i++) memcpy(p[v + i], start + b->at + from + (uint64_t)i * j->stride, 12);
+        pthread_mutex_unlock(&g_lock);
+        if (!start) goto out;
+        for (uint32_t i = 0; i < n; i++)
+            for (int k = 0; k < 3; k++) if (!isfinite(p[v + i][k])) goto out;
+        v += n;
+    }
+    for (uint32_t i = 0; i < count; i++) index[i] -= low;
+    divide(index, count / 3, (const float(*)[3])p, box), ok = 1;
+out:
+    free(index), free(p);
+    return ok;
+}
+static void box_worker(void *unused) {
+    (void)unused;
+    os_thread_name("model boxes");
+    for (;;) {
+        pthread_mutex_lock(&g_box_lock);
+        const int any = g_boxes_done != g_boxes_asked;
+        const BoxJob j = g_boxes[g_boxes_done % ASKED];
+        pthread_mutex_unlock(&g_box_lock);
+        if (!any) { os_sleep_ns(10000000); continue; }
+        ModelBox box;
+        const uint64_t before = os_monotonic_ns();
+        const int ok = box_of(&j, &box);
+        pthread_mutex_lock(&g_box_lock);
+        if (g_box[j.slot].key == j.key) {
+            if (ok) g_box[j.slot].box = box;
+            g_box[j.slot].state = ok ? BOX_READY : BOX_NEVER;
+        }
+        g_boxes_done++;
+        pthread_mutex_unlock(&g_box_lock);
+        os_sleep_ns(os_monotonic_ns() - before + 100000); // half of the time is for the game
+    }
 }
 void bg3_vk_index_device(PFN_vkGetInstanceProcAddr gipa, PFN_vkGetDeviceProcAddr gdpa, VkInstance instance, VkPhysicalDevice gpu, VkDevice dev) {
     if (!bg3_vk_index_on() || g_dev) return;

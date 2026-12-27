@@ -22,7 +22,13 @@ void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType t
 void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at);
 // Before a draw; returns how many indices to draw.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance);
-uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, float *place); // see there
+typedef struct { float row[3][4]; } Placement; // of an instance: a point p in the model is at row[i][0..2] * p + row[i][3], counted from the camera
+// `to` gets the placements of the instances, of the first `room` if there are more.
+uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, Placement *to, uint32_t room); // see there
+// The box around a model, in its own coordinates: low, then high. 1: known; 0: not yet, or never (then its vertices can't be read).
+enum { MODEL_PARTS = 16 };
+typedef struct { float low[3], high[3]; uint8_t parts, part[MODEL_PARTS][6]; } ModelBox; // the parts: low and high in 255ths of the whole box, never too small
+int bg3_vk_index_box(const IndexState *s, uint32_t first, uint32_t count, int32_t vertex, ModelBox *box);
 void bg3_vk_index_frame(void);
 // In vk_bridge.c: memory that the graphics chip may cache, where that needs help.
 VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *info, VkDeviceMemory *out);

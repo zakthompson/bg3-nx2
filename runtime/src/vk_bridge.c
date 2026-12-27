@@ -4,6 +4,7 @@
 #include "chip_time.h"
 #include "visible.h"
 #include "unseen.h"
+#include "unseen_box.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -564,6 +565,7 @@ typedef struct ProfCBInfo {
     uint8_t skip_gpipe;
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
+    VkPipeline game_pipe; /* the graphics pipeline that the game bound last, if unseen.c is on */
     IndexState index;
 } ProfCBInfo;
 
@@ -2249,6 +2251,20 @@ static int vk_index_textures(void) {
     const char *e = getenv("BG3_INDEX_TEXTURES");
     return (!e || atoi(e)) && !vk_vt_amort_enabled();
 }
+static int32_t vk_unseen_CreateDescriptorSetLayout(SeCpu *c, void *ctx) {
+    const VkDescriptorSetLayoutCreateInfo *in = (const VkDescriptorSetLayoutCreateInfo *)(uintptr_t)SYSV_ARG1(c);
+    VkDescriptorSetLayout *out = (VkDescriptorSetLayout *)(uintptr_t)SYSV_ARG3(c);
+    const VkResult r = ((PFN_vkCreateDescriptorSetLayout)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), in, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c), out);
+    if (r == VK_SUCCESS) bg3_box_set_layout(*out, in);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
+static int32_t vk_unseen_CreatePipelineLayout(SeCpu *c, void *ctx) {
+    const VkPipelineLayoutCreateInfo *in = (const VkPipelineLayoutCreateInfo *)(uintptr_t)SYSV_ARG1(c);
+    VkPipelineLayout *out = (VkPipelineLayout *)(uintptr_t)SYSV_ARG3(c);
+    const VkResult r = ((PFN_vkCreatePipelineLayout)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), in, (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c), out);
+    if (r == VK_SUCCESS) bg3_box_layout(*out, in);
+    return sysv_ret(c, (uint64_t)(int64_t)r);
+}
 static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     PFN_vkCreateShaderModule fn = (PFN_vkCreateShaderModule)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -2886,6 +2902,20 @@ static int32_t vk_prof_CreateRenderPass2(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+static void vk_pipeline_made(VkPipeline p, const VkGraphicsPipelineCreateInfo *in) {
+    bg3_vk_index_pipeline(p, in);
+    if (!bg3_unseen_wanted()) return;
+    ProfRPInfo r;
+    if (!prof_lookup_rp((uint64_t)(uintptr_t)in->renderPass, &r) || r.depth_idx >= r.att_cnt || !is_main_depth(r.fmts[r.depth_idx])) return;
+    bg3_box_pipeline(p, in, r.att_cnt == 1, r.att_cnt == 6);
+}
+/* The G-buffer pass is about to end: now the boxes around what was left out of it. */
+static inline void vk_unseen_pass_end(VkCommandBuffer cb) {
+    if (__builtin_expect(!bg3_unseen_wanted(), 1)) return;
+    ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
+    if (cbi && cbi->unseen == UNSEEN_PICTURE && bg3_unseen_on())
+        bg3_unseen_pass_end(cb, cbi->game_pipe, (VkBuffer)cbi->index.vertices[0].buffer, cbi->index.vertices[0].at);
+}
 static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     PFN_vkCreateGraphicsPipelines fn = (PFN_vkCreateGraphicsPipelines)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -2896,7 +2926,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     VkPipeline *out = (VkPipeline *)(uintptr_t)SYSV_ARG5(c);
     if ((!g_vrs_cmd && !vk_no_zpre_enabled() && vk_prof_enabled() < 2) || !in || count == 0) {
         VkResult r = fn(dev, cache, count, in, al, out);
-        for (uint32_t i = 0; r == VK_SUCCESS && in && i < count; i++) bg3_vk_index_pipeline(out[i], &in[i]);
+        for (uint32_t i = 0; r == VK_SUCCESS && in && i < count; i++) vk_pipeline_made(out[i], &in[i]);
         return sysv_ret(c, (uint64_t)(int64_t)r);
     }
     VkGraphicsPipelineCreateInfo *mod = (VkGraphicsPipelineCreateInfo *)malloc(sizeof(*mod) * count);
@@ -3008,7 +3038,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     VkResult r = fn(dev, cache, count, mod, al, out);
     __atomic_fetch_add(&g_pipes_ns, vk_now_ns() - t0, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_made_pipes, count, __ATOMIC_RELAXED);
-    for (uint32_t i = 0; r == VK_SUCCESS && out && i < count; i++) bg3_vk_index_pipeline(out[i], &in[i]);
+    for (uint32_t i = 0; r == VK_SUCCESS && out && i < count; i++) vk_pipeline_made(out[i], &in[i]);
     if (r == VK_SUCCESS && out && zpre_skip_flags) {
         for (uint32_t i = 0; i < count; i++) {
             if (zpre_skip_flags[i] && out[i]) {
@@ -3047,7 +3077,7 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
         }
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-        if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe);
+        if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe), cbi->game_pipe = pipe;
         if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = (uint8_t)zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
     }
     ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, bp, pipe);
@@ -3275,6 +3305,7 @@ static int32_t vk_prof_CmdBeginRenderPass_tramp(SeCpu *c) {
 }
 
 static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
+    vk_unseen_pass_end(cb);
     ((PFN_vkCmdEndRenderPass)g_vkd_vkCmdEndRenderPass)(cb);
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (cbi) {
@@ -3365,6 +3396,7 @@ static int32_t vk_prof_CmdBeginRenderPass2KHR_tramp(SeCpu *c) {
 }
 
 static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommandBuffer cb, const VkSubpassEndInfo *sei) {
+    vk_unseen_pass_end(cb);
     fn(cb, sei);
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (cbi) {
@@ -3684,14 +3716,19 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     }
     uint32_t thing = 0;
     if (__builtin_expect(cbi && cbi->unseen, 0) && ic / 3 * insc >= (uint32_t)bg3_unseen_wanted() && bg3_unseen_on()) {
-        float place[3];
+        Placement at[UNSEEN_INSTANCES];
+        ModelBox box;
         const uint64_t t0 = bg3_unseen_ticks();
-        const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);
+        const uint64_t which = insc <= UNSEEN_INSTANCES ? bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, UNSEEN_INSTANCES) : 0;
         bg3_unseen_took(UNSEEN_T_WHICH, t0);
         const uint64_t t1 = bg3_unseen_ticks();
-        const int skip = bg3_unseen_skip(cbi->unseen, which, place, ic / 3 * insc, &thing);
+        const int does = bg3_unseen_skip(cbi->unseen, which, at, insc, ic / 3 * insc, &thing);
+        if (cbi->unseen == UNSEEN_PICTURE) {
+            if (does & UNSEEN_ASK_BOX) bg3_unseen_instead(cb, thing, which, at, insc);
+            if (does & UNSEEN_WANTS_BOX && bg3_vk_index_box(&cbi->index, fi, ic, vo, &box)) bg3_unseen_box(thing, which, &box);
+        }
         bg3_unseen_took(UNSEEN_T_DECIDE, t1);
-        if (skip) return;
+        if (does & UNSEEN_SKIP) return;
         if (cbi->unseen != UNSEEN_PICTURE) thing = 0;
     }
     if (cbi) ic = bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi, vo, finst);
@@ -3708,8 +3745,9 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         bg3_unseen_took(UNSEEN_T_ASK, t0);
     }
     if (__builtin_expect(cbi && cbi->seen, 0) && asked < 0 && bg3_visible_on()) {
-        float place[3] = {0};
-        const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);
+        Placement at = {0};
+        const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, &at, 1);
+        const float place[3] = {at.row[0][3], at.row[1][3], at.row[2][3]};
         query = bg3_visible_begin(cb, (uint64_t)(ic / 3) * insc, which, place);
     }
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
@@ -4264,6 +4302,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
     if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev), bg3_unseen_device(g_vk_gdpa, *out_dev);
+    if (r == VK_SUCCESS && bg3_unseen_wanted()) bg3_box_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, *out_dev);
     if (r == VK_SUCCESS && bg3_chip_wanted()) {
         PFN_vkGetPhysicalDeviceProperties about = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
         PFN_vkGetPhysicalDeviceQueueFamilyProperties queues = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceQueueFamilyProperties");
@@ -5307,6 +5346,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_thunk_CmdSetBlendConstants, host_fn);
     } else if (strcmp(name, "vkCmdSetFragmentShadingRateKHR") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_thunk_CmdSetFragmentShadingRateKHR, host_fn);
+    } else if (bg3_unseen_wanted() && strcmp(name, "vkCreateDescriptorSetLayout") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_unseen_CreateDescriptorSetLayout, host_fn);
+    } else if (bg3_unseen_wanted() && strcmp(name, "vkCreatePipelineLayout") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_unseen_CreatePipelineLayout, host_fn);
     } else if (strcmp(name, "vkCreateShaderModule") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateShaderModule, host_fn);
     } else if ((vk_prof_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateComputePipelines") == 0) {

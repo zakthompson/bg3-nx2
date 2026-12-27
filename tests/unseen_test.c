@@ -1,35 +1,95 @@
 #include "../runtime/src/unseen.c"
 #include <assert.h>
 int bg3_ab_off(const char *name) { (void)name; return 0; }
-static int draw(uint64_t which, float x, int seen) { // one thing in one frame, in all passes; whether it was left out
-    const float place[3] = {x, 0, 0};
+static int g_can = 1, g_drawn_boxes;
+static PlacedBox g_last;
+int bg3_box_draw(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices, VkDeviceSize at, VkQueryPool pool, uint32_t first, uint32_t n, const uint32_t *count, const PlacedBox *box, uint32_t slot) {
+    (void)cb, (void)last, (void)vertices, (void)at, (void)pool, (void)first, (void)slot;
+    uint32_t all = 0;
+    for (uint32_t i = 0; i < n; i++) all += count[i];
+    assert(all == 2 * n); // the model has two parts
+    g_last = box[all - 1], g_drawn_boxes += (int)n;
+    return g_can;
+}
+static const ModelBox BOX = {{-.5f, 0, -.5f}, {.5f, 2, .5f}, 2, {{0, 0, 0, 255, 51, 255}, {0, 51, 0, 255, 255, 255}}};
+static Placement at_place(float x, float y, float z) { return (Placement){{{1, 0, 0, x}, {0, 1, 0, y}, {0, 0, 1, z}}}; }
+// One thing in one frame, in all passes; whether it was left out. The answers come at once.
+static int draw(uint64_t which, float x, int seen, int box_seen) {
+    const Placement at = at_place(x, 0, 20);
     uint32_t a, b, c;
-    const int depth = bg3_unseen_skip(UNSEEN_DEPTH, which, place, 10, &a), picture = bg3_unseen_skip(UNSEEN_PICTURE, which, place, 10, &b);
-    assert(depth == picture && a == b && bg3_unseen_skip(UNSEEN_MOVED, which, place, 10, &c) == depth);
-    if (!picture) answer(b, g_life, (uint64_t)seen);
-    return picture;
+    const int depth = bg3_unseen_skip(UNSEEN_DEPTH, which, &at, 1, 10, &a), picture = bg3_unseen_skip(UNSEEN_PICTURE, which, &at, 1, 10, &b);
+    assert(depth == picture && a == b && bg3_unseen_skip(UNSEEN_MOVED, which, &at, 1, 10, &c) == depth);
+    if (picture & UNSEEN_WANTS_BOX) bg3_unseen_box(b, which, &BOX);
+    if (picture & UNSEEN_ASK_BOX) {
+        bg3_unseen_instead((VkCommandBuffer)8, b, which, &at, 1);
+        const int before = g_drawn_boxes;
+        bg3_unseen_pass_end((VkCommandBuffer)16, VK_NULL_HANDLE, VK_NULL_HANDLE, 0); // another one's pass
+        assert(g_drawn_boxes == before);
+        bg3_unseen_pass_end((VkCommandBuffer)8, VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
+        assert(g_drawn_boxes == before + 1);
+        if (g_can) answer(b, g_life, 1, 1, g_frame, (uint64_t)box_seen);
+    }
+    if (!(picture & UNSEEN_SKIP)) answer(b, g_life, 0, 0, g_frame, (uint64_t)seen);
+    g_asks[g_frame % FRAMES] = 0;
+    return picture & UNSEEN_SKIP;
 }
 int main(void) {
-    const uint64_t A = 1ull << 40, B = 2ull << 40;
+    const uint64_t A = 1ull << 40, B = 2ull << 40, C = 3ull << 40, D = 4ull << 40, E = 5ull << 40;
     int left = 0, seen = 0;
-    for (int i = 0; i < 160; i++, g_frame++) left += draw(A, (float)i * .3f, 0), seen += draw(B, (float)i * .3f, 1); // the camera moves by 30 cm per frame
-    assert(left >= 145 && left <= 150 && seen == 0 && g_things == 2);
-    int late = 0;
-    while (draw(A, 48, 1)) late++, g_frame++; // now it can be seen
-    assert(late <= AGAIN);
-    g_frame++;
-    assert(!draw(A, 48, 1));
+    for (int i = 0; i < 160; i++, g_frame++) left += draw(A, (float)i * .3f, 0, 0), seen += draw(B, (float)i * .3f, 1, 1); // the camera moves by 30 cm per frame
+    assert(left == 157 && seen == 0 && g_things == 2);
+    const Bounds l = bounds_of(&g_last);
+    assert(l.low[1] > .09f && l.low[1] < .11f && l.high[1] > 2.29f && l.low[2] < 19.21f); // its upper part, a little larger than that
+    // Its box comes into view: drawn from the next frame on, and for a while
+    assert(draw(A, 48, 0, 1)), g_frame++;
+    for (int i = 0; i < WAIT; i++, g_frame++) assert(i >= WAIT - 2 || !draw(A, 48, 0, 0));
+    g_frame += 3; // not met for a while: nothing is known
+    assert(!draw(A, 48, 0, 0)), g_frame++;
     // Two of a kind next to each other, one seen: neither is left out
-    for (int i = 0; i < 40; i++, g_frame++) assert(!(draw(3ull << 40, 0, 0) & 0)), assert(!draw(3ull << 40, .5f, 1));
-    g_frame++;
-    assert(!draw(3ull << 40, 0, 0));
+    for (int i = 0; i < 40; i++, g_frame++) draw(C, 0, 0, 0), draw(C, .5f, 1, 1);
+    assert(!draw(C, 0, 0, 0) && !draw(C, .5f, 1, 1)), g_frame++;
     // One that jumps, as at a cut, is drawn
-    for (int i = 0; i < 5; i++, g_frame++) draw(4ull << 40, 0, 0);
-    assert(!draw(4ull << 40, 20, 0));
+    for (int i = 0; i < 6; i++, g_frame++) draw(D, 0, 0, 0);
+    assert(draw(D, 0, 0, 0)), g_frame++;
+    assert(!draw(D, 20, 0, 0)), g_frame++;
+    // No box can be drawn: it is drawn itself, and not tried again soon
+    g_can = 0, left = 0;
+    for (int i = 0; i < 100; i++, g_frame++) left += draw(E, 0, 0, 0);
+    assert(left == 1 && g_refused == 1);
+    g_can = 1;
+    // The camera is in the box
     uint32_t t;
-    assert(!bg3_unseen_skip(UNSEEN_DEPTH, 0, (float[3]){0}, 5, &t) && !t && !bg3_unseen_on());
+    const Placement here = at_place(0, -1, 0);
+    for (int i = 0; i < 8; i++, g_frame++) {
+        assert(!(bg3_unseen_skip(UNSEEN_PICTURE, 6ull << 40, &here, 1, 5, &t) & (UNSEEN_SKIP | UNSEEN_ASK_BOX)));
+        bg3_unseen_box(t, 6ull << 40, &BOX), answer(t, g_life, 0, 0, g_frame, 0);
+    }
+    // Beside one of its parts, but in the box around all of them
+    const ModelBox corner = {{0, 0, 0}, {10, 10, 10}, 2, {{0, 0, 0, 255, 13, 13}, {0, 0, 0, 13, 255, 13}}};
+    const Placement in_corner = at_place(-6, -6, 0), in_part = at_place(-6, 0, 0);
+    assert(!close_to_camera(&corner, &in_corner, 1) && close_to_camera(&corner, &in_part, 1));
+    // Turned, twice as large, and two of them
+    const ModelBox longer = {{0, 0, 0}, {3, 1, 1}, 1, {{0, 0, 0, 255, 255, 255}}};
+    const Placement two[2] = {{{{0, 0, 2, 10}, {0, 2, 0, 0}, {-2, 0, 0, 0}}}, {{{1, 0, 0, -5}, {0, 1, 0, 40}, {0, 0, 1, 0}}}};
+    PlacedBox made[EACH];
+    assert(place_boxes(&longer, two, 2, made) == 2);
+    const Bounds b = bounds_of(made), c = bounds_of(made + 1);
+    assert(b.low[0] > 9.69f && b.low[0] < 9.71f && b.high[0] > 12.29f && b.high[0] < 12.31f && b.low[2] < -6.29f && b.low[2] > -6.31f && b.high[2] < .31f);
+    assert(c.low[0] < -5.29f && c.high[1] > 41.29f);
+    Placement many[UNSEEN_INSTANCES + 1]; // too many for their parts: one box each, and then being in that is close enough
+    for (int i = 0; i <= UNSEEN_INSTANCES; i++) many[i] = at_place(-6, -6, 0);
+    assert(place_boxes(&corner, many, UNSEEN_INSTANCES, made) == EACH && !close_to_camera(&corner, many, UNSEEN_INSTANCES));
+    assert(place_boxes(&corner, many, UNSEEN_INSTANCES + 1, made) == UNSEEN_INSTANCES + 1 && close_to_camera(&corner, many, UNSEEN_INSTANCES + 1));
+    assert(!bg3_unseen_skip(UNSEEN_DEPTH, 0, &here, 1, 5, &t) && !t && !bg3_unseen_on());
+    // Tidied: what is met stays known, the rest goes
+    forget();
+    for (int i = 0; i < 1500; i++) bg3_unseen_skip(UNSEEN_DEPTH, (uint64_t)(i + 10) << 40 | 3, &here, 1, 1, &t);
+    for (int i = 0; i < 200; i++, g_frame++) draw(A, 0, 0, 0);
+    assert(g_things == 1501), tidy();
+    assert(g_things == 1 && draw(A, 0, 0, 1)), g_frame++;
+    assert(!draw(A, 0, 700, 0) && g_late == 1 && g_late_most == 700);
     // Never full
-    for (uint64_t i = 1; i < 3 * THINGS; i++) bg3_unseen_skip(UNSEEN_DEPTH, i << 40 | 7, (float[3]){0}, 1, &t);
+    for (uint64_t i = 1; i < 3 * THINGS; i++) bg3_unseen_skip(UNSEEN_DEPTH, i << 40 | 7, &here, 1, 1, &t);
     assert(g_things <= THINGS * 3 / 4 + 1);
     puts("unseen: ok");
 }

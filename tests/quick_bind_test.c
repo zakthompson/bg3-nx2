@@ -36,7 +36,51 @@ static void *reads(void *which) {
     return NULL;
 }
 
+// The boxes around the parts of a model: each triangle has to be in one of them, whatever the model is like
+static void parts(void) {
+    enum { N = 3000 };
+    static uint32_t index[N * 3];
+    static float p[N * 3][3];
+    for (int shape = 0; shape < 4; shape++) {
+        const uint32_t n = shape == 3 ? 5 : N;
+        for (uint32_t t = 0; t < n; t++)
+            for (uint32_t c = 0; c < 3; c++) {
+                const float a = (float)t / (float)n * 5, wide = (float)(rand() % 100) * .002f;
+                float *v = p[t * 3 + c];
+                index[t * 3 + c] = t * 3 + c;
+                if (shape == 0) v[0] = cosf(a) * 7 + wide, v[1] = sinf(a) * 7 - wide, v[2] = a; // bent and long
+                else if (shape == 1) v[0] = (float)(rand() % 1000), v[1] = -5, v[2] = (float)(rand() % 1000) - 2000; // flat
+                else if (shape == 2) v[0] = v[1] = v[2] = 3; // a point
+                else v[0] = (float)rand(), v[1] = (float)-rand(), v[2] = 1e-9f * (float)c;
+            }
+        ModelBox b;
+        divide(index, n, (const float(*)[3])p, &b);
+        assert(b.parts >= 1 && b.parts <= MODEL_PARTS && (shape || b.parts == MODEL_PARTS) && (shape != 2 || b.parts == 1));
+        double all = 1, sum = 0;
+        for (int k = 0; k < 3; k++) all *= (double)(b.high[k] - b.low[k]);
+        for (int i = 0; i < b.parts; i++) {
+            double one = 1;
+            for (int k = 0; k < 3; k++) one *= (double)(b.high[k] - b.low[k]) * (b.part[i][3 + k] - b.part[i][k]) / 255;
+            sum += one;
+        }
+        assert(shape || sum < all / 4); // much less empty space
+        for (uint32_t t = 0; t < n; t++) {
+            int in_one = 0;
+            for (int i = 0; i < b.parts; i++) {
+                int in = 1;
+                for (uint32_t c = 0; c < 3; c++)
+                    for (int k = 0; k < 3; k++) {
+                        const float size = b.high[k] - b.low[k], v = p[index[t * 3 + c]][k], a_little = size * 1e-5f + 1e-12f;
+                        in &= v >= b.low[k] + size * b.part[i][k] / 255 - a_little && v <= b.low[k] + size * b.part[i][3 + k] / 255 + a_little;
+                    }
+                in_one |= in;
+            }
+            assert(in_one);
+        }
+    }
+}
 int main(void) {
+    parts();
     assert(!g_quick);
     setenv("BG3_QUICK_BIND", "1", 1), g_ab_off = 1, bg3_vk_index_frame(), assert(!g_quick);
     IndexState s = {0};
