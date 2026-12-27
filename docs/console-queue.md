@@ -717,3 +717,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   differs by about 0.7 ms in a battle, so the average needs more runs.
 - **Logs 247, 248, 250: `BG3_OVERLAP=9`** (Act 3, walking, 248 with the sides swapped, all ended regularly): late pictures 2.8 instead of 5.1%, 4.9 and 4.9, 3.4 instead of 6.7%.
 - **Log 249: `11` once more**, with the program of 242 to 246: late pictures 1.8 instead of 7.1%, ended regularly. So `11` crashed in two of four walks, and `9` in none of three.
+- **Log 251: the systems' times in the end battle** (`BG3_SYSTEMS=1`, handheld clocks, fixed 360p, no overlap, ended regularly). GameThread's part takes 16.8 ms standing (13 reports, all alike) and about 18 in the turns
+  (16.1 to 22.2), against 19 walking in Act 3 (log 231). **So on average a battle costs the update no more than a walk.** What makes it slow are single long frames, which these averages of 300 frames hide.
+- **The long frames of battles** (logs 244, 246, 251, lines `LONG`, from 45% of the run on): 460 to 634, half of them over 50 ms, 9 to 14 over 100. GameThread was at work for three quarters of the frame or more in 65 and 70% of
+  them without the overlap (244, 251) and 51% in 246; walking (247) in 35%. About 70% come within three frames of the one before (walking 23%). So GameThread gets long pieces of work there. Which, a run with samples
+  is to show (log 256).
