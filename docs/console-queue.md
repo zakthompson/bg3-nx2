@@ -722,3 +722,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **The long frames of battles** (logs 244, 246, 251, lines `LONG`, from 45% of the run on): 460 to 634, half of them over 50 ms, 9 to 14 over 100. GameThread was at work for three quarters of the frame or more in 65 and 70% of
   them without the overlap (244, 251) and 51% in 246; walking (247) in 35%. About 70% come within three frames of the one before (walking 23%). So GameThread gets long pieces of work there. Which, a run with samples
   is to show (log 256).
+- **The end battle played on the Mac** with `BG3_OVERLAP=11` always on and the groups cleared: eight minutes of ending turns and seven minutes with turns of our own (a healing spell with the choice of its slot, a shot that
+  missed, targets, the wheels of actions). No crash; effects, numbers, slots and the battle's log were right in the pictures looked at.
+- **Every jump of the camera costs a few slow frames.** Jumping 14 times between the same two targets, nearly every jump brought frames of 40 to 66 ms on the Mac, where 14 to 15 are usual, and it didn't get less. So it isn't
+  something that has to be loaded only once. In battles the camera jumps with the turns, which would fit the long frames that come together there (suspected; the Mac's samples `jump1` and log 256 are to show it).
