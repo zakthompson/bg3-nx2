@@ -10,6 +10,9 @@
 // The addresses are return addresses, the innermost first. The first is read from where the call left it. The others come from the
 // game's own tables (unwind.c); the line says how many stacks could be followed to where their thread began, which a wrong step
 // would hardly manage.
+//
+// BG3_WAITS=in:<function> measures one of the game's systems instead, 1422058f0 for example, on whichever thread it runs (with
+// BG3_SYSTEMS=1). `computed` and `neither` say nothing then; the waits are per frame.
 // Behind a waker's name is where it was in the game, if it called from there in a way that says so (`syscall` does).
 #include "waits.h"
 #include "unwind.h"
@@ -51,8 +54,11 @@ static __thread uint64_t t_back;        // the return address on the game's stac
 static __thread const uint64_t *t_stub; // for a native call the stub's stack and
 static __thread uint64_t t_stub_back;   // the return address there
 
+static uint64_t g_system; // measured in place of a thread: runs once per frame, on one thread at a time
+static __thread int t_in;
 static int measured(void) {
     static __thread int is;
+    if (g_system) return t_in;
     if (is || strcmp(bg3_thread_name(), g_name)) return is;
     return is = !__atomic_exchange_n(&g_taken, 1, __ATOMIC_ACQ_REL);
 }
@@ -229,11 +235,17 @@ static void end(void) {
     frames(now);
     errno = kept;
 }
+static void in_system(uint64_t run, int in) {
+    if (!g_system || run != g_system) return;
+    if (!in) end_spin(), frames(os_monotonic_ns());
+    t_in = in;
+}
 void bg3_waits_start(void) {
-    static const OsWaits all = {futex_wait, futex_wake, slept, spun, from_native, from_cpu, begin, end};
+    static const OsWaits all = {futex_wait, futex_wake, slept, spun, from_native, from_cpu, begin, end, in_system};
     const char *e = getenv("BG3_WAITS");
     if (!e || !*e || !strcmp(e, "0")) return;
     snprintf(g_name, sizeof g_name, "%s", strcmp(e, "1") ? e : "GameThread");
+    if (!strncmp(e, "in:", 3)) g_system = strtoull(e + 3, NULL, 16);
     fprintf(stderr, "[waits] measures what %s waits for\n", g_name);
     os_waits = &all;
 }

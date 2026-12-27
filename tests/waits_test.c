@@ -193,6 +193,18 @@ int main(void) {
     assert(sscanf(text, "[waits] %lf frames, %lf ms each: me computed %lf, waited %lf (yields %lf of it; after it had been woken %lf), neither %lf", &frames, &wall, &cpu, &waited, &yielded, &late, &neither) == 7);
     assert(frames == 300 && wall > cpu && cpu > 0.18 && neither > -0.05 && neither < wall / 2);
     assert(strstr(text, "ms, 0.10 times") && strstr(text, "woken by poster"));
+    // One of the game's systems instead of a thread: what is waited for in it, on whichever thread it runs.
+    setenv("BG3_WAITS", "in:142205930", 1), bg3_waits_start();
+    assert(g_system == 0x142205930);
+    begin_again(os_monotonic_ns());
+    waits_sleep(1000), os_waits->system(0x142205931, 1), waits_sleep(1000);
+    assert(!g_stacks); // not in it, though this thread was the measured one
+    t_name = "another", os_waits->system(0x142205930, 1), waits_sleep(1000);
+    assert(g_stacks == 1);
+    os_waits->system(0x142205931, 0), waits_sleep(1000);
+    assert(g_stacks == 2); // the end of one within it
+    os_waits->system(0x142205930, 0), waits_sleep(1000);
+    assert(g_stacks == 2);
     unlink(path);
     puts("ok");
 }

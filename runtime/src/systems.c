@@ -36,6 +36,7 @@
 // two others; there a branch is changed, so that they call it. Not together with BG3_TURNS, which has a check at one of these places.
 #include "systems.h"
 #include "../../platform/os/os.h"
+#include "../../platform/os/waits.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -205,6 +206,10 @@ static void copy_graph(const uint8_t *world) {
     g_graph.world = (uint64_t)(uintptr_t)world, g_graph.counted = at32(world, 0x2cc);
 }
 
+static void tell_waits(const void *node, int in) { // BG3_WAITS=in:<function>
+    const uint8_t *system = (const uint8_t *)(uintptr_t)at64(node, 0x20);
+    if (system) os_waits->system(at64(system, 0x18) - g_bg3_moved, in);
+}
 static Thread *self(void) {
     if (t_asked) return t_me;
     t_asked = 1;
@@ -221,6 +226,7 @@ __attribute__((used)) void bg3_systems_begins(int what, const void *of) {
     const uint64_t now = os_monotonic_ns();
     if (what == UPDATE && t_main) g_frame.update = now, g_frame.world = (uint64_t)(uintptr_t)of;
     t->now[t->depth - 1] = (Open){.what = what, .of = of, .begin = now};
+    if (what == SYSTEM && waits()) tell_waits(of, 1);
 }
 __attribute__((used)) void bg3_systems_ends(int what) {
     Thread *t = self();
@@ -230,6 +236,7 @@ __attribute__((used)) void bg3_systems_ends(int what) {
     const uint64_t ns = now - o->begin;
     Open *out = t->depth ? &t->now[t->depth - 1] : NULL;
     if (what == SYSTEM) {
+        if (waits()) tell_waits(o->of, 0);
         const uint64_t world = at64(o->of, 0x28);
         t->done[t->n % RING] = (Done){.node = o->of, .begin = o->begin, .end = now, .inner = (uint32_t)o->inner, .waits = (uint32_t)o->waits, .world = world};
         __atomic_store_n(&t->n, t->n + 1, __ATOMIC_RELEASE);

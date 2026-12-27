@@ -12,6 +12,7 @@ typedef struct {
     void (*from_cpu)(const char *kind, const void *cpu);     // the same for calls with an SeCpu
     void (*begin)(const char *kind, const void *cpu); // a call that may wait where this can't look, in the driver for example: until
     void (*end)(void);                                // `end`, all that isn't the thread's own computing is one wait
+    void (*system)(uint64_t run, int in);             // systems.c: this thread begins (1) or ends (0) the system with this function
 } OsWaits;
 extern const OsWaits *os_waits; // sync.c
 
