@@ -198,6 +198,8 @@ int main(void) {
     setenv("BG3_SLOW_SYSTEMS", "3", 0);
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)
     setenv("BG3_QUICK_RANGES", "1", 0); // 0.7 ms walking, 0.5 standing (log 146)
+    setenv("BG3_PHYSICS_STEP", "2", 0); // 2.2 ms in a battle (logs 261 and 262)
+    setenv("BG3_NO_RECORDS", "1", 0); // up to 28 ms when somebody goes down in a battle (log 260)
     setenv("BG3_LUA_LAZY", "1", 0); // 0.7 ms standing, 0.3 +- 0.25 walking (log 147)
     // The size at which the world is drawn follows the graphics chip's time per frame, with FSR 2: 360p to 480p in handheld mode, 480p or
     // 600p docked (logs 158 to 164). Not in comparisons (BG3_AB) that don't ask for it: their two halves are to have the same size.

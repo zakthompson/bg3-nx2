@@ -8,8 +8,11 @@
 //
 // The time that passes in the physics stays the same, and what moves by itself (the figures' bodies) is still moved by as much as in the game: the
 // job sets how much of the way a step makes from the same number. At 60 frames per second nothing changes, there is one step per frame anyway.
-// Longer steps make joints softer and may let something thin and fast pass through another. The game's rules aren't touched, its server doesn't
-// use these bodies for them (not checked in the code; so far only the job of the frame with the drawing has been looked at).
+// Longer steps make joints softer and may let something thin and fast pass through another. The game's rules shouldn't be touched: while playing
+// there is exactly one such job per drawn frame (logs 261 and 262), so its server, which has its own pace, doesn't run this physics.
+//
+// In the end battle on the console at 30 fps: 2.2 ms less per picture, late pictures 4.7 instead of 15.5% and, with the sides swapped, 11.1
+// instead of 23.6% (logs 261 and 262).
 //
 // The number of steps is written to the stack by the job, and the length comes from a constant in two places. The hook writes both to the stack; the
 // eight bytes at rsp+0x1a0 are free in this function. So jobs of two worlds at once don't meet.
