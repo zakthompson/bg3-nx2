@@ -756,3 +756,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   glide of the camera explains. 28 uploads went along with the picture in that time.
 - **Log 265** (end battle, handheld clocks, 30 fps, everything as by default, so with the longer physics step and without the record for statistics): regular end. 34.7 ms per picture (28.8 per second), 7.4% of the pictures late, 0.85% very late. Before
   the longer step it was 36.4 to 37.7 ms and 15.5 to 23.6%. So the hardest battle of the game is about one frame per second below 30 on average; what is left to do there are the late pictures.
+- **An early fight** (Mac, a copy of a save in the Hollow, level 2, all of the console's defaults, held at 30): started by attacking somebody. The guard's dialogue, the order of turns, an attack that hits, the change between party members and others joining in
+  work. No crash in eight minutes, 8 updates over 20 ms. Few turns were played, so a longer fight with the enemies' turns is still to come.
