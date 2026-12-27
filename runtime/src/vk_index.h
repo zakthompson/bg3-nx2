@@ -22,6 +22,7 @@ void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType t
 void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at);
 // Before a draw; returns how many indices to draw.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance);
+uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, float *place); // see there
 void bg3_vk_index_frame(void);
 // In vk_bridge.c: memory that the graphics chip may cache, where that needs help.
 VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *info, VkDeviceMemory *out);

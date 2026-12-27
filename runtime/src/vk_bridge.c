@@ -3,6 +3,7 @@
 #include "vk_buffer.h"
 #include "chip_time.h"
 #include "visible.h"
+#include "unseen.h"
 #include "bg3_cpu.h"
 
 #include <dlfcn.h>
@@ -558,6 +559,7 @@ typedef struct ProfCBInfo {
     uint64_t cur_cvrs3_prep;
     uint8_t skip_draws;
     uint8_t in_zpre_rp;
+    uint8_t unseen; /* which of the passes of unseen.c this is */
     uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
     uint8_t skip_gpipe;
     uint8_t is_vt_cpipe;
@@ -3072,7 +3074,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; cbi->seen = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3085,6 +3087,8 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     /* Lamps have D32, the sun D16, and the picture's own depth has a stencil. */
     if (cbi) cbi->index.shadow = att_cnt == 1 && w == h && (f0 == VK_FORMAT_D16_UNORM || f0 == VK_FORMAT_D32_SFLOAT);
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
+    if (cbi && bg3_unseen_wanted() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
+        cbi->unseen = att_cnt == 1 ? UNSEEN_DEPTH : att_cnt == 6 ? UNSEEN_PICTURE : att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT ? UNSEEN_MOVED : 0;
     if (cbi && bg3_visible_wanted()) cbi->seen = att_cnt == 6 && w > h && is_main_depth(df);
     if (cbi && __builtin_expect(vk_test_passes(), 0)) {
         const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
@@ -3277,6 +3281,7 @@ static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
         cbi->seen = 0;
+        cbi->unseen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
@@ -3366,6 +3371,7 @@ static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommand
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
         cbi->seen = 0;
+        cbi->unseen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
             int rec = cbi->open_rec;
             cbi->open_rec = -1;
@@ -3676,15 +3682,29 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
             }
         }
     }
+    uint32_t thing = 0;
+    if (__builtin_expect(cbi && cbi->unseen, 0) && bg3_unseen_on()) {
+        float place[3];
+        const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);
+        if (bg3_unseen_skip(cbi->unseen, which, place, ic / 3 * insc, &thing)) return;
+        if (cbi->unseen != UNSEEN_PICTURE) thing = 0;
+    }
     if (cbi) ic = bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi, vo, finst);
     if (__builtin_expect(__atomic_load_n(&g_prof_state, __ATOMIC_RELAXED) == 1, 0)) {
         __atomic_fetch_add(&g_pf_drawidx, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
-    const int query = __builtin_expect(cbi && cbi->seen, 0) ? bg3_visible_begin(cb, (uint64_t)(ic / 3) * insc) : -1;
+    int query = -1;
+    const int asked = __builtin_expect(thing != 0, 0) ? bg3_unseen_begin(cb, thing) : -1;
+    if (__builtin_expect(cbi && cbi->seen, 0) && asked < 0 && bg3_visible_on()) {
+        float place[3] = {0};
+        const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);
+        query = bg3_visible_begin(cb, (uint64_t)(ic / 3) * insc, which, place);
+    }
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
     if (__builtin_expect(query >= 0, 0)) bg3_visible_end(cb, query);
+    if (__builtin_expect(asked >= 0, 0)) bg3_unseen_end(cb, asked);
 }
 
 static int32_t vk_prof_CmdDrawIndexed_tramp(SeCpu *c) {
@@ -4077,7 +4097,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     free(sup);
     // The profiler and chip_time.c reset their queries themselves.
     VkPhysicalDeviceHostQueryResetFeatures reset_feat = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES, NULL, VK_TRUE};
-    if ((vk_prof_enabled() || bg3_chip_wanted() || bg3_visible_wanted()) && ec < 128) {
+    if ((vk_prof_enabled() || bg3_chip_wanted() || bg3_visible_wanted() || bg3_unseen_wanted()) && ec < 128) {
         int have = 0;
         for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci.pNext; s; s = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
@@ -4233,7 +4253,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
-    if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev);
+    if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev), bg3_unseen_device(g_vk_gdpa, *out_dev);
     if (r == VK_SUCCESS && bg3_chip_wanted()) {
         PFN_vkGetPhysicalDeviceProperties about = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
         PFN_vkGetPhysicalDeviceQueueFamilyProperties queues = (PFN_vkGetPhysicalDeviceQueueFamilyProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceQueueFamilyProperties");
@@ -4954,7 +4974,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
     bg3_shown_present();
     bg3_chip_frame();
-    bg3_visible_frame();
+    bg3_visible_frame(), bg3_unseen_frame();
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);

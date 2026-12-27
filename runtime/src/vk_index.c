@@ -236,6 +236,26 @@ static uint32_t instance_binding_of(uint64_t about) { return about >> 5 & 7; }
 static uint32_t stride_of(uint64_t about) { return about >> 8 & 255; }
 static uint32_t offset_of(uint64_t about) { return about >> 16 & 255; }
 static uint32_t instance_stride_of(uint64_t about) { return about >> 24 & 255; }
+// Also, of any pipeline: where the matrix of the instance is.
+#define PLACED (1ull << 34)
+static uint32_t place_binding_of(uint64_t about) { return about >> 35 & 7; }
+static uint32_t place_stride_of(uint64_t about) { return about >> 56 & 255; }
+static uint64_t placed(const VkGraphicsPipelineCreateInfo *in) {
+    const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
+    uint32_t rows = 0, binding = 8;
+    for (uint32_t i = 0; v && i < v->vertexAttributeDescriptionCount; i++) {
+        const VkVertexInputAttributeDescription *a = &v->pVertexAttributeDescriptions[i];
+        if (a->format != VK_FORMAT_R32G32B32A32_SFLOAT || a->offset % 16 || a->offset >= 48) continue;
+        for (uint32_t k = 0; k < v->vertexBindingDescriptionCount; k++) {
+            const VkVertexInputBindingDescription *b = &v->pVertexBindingDescriptions[k];
+            if (b->binding != a->binding || b->inputRate != VK_VERTEX_INPUT_RATE_INSTANCE || b->binding >= 8 || b->stride < 48 || b->stride > 255) continue;
+            if (binding == 8) binding = b->binding;
+            if (binding == b->binding) rows |= 1u << a->offset / 16;
+            if (rows == 7) return PLACED | (uint64_t)binding << 35 | (uint64_t)b->stride << 56;
+        }
+    }
+    return 0;
+}
 static uint64_t positions(const VkGraphicsPipelineCreateInfo *in) {
     const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
     const VkVertexInputAttributeDescription *position = NULL, *texture = NULL, *color = NULL, *row[3] = {0};
@@ -283,7 +303,7 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
               d != VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
     }
     const uint64_t h = (uint64_t)p;
-    const uint64_t about = any ? ANY_ORDER | positions(in) : 0;
+    const uint64_t about = placed(in) | (any ? ANY_ORDER | positions(in) : 0);
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0, k = hash_of(h); i < 64; i++) {
         uint64_t *e = &g_pipe[(k + i) % PIPES];
@@ -353,6 +373,27 @@ static void want_shadow(IndexState *s, Indices *x, uint32_t instances, int32_t v
         h->drawn += instances;
     }
     pthread_mutex_unlock(&g_lock);
+}
+// What makes a thing in the picture the same one as in the last frame: its model, how it is turned, and how large it is; `place` is where
+// it stands. 0: that isn't known.
+uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, float *place) {
+    if (!s->of || !(s->pipeline & PLACED)) return 0;
+    const uint32_t binding = place_binding_of(s->pipeline);
+    uint32_t row[3][4];
+    pthread_mutex_lock(&g_lock);
+    const Indices *b = find(s->vertices[binding].buffer);
+    const uint8_t *start = b ? start_of(b->memory) : NULL;
+    const uint64_t at = s->vertices[binding].at + (uint64_t)first_instance * place_stride_of(s->pipeline);
+    const int there = start && at + sizeof row <= b->size;
+    if (there) memcpy(row, start + b->at + at, sizeof row);
+    pthread_mutex_unlock(&g_lock);
+    if (!there) return 0;
+    uint64_t h = (uint64_t)(uintptr_t)s->of ^ (uint64_t)first << 40 ^ (uint64_t)(uint32_t)vertex << 8 ^ instances;
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < 3; k++) h = (h ^ row[i][k]) * 0x9e3779b97f4a7c15ull, h ^= h >> 29;
+        memcpy(place + i, &row[i][3], 4);
+    }
+    return h ? h : 1;
 }
 // With a count of 0: the game's own indices, for draws that aren't seen here.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance) {
