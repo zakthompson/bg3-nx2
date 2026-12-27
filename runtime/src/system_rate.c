@@ -14,6 +14,10 @@
 //                         news. With BG3_AB=late:<seconds> in turns with only counting how often it could have been left out.
 //                         BG3_LATE_COUNT=1 only counts all the time.
 //
+//   BG3_NO_RECORDS=1      ecl::GameAnalyticsSystem does nothing. When somebody goes down in a battle, it puts together a record for the
+//                         maker's statistics (who, by whom) and hands it over, on GameThread: 5 to 28 ms in 20 frames of one battle
+//                         (log 260). Nothing else is done there.
+//
 // Not here: 142e42b70, what is picked (0.3 ms). It keeps what it knows about things that can be picked and forgets it when one of them
 // dies or its tags or states change; without that news a dead character would go on as a living one.
 //
@@ -27,6 +31,7 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
+#define RECORDS 0x143711e20
 enum { HEADER = 64, SELDOM = 3, SYSTEMS = 6, HOOK = 128, NEWS = 6, ADDED = 0x280, REMOVED = 0x290, ALL = 0x1ec }; // where a kind of entities has its lists of what is new, or the number of all
 typedef struct { uint64_t query; uint32_t list; } News;
 static const struct { uint64_t fn; News news[NEWS]; uint32_t is[4]; const char *what; } place[SYSTEMS] = {
@@ -136,6 +141,19 @@ static int hook(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_
     }
     return 1;
 }
+static int no_records(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size) {
+    static const uint32_t is[4] = {0xa9bf7bfd, 0xd100a084, 0xf94108c8, 0xaa0403e0};
+    static const uint32_t back[3] = {0xf8408490 /* ldr x16, [x4], #8 */, 0x52800011 /* mov w17, #0 */, 0xd65f03c0 /* ret */};
+    const Fn *f = (const Fn *)(meta + HEADER);
+    for (uint32_t i = 0; i < fns; i++)
+        if (f[i].va == RECORDS && f[i].off + (uint64_t)sizeof is <= code_size && !memcmp(code + f[i].off, is, sizeof is)) {
+            memcpy(code + f[i].off, back, sizeof back);
+            fprintf(stderr, "[seldom] no records for statistics\n");
+            return 1;
+        }
+    fprintf(stderr, "[seldom] the system that makes records for statistics isn't what was expected; it runs\n");
+    return 0;
+}
 int bg3_system_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at, uint64_t moved) {
     const char *e = getenv("BG3_SLOW_SYSTEMS"), *l = getenv("BG3_LATE_SYSTEMS"), *c = getenv("BG3_LATE_COUNT");
     const int every = e ? atoi(e) : 0, late = l ? atoi(l) : 0;
@@ -147,7 +165,9 @@ int bg3_system_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
         g_late = (uint64_t)late * 1000000, g_counts_only = c && atoi(c);
         for (int k = SELDOM; k < SYSTEMS; k++) fprintf(stderr, "[late] %s after %d ms: %s\n", g_counts_only ? "counts" : "left out", late, place[k].what);
     }
-    return g_every || g_late;
+    const char *r = getenv("BG3_NO_RECORDS");
+    const int none = r && atoi(r) == 1 && no_records(meta, fns, code, code_size);
+    return g_every || g_late || none;
 }
 #define TAKE(x) __atomic_exchange_n(&(x), 0, __ATOMIC_RELAXED)
 void bg3_system_rate_frame(void) {

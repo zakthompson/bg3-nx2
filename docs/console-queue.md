@@ -738,3 +738,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   12.6 per long one. Walking in Act 3 (log 226) it was 0.9 and 1.9. No other part grows as much from usual to long frames. GameThread itself has 6.2 more in long ones, of which 3.2 are outside the update: it waits for groups and does their
   jobs, 1.5 of it the physics'. The sound grows by 4.6, as when walking (3.9), on its own thread.
 - **Logs 257 and 258** (Act 3, `BG3_OVERLAP=27`, helping in turns, 258 swapped): regular ends, no gain to speak of: 0.08 ms less on average, late pictures 7.0 instead of 7.8% and 3.5 instead of 2.4. Nothing for a default.
+- **The early start makes a rope whip across the picture** (goblin camp, save copy `QuickSave_35`, Mac, 30 fps): `BG3_OVERLAP=27` 8 of 150 pictures, with the longer physics step 17, the longer step alone 0, neither 0. The next update moves the rope while
+  this frame is still being drawn. Seen in version 27; 11 shares the cause as far as known and hasn't been looked at there. So the early start stays off, whatever it gains (log 259, version 27 in turns, not swapped: late pictures 2.4 instead of 5.5%).
+- **Log 260** (end battle, each update over 30 ms): 87 of them. In 50 `ls::InstancingSystem` takes 6 to 40 ms (jumps of the camera), in 20 `ecl::GameAnalyticsSystem` 5 to 28 ms (somebody goes down; a record for statistics). These are the peaks; most
+  late pictures (18%) have shorter updates.

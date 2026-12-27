@@ -121,6 +121,23 @@ int main(void) {
         g_late_off = 0, bg3_system_rate_frame();
         LATE(k), assert(!runs(k));
     }
+    // The records for the statistics: the function returns at once, whatever the other options are, and only if it begins as expected.
+    OsCode more;
+    assert(!os_code_alloc(&more, SIZE));
+    uint8_t *m = more.rw;
+    const Fn records[2] = {{0x140001000, 0, 0}, {RECORDS, STEP, 0}};
+    memcpy(meta + HEADER, records, sizeof records), memset(m, 0, SIZE);
+    unsetenv("BG3_LATE_SYSTEMS"), setenv("BG3_NO_RECORDS", "1", 1), g_every = 0, g_late = 0;
+    assert(!bg3_system_rate_code(meta, 2, m, SIZE, (uint64_t)(uintptr_t)more.exec, moved) && !m[STEP]); // something else is there
+    memcpy(m + STEP, w + STEP * 5, STEP), memcpy(m + STEP, place[4].is, 16); // begins like this one
+    assert(!bg3_system_rate_code(meta, 1, m, SIZE, (uint64_t)(uintptr_t)more.exec, moved) && !memcmp(m + STEP, place[4].is, 16)); // it isn't there
+    setenv("BG3_NO_RECORDS", "0", 1);
+    assert(!bg3_system_rate_code(meta, 2, m, SIZE, (uint64_t)(uintptr_t)more.exec, moved) && !memcmp(m + STEP, place[4].is, 16));
+    setenv("BG3_NO_RECORDS", "1", 1);
+    assert(bg3_system_rate_code(meta, 2, m, SIZE, (uint64_t)(uintptr_t)more.exec, moved) && memcmp(m + STEP, place[4].is, 16));
+    assert(!os_code_seal(&more));
+    g_at[0] = (uint64_t)(uintptr_t)more.exec + STEP;
+    for (int i = 0; i < 3; i++) assert(!runs(0));
     puts("ok");
     return 0;
 }
