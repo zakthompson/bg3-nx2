@@ -3842,8 +3842,13 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         if (__builtin_expect(cbi->skip_draws, 0)) return;
         int without = cbi->skip_gpipe;
         if (__builtin_expect(cbi->depth.both && vk_no_zpre_enabled() == 3, 0) && insc) {
-            const uint64_t model = cbi->index.of ? (uint64_t)(uintptr_t)cbi->index.of ^ (uint64_t)fi << 40 ^ (uint64_t)(uint32_t)vo << 8 : 0;
-            without = own_depth = bg3_depth_draw(model, bg3_depth_kind(&cbi->depth, cbi->depth.about), ic / 3 * insc, bg3_ab_off("depth"));
+            const uint64_t model = bg3_vk_index_model(&cbi->index, fi, vo);
+            int kind = bg3_depth_kind(&cbi->depth, cbi->depth.about);
+            Placement at[DEPTH_INSTANCES];
+            const ModelBox *box;
+            if (kind == DEPTH_CUT && insc <= DEPTH_INSTANCES && (box = bg3_depth_box(model, &cbi->index, fi, ic, vo)) &&
+                bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, DEPTH_INSTANCES) && !bg3_depth_near(&cbi->depth, box, at, insc)) kind = DEPTH_SOLID;
+            without = own_depth = bg3_depth_draw(model, kind, ic / 3 * insc, bg3_ab_off("depth"));
         }
         if (__builtin_expect(cbi->in_zpre_rp, 0)) {
             if (without) {

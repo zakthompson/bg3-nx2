@@ -3,7 +3,13 @@
 #include "../runtime/src/depth_pass.c"
 #include <assert.h>
 
-static float g_material[64]; // the constants of the materials, as one buffer
+static float g_material[256]; // the constants of the materials and the view, as one buffer
+static int g_boxes, g_asked;
+int bg3_vk_index_box(const IndexState *s, uint32_t first, uint32_t count, int32_t vertex, ModelBox *box) {
+    (void)s, (void)first, (void)count, (void)vertex, g_asked++;
+    *box = (ModelBox){.low = {-1, -1, -1}, .high = {1, 1, 1}};
+    return g_boxes;
+}
 const uint8_t *bg3_vk_index_bytes(uint64_t buffer, uint64_t *size) { *size = sizeof g_material; return buffer == 0xb0 ? (const uint8_t *)g_material : NULL; }
 // float x = 1; if (material.second == 1) x = where; if (x - 0.5 < 0) discard;   material: set 1, binding 1, second at 12
 static const uint32_t CUT[] = {
@@ -62,6 +68,36 @@ int main(void) {
     bg3_depth_bind(&d, 1, 1, &set, 2, offsets);
     bg3_depth_new_set(0x500);
     assert(bg3_depth_kind(&d, about) == DEPTH_HOLES);
+
+    // The cut-out: lines from (0 0 10) to (0 0 0) and to (20 0 10), 2 and 4 wide, with the camera at (100 0 0)
+    const VkDescriptorSet view = (VkDescriptorSet)(uintptr_t)0x600;
+    const float v[11] = {100, 0, 0, 2, 120, 0, 10, 4, 100, 0, 10};
+    memcpy(g_material + 64, v, sizeof v), g_material[(512 + 208) / 4] = 100;
+    ModelBox box = {.low = {-1, -1, -1}, .high = {1, 1, 1}};
+    Placement at[2] = {{{{1, 0, 0, 0}, {0, 1, 0, 50}, {0, 0, 1, 5}}}, {{{1, 0, 0, 0}, {0, 1, 0, 3}, {0, 0, 1, 5}}}};
+    assert(bg3_depth_near(&d, &box, at, 1)); // the view isn't known
+    bg3_depth_write_set(0x600, 2, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 0xb0, 0), bg3_depth_write_set(0x600, 6, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 0xb0, 0);
+    bg3_depth_bind(&d, 0, 1, &view, 2, (uint32_t[]){512, 256});
+    assert(!bg3_depth_near(&d, &box, at, 1) && bg3_depth_near(&d, &box, at + 1, 1) && bg3_depth_near(&d, &box, at, 2));
+    at[1].row[1][3] = 3.6f; // 2.6 from the first line, and it reaches 1 + 0.5 + 1
+    assert(!bg3_depth_near(&d, &box, at + 1, 1));
+    at[1].row[0][3] = 10, at[1].row[2][3] = 10; // the second one is wider
+    assert(bg3_depth_near(&d, &box, at + 1, 1));
+    at[1].row[0][3] = 0, at[1].row[2][3] = 5, at[1].row[1][0] = 1, at[1].row[1][1] = 0; // turned and stretched: y is x + z now
+    at[1].row[1][2] = 1;
+    assert(bg3_depth_near(&d, &box, at + 1, 1));
+    // A large one with a hole in the middle, where the line goes through
+    box = (ModelBox){.low = {-50, -50, -50}, .high = {50, 50, 50}, .parts = 2, .part = {{0, 0, 0, 255, 110, 255}, {0, 145, 0, 255, 255, 255}}};
+    at[0].row[1][3] = 0;
+    assert(!bg3_depth_near(&d, &box, at, 1));
+    box.part[1][1] = 130;
+    assert(bg3_depth_near(&d, &box, at, 1));
+    at[0].row[1][3] = NAN;
+    assert(bg3_depth_near(&d, &box, at, 1));
+    IndexState index = {0};
+    assert(!bg3_depth_box(0x77, &index, 0, 3, 0) && !bg3_depth_box(0, &index, 0, 3, 0));
+    g_boxes = 1;
+    assert(bg3_depth_box(0x77, &index, 0, 3, 0)->high[2] == 1 && bg3_depth_box(0x77, &index, 0, 3, 0) && g_asked == 2);
 
     // Handles are used again, for something else
     for (uint64_t i = 1; i <= 9000; i++) bg3_depth_pipeline(i << 6, 1 + (uint32_t)(i % 5));

@@ -24,6 +24,7 @@ void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const 
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance);
 typedef struct { float row[3][4]; } Placement; // of an instance: a point p in the model is at row[i][0..2] * p + row[i][3], counted from the camera
 // `to` gets the placements of the instances, of the first `room` if there are more.
+uint64_t bg3_vk_index_model(const IndexState *s, uint32_t first, int32_t vertex); // the same for every draw of a model, in any pass; 0: not known
 uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, Placement *to, uint32_t room); // see there
 // The box around a model, in its own coordinates: low, then high. 1: known; 0: not yet, or never (then its vertices can't be read).
 enum { MODEL_PARTS = 16 };

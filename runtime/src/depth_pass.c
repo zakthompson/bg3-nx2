@@ -15,11 +15,12 @@
 //                        BG3_AB=depth:<s> takes turns
 #include "depth_pass.h"
 #include "vk_index.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { PIPES = 1 << 15, MODELS = 1 << 14, SETS = 1 << 15, SHADERS = 1 << 14, NEAR = 32 };
+enum { BOXES = 1 << 15, PIPES = 1 << 15, MODELS = 1 << 14, SETS = 1 << 15, SHADERS = 1 << 14, NEAR = 32 };
 static uint32_t mix(uint64_t h) { return (uint32_t)((h ^ h >> 33) * 0xff51afd7ed558ccdull >> 40); }
 
 // ---- Handles and what is known about them. Drivers use the handles of destroyed things again, so everything is told at every creation.
@@ -151,32 +152,93 @@ void bg3_depth_new_set(uint64_t set) { // an old one may have had the same handl
     if (s) memset(s->buffer, 0, sizeof s->buffer), __atomic_store_n(&s->dynamic, 0, __ATOMIC_RELEASE);
 }
 void bg3_depth_bind(DepthState *d, uint32_t first, uint32_t n, const VkDescriptorSet *sets, uint32_t offsets_n, const uint32_t *offsets) {
-    if (first > 1 || first + n <= 1) return;
-    d->set = first == 1 && n == 1 && offsets_n <= DEPTH_BINDINGS ? (uint64_t)(uintptr_t)sets[0] : 0; // the game binds each by itself
-    d->offsets = offsets_n;
-    for (uint32_t i = 0; d->set && i < offsets_n; i++) d->offset[i] = offsets[i];
+    for (uint32_t i = first; i < 2 && i < first + n; i++) {
+        d->bound[i].set = n == 1 && offsets_n <= DEPTH_BINDINGS ? (uint64_t)(uintptr_t)sets[0] : 0; // the game binds each by itself
+        d->bound[i].offsets = offsets_n;
+        for (uint32_t k = 0; d->bound[i].set && k < offsets_n; k++) d->bound[i].offset[k] = offsets[k];
+        if (!i) d->lines = 0;
+    }
+}
+// Constants that a draw gets now: from one of its first two sets
+static int constants(const DepthState *d, int set, uint32_t binding, uint32_t from, void *to, uint32_t bytes) {
+    const Set *s = d->bound[set].set ? set_of(d->bound[set].set, 0) : NULL;
+    if (!s || !s->buffer[binding]) return 0;
+    const uint32_t dynamic = __atomic_load_n(&s->dynamic, __ATOMIC_ACQUIRE);
+    uint64_t at = s->at[binding] + from, size = 0;
+    if (dynamic >> 31 || (uint32_t)__builtin_popcount(dynamic) != d->bound[set].offsets) return 0;
+    if (dynamic >> binding & 1) at += d->bound[set].offset[__builtin_popcount(dynamic & ((1u << binding) - 1))];
+    const uint8_t *start = bg3_vk_index_bytes(s->buffer[binding], &size);
+    if (!start || at + bytes > size) return 0;
+    memcpy(to, start + at, bytes);
+    return 1;
 }
 static uint64_t g_strange;
 int bg3_depth_kind(const DepthState *d, uint32_t about) {
     const int kind = about & 255;
     if (kind != DEPTH_CUT) return kind;
-    const uint32_t binding = about >> 8 & 255;
-    const Set *s = d->set ? set_of(d->set, 0) : NULL;
-    if (!s || !s->buffer[binding]) return DEPTH_HOLES;
-    const uint32_t dynamic = __atomic_load_n(&s->dynamic, __ATOMIC_ACQUIRE);
-    uint64_t at = s->at[binding] + (about >> 16), size = 0;
-    if (dynamic >> 31 || (uint32_t)__builtin_popcount(dynamic) != d->offsets) return DEPTH_HOLES;
-    if (dynamic >> binding & 1) at += d->offset[__builtin_popcount(dynamic & ((1u << binding) - 1))];
-    const uint8_t *bytes = bg3_vk_index_bytes(s->buffer[binding], &size);
-    if (!bytes || at + 4 > size) return DEPTH_HOLES;
     float v;
-    memcpy(&v, bytes + at, 4);
+    if (!constants(d, 1, about >> 8 & 255, about >> 16, &v, 4)) return DEPTH_HOLES;
     if (v != 0 && v != 1) __atomic_fetch_add(&g_strange, 1, __ATOMIC_RELAXED);
     return v == 1 ? DEPTH_CUT : v == 0 ? DEPTH_SOLID : DEPTH_HOLES;
 }
 
+// ---- What is cut out. All 30 shaders of this kind that the game has do it in the same way: a point goes if it is nearer than half a width,
+// give or take half a metre of noise, to one of two lines: from a point p to a and to b. View constants: set 0, binding 6: a at 0, its width
+// at 12, b at 16, its width at 28, p at 32; binding 2: the camera at 208.
+enum { ROOM = 1 }; // metres more, so that a model is drawn by the first pass again before something is missing of it
+static int lines(DepthState *d) {
+    if (d->lines) return d->lines == 1;
+    float view[11], camera[3];
+    d->lines = 2;
+    if (!constants(d, 0, 6, 0, view, sizeof view) || !constants(d, 0, 2, 208, camera, sizeof camera)) return 0;
+    for (int k = 0; k < 3; k++) d->line[0][k] = view[8 + k] - camera[k], d->line[1][k] = view[k] - camera[k], d->line[2][k] = view[4 + k] - camera[k];
+    d->width[0] = view[3], d->width[1] = view[7];
+    for (int k = 0; k < 9; k++) if (!(fabsf(d->line[0][k]) < 1e5f)) return 0;
+    if (!(d->width[0] >= 0 && d->width[0] < 1e3f && d->width[1] >= 0 && d->width[1] < 1e3f)) return 0;
+    d->lines = 1;
+    return 1;
+}
+// Whether the line from p to q goes through the box, or nearer to it than `more`: the corners are counted a bit too near
+static int through(const float *p, const float *q, const float *low, const float *high, float more) {
+    float from = 0, to = 1;
+    for (int k = 0; k < 3; k++) {
+        const float l = low[k] - more - p[k], h = high[k] + more - p[k], way = q[k] - p[k];
+        if (fabsf(way) < 1e-6f) { if (l > 0 || h < 0) return 0; continue; }
+        const float a = l / way, b = h / way;
+        from = fmaxf(from, fminf(a, b)), to = fminf(to, fmaxf(a, b));
+    }
+    return from <= to;
+}
+static int near_lines(const DepthState *d, const float *low, const float *high, const Placement *at) { // low and high: in the model
+    float l[3], h[3];
+    for (int i = 0; i < 3; i++) {
+        l[i] = h[i] = at->row[i][3];
+        for (int k = 0; k < 3; k++) l[i] += fminf(at->row[i][k] * low[k], at->row[i][k] * high[k]), h[i] += fmaxf(at->row[i][k] * low[k], at->row[i][k] * high[k]);
+        if (!(l[i] <= h[i])) return 1;
+    }
+    for (int i = 0; i < 2; i++) if (through(d->line[0], d->line[1 + i], l, h, d->width[i] / 2 + 0.5f + ROOM)) return 1;
+    return 0;
+}
+int bg3_depth_near(DepthState *d, const ModelBox *b, const Placement *at, uint32_t n) {
+    if (!lines(d)) return 1;
+    for (uint32_t m = 0; m < n; m++) {
+        if (!near_lines(d, b->low, b->high, at + m)) continue;
+        if (!b->parts) return 1;
+        for (int i = 0; i < b->parts; i++) {
+            float low[3], high[3];
+            for (int k = 0; k < 3; k++) {
+                const float size = b->high[k] - b->low[k];
+                low[k] = b->low[k] + size * (float)b->part[i][k] / 255, high[k] = b->low[k] + size * (float)b->part[i][3 + k] / 255;
+            }
+            if (near_lines(d, low, high, at + m)) return 1;
+        }
+    }
+    return 0;
+}
+
 // ---- The models
 static struct { uint64_t model; uint32_t now, before; } g_model[MODELS]; // frame << 8, and the kinds that were drawn in it, a bit for each
+static struct { uint64_t model; int state; ModelBox box; } g_box[BOXES]; // 1: being written, 2: there
 static uint32_t g_frame = 1;
 static uint64_t g_count[8], g_left; // triangles by kind, and how many were left out
 static int logging(void) {
@@ -188,6 +250,22 @@ static uint32_t least(void) {
     static int n = -1;
     if (n < 0) { const char *e = getenv("BG3_DEPTH_LEAST"); n = e ? atoi(e) : 0; }
     return (uint32_t)n;
+}
+const ModelBox *bg3_depth_box(uint64_t model, const IndexState *s, uint32_t first, uint32_t count, int32_t vertex) {
+    if (!model) return NULL;
+    for (uint32_t i = 0, at = mix(model); i < NEAR; i++) { // once there it stays: models have numbers that aren't used again
+        uint64_t m = __atomic_load_n(&g_box[(at + i) % BOXES].model, __ATOMIC_ACQUIRE);
+        if (!m && __atomic_compare_exchange_n(&g_box[(at + i) % BOXES].model, &m, model, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) m = model;
+        if (m != model) continue;
+        int *state = &g_box[(at + i) % BOXES].state, none = 0;
+        ModelBox *box = &g_box[(at + i) % BOXES].box, now;
+        if (__atomic_load_n(state, __ATOMIC_ACQUIRE) == 2) return box;
+        if (!bg3_vk_index_box(s, first, count, vertex, &now) || !__atomic_compare_exchange_n(state, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return NULL;
+        *box = now;
+        __atomic_store_n(state, 2, __ATOMIC_RELEASE);
+        return box;
+    }
+    return NULL;
 }
 // Notes this draw, and tells the kinds of the frame before; 0: not known
 static uint32_t drawn(uint64_t model, int kind, uint32_t frame) {

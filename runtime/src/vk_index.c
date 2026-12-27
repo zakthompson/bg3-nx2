@@ -428,6 +428,9 @@ static const uint8_t *bytes_of(uint64_t buffer, uint64_t *size) {
     return start;
 }
 const uint8_t *bg3_vk_index_bytes(uint64_t buffer, uint64_t *size) { return bytes_of(buffer, size); }
+uint64_t bg3_vk_index_model(const IndexState *s, uint32_t first, int32_t vertex) {
+    return s->of ? ((uint64_t)s->of->serial << 32 | first) ^ (uint64_t)(uint32_t)vertex * 0x9e3779b97f4a7c15ull : 0;
+}
 uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex, uint32_t instances, uint32_t first_instance, Placement *to, uint32_t room) {
     if (!s->of || !instances || !(s->pipeline & PLACED)) return 0;
     const uint32_t binding = place_binding_of(s->pipeline), stride = place_stride_of(s->pipeline), n = instances < room ? instances : room;
