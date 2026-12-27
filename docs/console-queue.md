@@ -742,3 +742,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   this frame is still being drawn. Seen in version 27; 11 shares the cause as far as known and hasn't been looked at there. So the early start stays off, whatever it gains (log 259, version 27 in turns, not swapped: late pictures 2.4 instead of 5.5%).
 - **Log 260** (end battle, each update over 30 ms): 87 of them. In 50 `ls::InstancingSystem` takes 6 to 40 ms (jumps of the camera), in 20 `ecl::GameAnalyticsSystem` 5 to 28 ms (somebody goes down; a record for statistics). These are the peaks; most
   late pictures (18%) have shorter updates.
+- **Logs 261 and 262** (end battle, handheld clocks, 30 fps, `BG3_PHYSICS_STEP=2` in turns of 3 s, 262 with the sides swapped): regular ends. Mean per picture 34.21 instead of 36.38 ms and 35.47 instead of 37.70; late pictures 4.7 instead of 15.5% and
+  11.1 instead of 23.6%. The most any single change has given in the battle. One physics job per drawn frame in all reports but the first of each run, which covers the loading. Default from the next program on, with `BG3_NO_RECORDS=1`; the battle with
+  both and nothing in turns is log 265, the slow updates by system log 266.
+- **The Mac game may seem to hang at its start** (79 to 90 lines in the log, `vkCreatePipelineCache`): macOS has dropped its compiled shaders and MoltenVK compiles all in `pipelines-0.bin` again, one after the other. It isn't stuck; let one start run through.
