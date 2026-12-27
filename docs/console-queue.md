@@ -677,3 +677,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   has 3.6% of the samples instead of 4.6. What functions take by themselves was right.
 - Suspected: loading slows down everything else. In logs 220 to 226 a thread that surely loads (`WT/Low`, `TextureStreamer`, our own that sort models) is among the four busiest in 120 of 470 slow frames without a stall, and in 6 of 72 usual ones. To be tried: hold
   the loading threads back in turns.
+- **Logs 227 and 228: the threads that load share one core in every other turn of 3 s** (`BG3_LOAD_CORES=1`, `loading:3`). Walking 0.36 ± 0.42 and 0.42 ± 0.28 ms less, frames over 35 ms 33.6
+  instead of 34.7%, over 45 ms 3.5 instead of 4.1%. **So loading isn't what makes the frames slow**; it happens where there is more to do anyway. Stays off. (All of the work is still done, some of
+  it perhaps in the other side's turns, so it isn't an exact upper limit.)
+- In the slow frames of log 226 GameThread also waits 7.8 ms for other threads (`svcWaitForAddress`), with no time left over from the cap. Log 229 should have recorded whole frames job by job
+  (`BG3_TURNS=2`) but holds nothing: `BG3_RENDER_SIZE` changes one of the places (`1436682f0`). The log names the place now. Log 230 does it at a fixed 360p, every 20th frame (`BG3_TURNS=3`).

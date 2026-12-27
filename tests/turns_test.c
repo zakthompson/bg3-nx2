@@ -210,11 +210,17 @@ int main(void) {
     char path[] = "/tmp/turns_test.XXXXXX", line[256];
     const int file = mkstemp(path), was = dup(2);
     assert(file >= 0 && was >= 0 && dup2(file, 2) == 2);
-    forget(), g_lines = 1;
+    forget(), g_lines = EVERY / 3;
     frame(), bg3_turns_frame();
     assert(g_frames == 1);
     g_frames = EVERY / 3 - 1;
     frame(), bg3_turns_frame(), assert(g_frames == EVERY / 3); // the first of three in a report
+    g_lines = EVERY / 15; // the closer way: neither before its turn nor after
+    g_frames = 2 * EVERY / 15 - 2;
+    frame(), bg3_turns_frame(), assert(g_frames == 2 * EVERY / 15 - 1);
+    frame(), bg3_turns_frame(), assert(g_frames == 2 * EVERY / 15);
+    frame(), bg3_turns_frame();
+    g_lines = EVERY / 3;
     g_frames = EVERY - 1;
     frame(), bg3_turns_frame();
     fflush(stderr), dup2(was, 2);
@@ -234,6 +240,6 @@ int main(void) {
         }
     }
     fclose(r), unlink(path);
-    assert(heads == 2 && jobs >= 6 && lasts == 2);
+    assert(heads == 3 && jobs >= 9 && lasts == 3);
     puts("ok");
 }

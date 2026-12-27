@@ -18,7 +18,7 @@
 //
 // BG3_TURNS=2 also logs three whole frames per report (without jobs under 0.01 ms), each from the end of the drawing before it: a line for each job with its thread, when it
 // began, ended and was ready (- if not known), how deep in another job, its function, group and queue, and who added it.
-// tools/timeline.py draws it.
+// tools/timeline.py draws it. BG3_TURNS=3 logs fifteen.
 //
 // Jobs are told apart by the address of their function. A job that waits for others does some of them itself meanwhile; that
 // counts for those. Jobs that are still running when a frame is shown aren't seen, nor those that a few rarer loops run.
@@ -26,6 +26,7 @@
 //
 // The game has no function for "a job begins", so the checks jump out of the middle of its loops, at places where the four
 // instructions they replace work anywhere. Without BG3_TURNS nothing is changed.
+// Not together with BG3_RENDER_SIZE, which has a check at one of these places.
 // With BG3_HOLD_FIRST and BG3_AB=first:<seconds> each report is of one of the two ways.
 #include "turns.h"
 #include "hold_first.h"
@@ -344,7 +345,7 @@ static void look(const Frame *f) {
     }
     hold(g_last_seen, last_run);
 }
-static int g_lines; // 1: three whole frames with each report
+static int g_lines; // how many frames from one that is logged whole to the next; 0: none
 static void tell_lines(const Frame *f, uint64_t from) { // from: the end of the drawing before
     const uint64_t a = f->signal, z = f->goes_on;
     fprintf(stderr, "[line] frame from %.3f to %.3f, opens %.3f, last begins %.3f\n", -ms(from, a), ms(a, z), ms(a, f->opens), ms(a, f->last_begins));
@@ -422,7 +423,7 @@ void bg3_turns_frame(void) {
     static uint64_t last_end;
     const uint32_t had = g_frames;
     look(&f);
-    if (g_lines && g_frames > had && g_frames % (EVERY / 3) == 0 && last_end && f.signal > last_end && f.signal - last_end < 100000000) tell_lines(&f, last_end);
+    if (g_lines && g_frames > had && g_frames % (uint32_t)g_lines == 0 && last_end && f.signal > last_end && f.signal - last_end < 100000000) tell_lines(&f, last_end);
     last_end = f.goes_on;
     if (g_frames >= EVERY) tell();
 }
@@ -437,7 +438,10 @@ int bg3_turns_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t co
         for (int k = 0; k < PLACES; k++)
             if (f[i].va == place[k].fn) at[k] = (uint64_t)f[i].off + place[k].at, found |= 1u << k;
     int fits = found == (1u << PLACES) - 1;
-    for (int k = 0; fits && k < PLACES; k++) fits = at[k] + 16 <= code_size && !memcmp(code + at[k], place[k].is, 16);
+    for (int k = 0; fits && k < PLACES; k++) {
+        fits = at[k] + 16 <= code_size && !memcmp(code + at[k], place[k].is, 16);
+        if (!fits) fprintf(stderr, "[turns] %llx+%x has other code; BG3_RENDER_SIZE changes some of these places\n", (unsigned long long)place[k].fn, place[k].at);
+    }
     if (!fits || !(g_threads = calloc(THREADS, sizeof *g_threads))) {
         fprintf(stderr, "[turns] %s; nothing is measured\n", fits ? "no memory" : "the game's code isn't what was expected");
         return 0;
@@ -450,7 +454,7 @@ int bg3_turns_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t co
     }
     bg3_turns_on[PLACES] = runs_at + at[WORKER_BEGINS] - place[WORKER_BEGINS].at + place[WORKER_BEGINS].other;
     bg3_turns_on[PLACES + 1] = runs_at + at[HELPER_BEGINS] - place[HELPER_BEGINS].at + place[HELPER_BEGINS].other;
-    g_lines = atoi(e) == 2;
+    g_lines = atoi(e) == 2 ? EVERY / 3 : atoi(e) > 2 ? EVERY / 15 : 0; // every so many frames
     fprintf(stderr, "[turns] measures what runs while GameThread waits for the drawing\n");
     return 1;
 }
