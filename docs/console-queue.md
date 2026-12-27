@@ -730,3 +730,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   in 99%, on another thread, while GameThread has nothing to do. It hardly runs code of the game in that time, so it waits in something it calls; what isn't known. **On the console it can't be the main cause:** in log 251 it
   adds up to about 0.9 s in the whole battle (counted from the reports in which it is large enough to be named), and the long frames lose something like 8 s. Whether it makes the few very long ones, log 260 is to tell.
 - **Logs 252 to 254** (Act 3, `BG3_OVERLAP=11` with the groups cleared, 253 swapped): all three ended regularly. 0.21 ± 0.13 ms less per frame, late pictures 2.5% on average instead of 4.4. See `docs/overlap.md`.
+- **Log 255** (end battle, `BG3_OVERLAP=11` with the groups cleared): ended regularly, but slower with it: late pictures 17.8% instead of 15.4%, 36.7 ms per picture instead of 36.1 (one run). GameThread waits 4.3 ms each time for the
+  physics and the scripts there, at most 20; in frames over 35 ms it gets on only 20 to 26 ms after the signal, though what is seen is known after 10 to 13. So `11` doesn't become the default.
+- **Why the physics takes so long:** its job (`14248fd80`) divides the time that has passed into steps of 1/60 s, at most three, and does the whole work for each: two at 30 frames per second, three after a frame of 50 ms.
+  `BG3_PHYSICS_STEP=2` makes one step of two. Logs 261 to 264 compare it, in the battle and in Act 3. What the battle's bodies cost on the console, log 256 is to tell.
