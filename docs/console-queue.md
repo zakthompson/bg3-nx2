@@ -746,3 +746,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   11.1 instead of 23.6%. The most any single change has given in the battle. One physics job per drawn frame in all reports but the first of each run, which covers the loading. Default from the next program on, with `BG3_NO_RECORDS=1`; the battle with
   both and nothing in turns is log 265, the slow updates by system log 266.
 - **The Mac game may seem to hang at its start** (79 to 90 lines in the log, `vkCreatePipelineCache`): macOS has dropped its compiled shaders and MoltenVK compiles all in `pipelines-0.bin` again, one after the other. It isn't stuck; let one start run through.
+- **Logs 263 and 264** (Act 3, walking, `BG3_PHYSICS_STEP=2` in turns, 264 swapped): regular ends, no difference: 33.96 instead of 34.28 ms, and swapped 34.54 instead of 34.20; late pictures 3.7 instead of 5.7% and 7.1 instead of 5.3%. What differs is
+  the way walked in the turns, not the step. There is little physics when walking (log 226), so nothing is lost either; the default stays for the battles.
