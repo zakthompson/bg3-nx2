@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out="$BG3NX_FAST/build/tests"
 mkdir -p "$out"
 run() {
-  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch}.c -o "$out/$1"
+  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch,watch_off}.c -o "$out/$1"
   result=$("$out/$1" | tail -1) || { echo "$1: failed: $result"; return 1; }
   echo "$1: $result"
 }
@@ -40,7 +40,7 @@ console_heap &
 tests=($!)
 spv_index &
 tests+=($!)
-for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_fsr_test depth_pass_test vk_ab_test render_size_test visible_test unseen_test place_test move_code_test lua_lazy_test game_set_test server_tick_test people_distance_test people_rate_test shadow_parts_test quick_boxes_test sun_reach_test ui_loop_test timeline_scene_test system_rate_test prefer_test prefer_watch_test vk_buffer_test vk_ab_many_test even_time_test cloth_beside_test quick_ranges_test fetch_ahead_test cloth_mesh_test quick_loads_test tree_rate_test turns_test systems_test hold_first_test page_time_test clock_plan_test report_text_test; do
+for t in sync_test linux_api_test pages_test blocks_test pieces_test archive_cache_test events_test first_settings_test starts_test log_test index_order_test order_cache_test shadow_model_test vk_queue_test vk_one_queue_test vk_far_shadow_test vk_fsr_test depth_pass_test vk_ab_test render_size_test visible_test unseen_test place_test move_code_test lua_lazy_test game_set_test server_tick_test people_distance_test people_rate_test shadow_parts_test quick_boxes_test sun_reach_test ui_loop_test timeline_scene_test system_rate_test prefer_test prefer_watch_test vk_buffer_test vk_ab_many_test even_time_test cloth_beside_test quick_ranges_test fetch_ahead_test cloth_mesh_test quick_loads_test tree_rate_test turns_test watch_test overlap_test systems_test hold_first_test page_time_test clock_plan_test report_text_test; do
   run $t &
   tests+=($!)
 done

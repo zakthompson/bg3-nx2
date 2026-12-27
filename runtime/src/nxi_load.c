@@ -23,6 +23,7 @@
 #include "cloth_mesh.h"
 #include "quick_loads.h"
 #include "turns.h"
+#include "overlap.h"
 #include "move_code.h"
 #include "tweaks.h"
 
@@ -100,6 +101,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_fetch_ahead_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_mesh_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_turns_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_overlap_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_systems_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         n = bg3_rt_load(meta, h.code_offset, code.rw, code.exec, bg3_elf_get_image(0)->map_size, g_bg3_moved);
         if (n >= 0) bg3_quick_loads_code(meta, h.fns, code.rw, h.code_size);
