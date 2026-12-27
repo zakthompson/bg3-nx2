@@ -758,3 +758,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   the longer step it was 36.4 to 37.7 ms and 15.5 to 23.6%. So the hardest battle of the game is about one frame per second below 30 on average; what is left to do there are the late pictures.
 - **An early fight** (Mac, a copy of a save in the Hollow, level 2, all of the console's defaults, held at 30): started by attacking somebody. The guard's dialogue, the order of turns, an attack that hits, the change between party members and others joining in
   work. No crash in eight minutes, 8 updates over 20 ms. Few turns were played, so a longer fight with the enemies' turns is still to come.
+- **Log 266** (as 265, with a line per update over 30 ms): 34.7 ms per picture, 7.3% late, the same as 265. 105 slow updates, 87 in log 260. `ecl::GameAnalyticsSystem` is in none of them any more (20 in 260), so `BG3_NO_RECORDS` does what it should.
+  `ls::InstancingSystem` is in 87% and the largest piece in 81%, with 13.3 ms per slow update, so it makes most of the peaks that are left, and `BG3_UPLOADS_ALONG` is aimed at it. The log has no regular end because a tutorial window took the test script's presses for quitting; the game drew at
+  30 fps until it was closed from the home screen.
