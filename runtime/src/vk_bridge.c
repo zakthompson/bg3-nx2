@@ -327,7 +327,7 @@ static int32_t vk_timed_submit2(SeCpu *c) { return vk_timed_submit(c, 1); }
 static VkFn5 g_vkd_vkWaitForFences = NULL;
 static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
     uint64_t t0 = vk_now_ns();
-    static int ask = -1; /* BG3_ASK_FENCES=1: not the driver's own wait. Slower on the console, together with lua_lazy.c */
+    static int ask = -1; /* BG3_ASK_FENCES=1: not the driver's own wait (vk_wait.c); set on the console */
     static PFN_vkGetFenceStatus status;
     if (__builtin_expect(ask < 0, 0)) {
         const char *e = getenv("BG3_ASK_FENCES");

@@ -664,3 +664,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   nothing with nothing gave 1.53 and 2.23 (220), 1.32 and 1.65 (193), 1.98 and 2.15 (191), so one run isn't proof; it is being repeated (224, 225). Frames over 35 ms: 15.5 and 17.7%, within chance.
   Nautiloid: an even 33.3 ms on both sides, hardly a frame over 35. **So there the standing still in `vkQueueSubmit` is mostly harmless:** the game is ahead of the screen and has to wait somewhere.
   The frames "over 45 ms" that the log writes out count from one hand-over of a picture to the next, not what is seen. Since log 224 they tell the side of the comparison, and `[shown]` counts by side.
+- **Logs 224 and 225, the same again:** walking, 3.0 and 3.9% of the frames over 45 ms (224), 1.5 and 3.3% (225). With 222 that is 2.1% with it and 3.9% without, over 35 ms 26.2 and 30.8%. All three
+  runs agree about the frames over 45 ms, so `BG3_ASK_FENCES=1` is **on by default on the console**. **What is seen on the screen hasn't been shown to get better:** pictures that stayed for more than
+  39 ms were 6.8 and 6.3% in 224, 3.5 and 5.1% in 225. The drawing thread still stood still for more than 15 ms in 57 slow frames with it (109 without), 21 to 23 ms in the middle instead of 36 to 40.
+- What is left in Act 3 is mostly computing: walking, a frame takes 34.0 to 34.5 ms on average, more than the 33.3 there are, and in the slow frames without a stall GameThread computes for 41 ms instead
+  of the usual 26 (log 220). Log 226 takes samples of it (`BG3_PROFILE`), held at 30.
