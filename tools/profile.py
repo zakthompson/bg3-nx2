@@ -6,11 +6,19 @@
 With stacks.bin beside it (BG3_PROFILE_STACKS=1):
   --all                 what each function takes together with all that it calls
   --callers-of 14297e400   the chains of callers that lead there
+  --slow                what the slow frames in which the processor was the limit have more of than usual ones
   --sides               with BG3_AB: what each function takes with all that it calls, in the turns that are on and off
+What functions take with all that they call is a lower bound: a return address only counts if the call before it can have led to the
+function inside it, and that loses some real ones as well, as where jobs have stacks of their own. Before 2026-12-27 left-over addresses
+counted too, and such numbers came out too high.
 The names come from the game's own files on this computer, so don't commit the output."""
 import argparse, bisect, collections, os, re, struct, subprocess, sys
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+DECODE = Cs(CS_ARCH_X86, CS_MODE_64)
 
 FAST = os.environ.get("BG3NX_FAST", os.path.expanduser("~/.local/share/bg3-nx2"))
+ROOTS = {0x1477064b0}  # where the game's threads begin
 IMAGES = [(0x140000000, "bg3"), (0x150000000, "libOsiris.so"), (0x158000000, "libBink2x64.so")]
 
 
@@ -83,20 +91,70 @@ def stacks(a):
                     known[at] = starts[bisect.bisect_right(starts, 0x140000000 + at) - 1]
         return known[at]
 
+    # Old return addresses that nothing has overwritten stay on the stack. A real one stands behind a call of the function inside it,
+    # or of one that ends with a jump to that. Where a call goes through a pointer it can't be told, and counts as real.
+    file_at = lambda at: next((off + at - va for va, off, size in code if va <= at < va + size), None)
+    ends = {}
+
+    def jumps_to(f):  # the functions that f goes on into; None among them: through a pointer
+        if f not in ends:
+            k, end = bisect.bisect_right(starts, f), set()
+            b, here = file_at(f - 0x140000000), f
+            size = (starts[k] if k < len(starts) else f + 64) - f
+            for x in DECODE.disasm(raw[b:b + min(size, 1 << 16)], here) if b is not None else ():
+                if x.mnemonic[0] != "j":
+                    continue
+                if not x.op_str.startswith("0x"):
+                    if "rip" not in x.op_str and "*" not in x.op_str and not x.op_str.startswith("r"):
+                        end.add(None)  # a member's function; what goes through a register is nearly always a switch
+                    continue
+                to = int(x.op_str, 16)
+                n = bisect.bisect_left(starts, to)
+                if n < len(starts) and starts[n] == to and to != f:
+                    end.add(to)
+            ends[f] = end
+        return ends[f]
+
+    fits = {}
+
+    def calls(at, inner):  # whether the call before this return address can have led to the function `inner`
+        if (at, inner) not in fits:
+            b = file_at(at)
+            ok = True
+            if raw[b - 5] == 0xE8:
+                to = 0x140000000 + at + struct.unpack_from("<i", raw, b - 4)[0]
+                seen, now = set(), {to}
+                for _ in range(3):
+                    seen |= now
+                    now = {t for f in now if f for t in jumps_to(f)} - seen
+                ok = bool({inner, None} & (seen | now))
+            fits[at, inner] = ok
+        return fits[at, inner]
+
+    def real(first, addresses):
+        chain = [first]
+        for at in addresses:
+            f = function(at)
+            if f and calls(at, chain[-1]):
+                chain.append(f)
+        return chain
+
     names = {int(w[1]): " ".join(w[2:]) for w in map(str.split, open(a.file)) if w[0] == "name"}
     d = open(os.path.join(os.path.dirname(a.file) or ".", os.path.basename(a.file).replace("profile.txt", "stacks.bin").replace(".txt", ".bin")), "rb").read()
     d = struct.unpack(f"<{len(d) // 4}I", d)
-    i, total, by, chains, threads = 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
+    i, total, whole, by, chains, threads = 0, 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
     paths = collections.Counter()
-    sides = [collections.Counter(), collections.Counter()]
+    sides, slow = [collections.Counter(), collections.Counter()], [collections.Counter() for _ in range(4)]
     while i < len(d):
         n, thread, at = d[i] & 255, names.get(d[i] >> 16, "?"), d[i + 1] * 4
-        off = d[i] >> 10 & 1
-        chain = [fns[bisect.bisect_right(offs, at + 15) - 1][1]] + [f for f in map(function, d[i + 2:i + 2 + n]) if f]
+        off, kind = d[i] >> 10 & 1, d[i] >> 8 & 3
+        chain = real(fns[bisect.bisect_right(offs, at + 15) - 1][1], d[i + 2:i + 2 + n])
+        whole += chain[-1] in ROOTS or len(chain) > 1 and chain[-2] in ROOTS
         i += n + 2
         if a.thread and not thread.startswith(a.thread):
             continue
         total += 1
+        slow[kind].update({0, -chain[0], *chain})
         sides[off][0] += 1
         sides[off][-chain[0]] += 1  # the function itself, without what it calls
         for f in set(chain):
@@ -109,7 +167,20 @@ def stacks(a):
                 paths[tuple(below[:k])] += 1
         if a.callers_of and chain[0] == a.callers_of:
             chains[tuple(chain[:a.depth])] += 1
-    print(f"{total} samples in the game's code")
+    print(f"{total} samples in the game's code; {whole} of all stacks lead to where a thread begins")
+    if a.slow:  # the stacks may end before the run does, so they only give shares; how many samples a frame has is in profile.txt
+        kinds = [(int(w[2]), float(w[4])) for w in map(str.split, open(a.file)) if w[0] == "kind"]
+        mine = {k for k, n in names.items() if not a.thread or n.startswith(a.thread)}
+        game = [sum(int(w[3 + k]) for w in map(str.split, open(a.file)) if w[0] == "g" and int(w[1]) in mine) / kinds[k][0] for k in (0, 2)]
+        print("usual: %d frames of %.1f ms, %.1f samples each in the game's code; slow: %d of %.1f ms, %.1f" % (*kinds[0][:1], kinds[0][1] / kinds[0][0], game[0], kinds[2][0], kinds[2][1] / kinds[2][0], game[1]))
+        per = [{f: n / slow[k][0] * g for f, n in slow[k].items()} for k, g in zip((0, 2), game)]
+        for what, keep in (("with what they call", lambda f: f > 0), ("by themselves", lambda f: f < 0)):
+            rows = sorted(((per[1].get(f, 0) - per[0].get(f, 0), f) for f in set(per[0]) | set(per[1]) if keep(f)), key=lambda r: -r[0])[:a.top]
+            label = demangle([sym.get(abs(f), "") for _, f in rows])
+            print(f"samples per frame, functions {what}: more in slow frames, usual, slow")
+            for x, f in rows:
+                print(f"  {x:+7.3f} {per[0].get(f, 0):8.3f} {per[1].get(f, 0):8.3f}  {abs(f):x}  {label.get(sym.get(abs(f), ''), '')[:90]}")
+        return
     if a.sides:
         frames = [(int(w[2]), float(w[4])) for w in map(str.split, open(a.file)) if w[0] == "side"]
         print("frames: on %d of %.2f ms, off %d of %.2f ms" % (frames[0][0], frames[0][1] / frames[0][0], frames[1][0], frames[1][1] / frames[1][0]))
@@ -149,12 +220,13 @@ def main():
     a.add_argument("--top", type=int, default=40)
     a.add_argument("--all", action="store_true")
     a.add_argument("--sides", action="store_true")
+    a.add_argument("--slow", action="store_true")
     a.add_argument("--callers-of", type=lambda x: int(x, 16))
     a.add_argument("--tree-from", type=lambda x: int(x, 16), help="what this function calls, --depth levels down")
     a.add_argument("--least", type=float, default=1, help="percent; smaller branches aren't shown")
     a.add_argument("--depth", type=int, default=9)
     a = a.parse_args()
-    if a.all or a.callers_of or a.tree_from or a.sides:
+    if a.all or a.callers_of or a.tree_from or a.sides or a.slow:
         return stacks(a)
     kinds, names, rows = [], {}, []
     for line in open(a.file):

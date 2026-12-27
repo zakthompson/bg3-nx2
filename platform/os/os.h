@@ -44,6 +44,7 @@ void os_driver_times(char *text, size_t size); // the same for the graphics driv
 uint64_t os_thread_cpu_ns(void); // how long the calling thread has computed
 void os_yield(void);
 int os_thread_ahead(void); // from now on the calling thread runs before the others whenever it can: only for one that does little. 0: it worked
+int os_thread_cores(const char *name, uint32_t n); // threads of that name share the last n cores; 0: any core again. How many there are
 int os_thread_prefer(const char *name, int on); // threads of that name ("main": the first) run before the others whenever they can, or no longer. How many there are
 void os_sleep_ns(uint64_t ns);
 void os_stuck_report(const char *why); // where all threads are, past the log, for a program that stands still. Only from a thread that is ahead of the others

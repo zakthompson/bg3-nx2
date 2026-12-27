@@ -16,6 +16,8 @@
 //   BG3_WATCH_FROM=<n>  writes it again and again from picture n on, 400 pictures long: for a crash that always comes at the same place. A fault
 //                       ends the program at once, but what was written shortly before is there.
 //   BG3_WATCH_BUSY=1    it only writes what is at work, in short: all of it takes so long that such a crash stayed away (log 205)
+//   BG3_LOAD_CORES=<n>  the threads that load share so many cores while pictures come, and have all of them again as soon as the guard
+//                       steps in. With BG3_AB=loading:<seconds> in turns with all cores. Only a test: does loading slow down the rest?
 //   BG3_PREFER_GUARD=0  it only does that, and doesn't step in before: to find out what happens without it.
 #include "prefer.h"
 #include "vk_ab.h"
@@ -26,6 +28,7 @@
 
 enum { MS = 1000000, NO_CORE = 60, NO_PICTURE = 300, PAUSE = 250 }; // ms
 extern volatile uint64_t bg3_frames_presented;
+static uint32_t g_few; // how many cores for the threads that load; 0: all
 static uint32_t g_beat, g_want, g_again; // of the thread like the others; whether they are to go first; count of when to name them again
 static uint32_t g_no_core, g_no_picture, g_longest; // how often, and the longest time without a core in ms
 
@@ -38,6 +41,12 @@ static void tell(int on, int say) {
         if (l && say) fprintf(stderr, "[prefer] %s: %d threads go %s\n", name, threads, on ? "first" : "with the others");
         n += l, n += *n == ',';
     }
+}
+static void loaders(uint32_t cores, int say) {
+    static const char *const names[] = {"WT/Low/WT_0", "WT/Low/WT_1", "WT/Low/WT_2", "WT/Low/WT_3", "TextureStreamer"};
+    int n = 0;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) n += os_thread_cores(names[i], cores);
+    if (say) fprintf(stderr, "[prefer] %d threads that load share %u cores\n", n, cores);
 }
 static int stuck(uint32_t no_picture) { // 1: nobody goes first any more, for good
     enum { FINE, ONCE, ALIKE, LOOKED, OVER };
@@ -72,6 +81,11 @@ static int guard(uint64_t now, uint32_t beat, uint64_t pictures) {
     const uint32_t a = __atomic_load_n(&g_again, __ATOMIC_RELAXED);
     const int want = __atomic_load_n(&g_want, __ATOMIC_RELAXED) && !over && now >= not_before;
     if (want != on || (on && a != again)) tell(want, want && !said), said |= want; // now and then again: the game may have started another thread of that name
+    static uint32_t few_now, few_again;
+    static int few_said;
+    const uint32_t few = want ? __atomic_load_n(&g_few, __ATOMIC_RELAXED) : 0;
+    if (few != few_now || (few && few_again != a)) loaders(few, few && !few_said), few_said |= few != 0;
+    few_now = few, few_again = a;
     again = a;
     return on = want;
 }
@@ -104,6 +118,9 @@ void bg3_prefer_frame(void) {
     if (!names || !*names) return;
     if (!runs) runs = os_thread_start(like_the_others, NULL, 0x4000) || os_thread_start(before_all, NULL, 0x10000) ? -1 : 1;
     __atomic_store_n(&g_want, runs > 0 && !bg3_ab_off("prefer"), __ATOMIC_RELAXED);
+    static int cores = -1;
+    if (cores < 0) cores = getenv("BG3_LOAD_CORES") ? atoi(getenv("BG3_LOAD_CORES")) : 0;
+    __atomic_store_n(&g_few, cores > 0 && !bg3_ab_off("loading") ? (uint32_t)cores : 0, __ATOMIC_RELAXED);
     if (++frame % 300) return;
     __atomic_fetch_add(&g_again, 1, __ATOMIC_RELAXED);
     fprintf(stderr, "[prefer] since the start: all alike again %u times as the others got no core, %u times as no picture came; the longest without a core %u ms\n",

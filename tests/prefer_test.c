@@ -1,5 +1,6 @@
 // Which threads are told to go first, and when; and that the guard lets the others run.
 #define os_thread_prefer told_to
+#define os_thread_cores confined
 #define os_thread_start starts
 #define os_stuck_report reports
 #define os_busy_report reports
@@ -9,7 +10,10 @@
 volatile uint64_t bg3_frames_presented;
 static int g_off, g_calls, g_on, g_started;
 static char g_names[1000];
-int bg3_ab_off(const char *name) { return !strcmp(name, "prefer") && g_off; }
+static int g_all, g_confined;
+static uint32_t g_cores = 99;
+int bg3_ab_off(const char *name) { return (!strcmp(name, "prefer") && g_off) || (!strcmp(name, "loading") && g_all); }
+int confined(const char *name, uint32_t n) { return assert(name && *name), g_confined++, g_cores = n, 1; }
 int told_to(const char *name, int on) {
     g_calls++, g_on = on;
     strcat(strcat(g_names, name), ";");
@@ -29,12 +33,14 @@ static int after(uint32_t ms, int beats, int pictures) { // this much later, loo
 }
 int main(void) {
     unsetenv("BG3_PREFER"), bg3_prefer_frame(), assert(!g_started && !g_want);
-    setenv("BG3_PREFER", "GameThread,main,,ANameThatIsMuchTooLong", 1);
+    setenv("BG3_PREFER", "GameThread,main,,ANameThatIsMuchTooLong", 1), setenv("BG3_LOAD_CORES", "1", 1);
     assert(!after(20, 1, 1) && !g_calls); // nobody asked for it yet
     bg3_prefer_frame(), assert(g_started == 11 && g_want);
     assert(after(10, 1, 1) && g_calls == 3 && g_on && !strcmp(g_names, "GameThread;main;ANameThatIsMuch;"));
-    assert(after(1000, 1, 1) && g_calls == 3);
-    for (int i = 0; i < 299; i++) bg3_prefer_frame();
+    assert(g_confined == 5 && g_cores == 1 && after(1000, 1, 1) && g_calls == 3 && g_confined == 5); // those that load, once
+    g_all = 1, bg3_prefer_frame(), assert(after(10, 1, 1) && g_confined == 10 && !g_cores && g_calls == 3);
+    g_all = 0, bg3_prefer_frame(), assert(after(10, 1, 1) && g_confined == 15 && g_cores == 1);
+    for (int i = 0; i < 297; i++) bg3_prefer_frame();
     assert(g_started == 11 && after(10, 1, 1) && g_calls == 6 && g_on); // again, for new threads
     g_off = 1, bg3_prefer_frame(), assert(!after(10, 1, 1) && g_calls == 9 && !g_on && !after(100, 1, 1) && g_calls == 9);
     g_off = 0, bg3_prefer_frame(), assert(after(10, 1, 1) && g_calls == 12 && g_on);
@@ -43,8 +49,8 @@ int main(void) {
     assert(after(10, 1, 1) && after(60, 0, 1) && !after(10, 0, 1) && !g_on && g_no_core == 1 && g_calls == 15);
     assert(!after(500, 0, 1) && g_no_core == 1 && g_calls == 15); // still nothing: it stays that way, and counts once
     assert(!after(240, 1, 1) && after(10, 1, 1) && g_on && g_calls == 18); // they run again, and a little later the six go first again
-    assert(after(300, 1, 0) && !after(10, 1, 0) && !g_on && g_no_picture == 1 && g_no_core == 1); // no picture
-    assert(!after(3000, 1, 0) && !after(240, 1, 1) && after(10, 1, 1) && g_on && g_longest == 570);
+    assert(after(300, 1, 0) && !after(10, 1, 0) && !g_on && g_no_picture == 1 && g_no_core == 1 && !g_cores); // no picture: loading gets all cores
+    assert(!after(3000, 1, 0) && !after(240, 1, 1) && after(10, 1, 1) && g_on && g_longest == 570 && g_cores == 1);
     assert(!g_reports); // 3 s without a picture are nothing special while loading
 
     g_ms += 60000, assert(after(100, 1, 1) && !g_reports); // the console slept

@@ -669,3 +669,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   39 ms were 6.8 and 6.3% in 224, 3.5 and 5.1% in 225. The drawing thread still stood still for more than 15 ms in 57 slow frames with it (109 without), 21 to 23 ms in the middle instead of 36 to 40.
 - What is left in Act 3 is mostly computing: walking, a frame takes 34.0 to 34.5 ms on average, more than the 33.3 there are, and in the slow frames without a stall GameThread computes for 41 ms instead
   of the usual 26 (log 220). Log 226 takes samples of it (`BG3_PROFILE`), held at 30.
+- **Log 226, samples of 7,848 usual frames (32.8 ms) and 771 slow ones without a stall (41.7 ms):** GameThread computes 24.3 ms in the game's code instead of 18.2, ServerWorker 32.0 instead of
+  22.1, the `WT/Low` threads 13.8 instead of 5.6. **No single thing makes the main thread slow:** no system runs for more than 6 ms at a stretch, and nearly everything takes about a third longer. The
+  largest single parts are `143736e70` (`ecl::CharacterManager`), 1.9 ms instead of 1.0, and PhysX's ray casts, 0.8 instead of 0.3.
+- **The profile tool had counted left-over return addresses** (`tools/profile.py`). Two functions looked as if they held GameThread for 9 to 24 ms at a time; they weren't running at all. Now a call must
+  fit the function inside it. That loses some real callers too, so numbers "with all that it calls" are lower bounds now, and those written down before are upper bounds: `1428ac670` in log 139
+  has 3.6% of the samples instead of 4.6. What functions take by themselves was right.
+- Suspected: loading slows down everything else. In logs 220 to 226 a thread that surely loads (`WT/Low`, `TextureStreamer`, our own that sort models) is among the four busiest in 120 of 470 slow frames without a stall, and in 6 of 72 usual ones. To be tried: hold
+  the loading threads back in turns.

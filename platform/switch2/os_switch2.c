@@ -477,6 +477,15 @@ uint64_t os_thread_cpu_ns(void) {
     return armTicksToNs(ticks);
 }
 int os_thread_ahead(void) { return (int)svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2C); } // all others have 0x3B
+int os_thread_cores(const char *name, uint32_t cores) {
+    u32 mask = core_mask();
+    for (int more = __builtin_popcount(mask) - (int)cores; cores && more > 0; more--) mask &= mask - 1; // without the first ones
+    int n = 0;
+    mutexLock(&g_threads);
+    for (Started *s = g_running; s; s = s->older) if (!strcmp(s->name, name)) n += R_SUCCEEDED(svcSetThreadCoreMask(s->t.handle, -1, mask));
+    mutexUnlock(&g_threads);
+    return n;
+}
 int os_thread_prefer(const char *name, int on) {
     const s32 priority = on ? 0x3A : 0x3B;
     int n = 0;
