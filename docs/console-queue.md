@@ -765,3 +765,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   `ecl::attack_range::EffectsSystem` (`1421eafa0`), once, just after the fight began. It isn't in the console's logs 260 and 266 (end battle); what it does there is open.
 - **Log 267** (end battle, `BG3_UPLOADS_ALONG=1` in turns of 3 s): regular end, **no gain**: late pictures 6.9% with it and 6.4% without, very late 1.08 and 0.40%, 34.7 and 34.5 ms per picture. One run, sides not swapped yet (268). Whether the system waits for these
   uploads on the console at all, as it does on the Mac, log 269 is to tell.
+- **Log 268** (as 267, sides swapped): regular end, again **no gain**: late pictures 7.8% on both sides, very late 0.64% with `BG3_UPLOADS_ALONG=1` and 0.42% without, 34.9 and 34.7 ms per picture. So it stays off, although it removes the peaks on the Mac. In log 266
+  the system takes 12 ms in the middle and 54 at most in 91 of the 105 slow updates, 1.4 s in the whole battle; log 269 shows what it waits for there, if it waits.
+- **A street fight in Act 3** (Mac, all of the console's defaults and `BG3_UPLOADS_ALONG=1`, held at 30, 17 rounds): Spike Growth on a guard, the arrest and its dialogue, the fight, reactions, the party beaten and put into Heapside Prison, which is another part of the level.
+  No crash. The thorns lie where the target had run to, not where it was aimed at; nothing is missing. So battles now have been tried at the beginning, in Act 3's streets and in the last battle.
