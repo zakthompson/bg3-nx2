@@ -737,3 +737,4 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Log 256** (end battle with samples, no overlap; 9679 usual frames, 2547 long ones with the processor at work): the physics engine alone, without the questions put to it (rays), takes 6.6 samples (about ms) per usual frame over all threads and
   12.6 per long one. Walking in Act 3 (log 226) it was 0.9 and 1.9. No other part grows as much from usual to long frames. GameThread itself has 6.2 more in long ones, of which 3.2 are outside the update: it waits for groups and does their
   jobs, 1.5 of it the physics'. The sound grows by 4.6, as when walking (3.9), on its own thread.
+- **Logs 257 and 258** (Act 3, `BG3_OVERLAP=27`, helping in turns, 258 swapped): regular ends, no gain to speak of: 0.08 ms less on average, late pictures 7.0 instead of 7.8% and 3.5 instead of 2.4. Nothing for a default.
