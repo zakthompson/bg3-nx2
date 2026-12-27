@@ -165,6 +165,13 @@ static int g_through;                 // it has seen the drawing of the last fra
 static __thread int t_game;           // this is GameThread
 static struct { uint32_t nested, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
+// The way of one frame, from its signal to the next, in ns after the signal: added up for the frames that took longer than 35 ms and for the others
+// of those in which GameThread went on early. "Drawn" is seen by GameThread only where it asks, so it's the last job's beginning that counts.
+enum { AT_OPENED, AT_SEEN, AT_EARLY, AT_SYNC, AT_UPDATE, AT_LAST, AT_MEETS, AT_SIGNAL, STATIONS, SLOW_NS = 35000000 };
+static uint64_t g_at[STATIONS];
+static struct { uint32_t n; uint64_t at[STATIONS]; } g_way[2];
+static void passes(int station) { if (!g_at[station]) g_at[station] = os_monotonic_ns(); }
+
 static void took(uint64_t from, uint64_t *all, uint64_t *most) {
     const uint64_t ns = os_monotonic_ns() - from;
     *all += ns;
@@ -235,7 +242,8 @@ __attribute__((used)) uint64_t bg3_overlap_holds(int which, uint64_t of, uint64_
     }
     g_held[g_holds].which = which, g_held[g_holds++].of = of;
     if (which == HOLDS_SYNC && g_sum.begun) g_sum.loop += os_monotonic_ns() - g_sum.begun, g_sum.begun = 0;
-    if (which == HOLDS_EFFECTS) g_sum.update = os_monotonic_ns(); // the systems are next
+    if (which == HOLDS_EFFECTS) g_sum.update = os_monotonic_ns(), passes(AT_UPDATE); // the systems are next
+    if (which == HOLDS_SYNC) passes(AT_SYNC);
     if (which == HOLDS_SYNC) bg3_overlap_on[ITS_GROUP] = *(const volatile uint64_t *)(uintptr_t)(0x147d200c8 + g_bg3_moved), g_sum.syncs = os_monotonic_ns();
     else if (which == HOLDS_EFFECTS && g_sum.syncs) took(g_sum.syncs, &g_sum.moves, &g_sum.most_moves), g_sum.syncs = 0;
     return 1;
@@ -301,6 +309,7 @@ static const void *on(void) {
     case ITS_GROUPS:
         while (g_now.n) until_done(g_now.group[--g_now.n]);
         until_seen();
+        passes(AT_SEEN);
         g_now.step = LAST_BEGINS;
         break;
     case LAST_BEGINS: {
@@ -320,7 +329,7 @@ static const void *on(void) {
     case EVENT:
         if (g_now.first) {
             g_now.first = 0;
-            if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { g_now.step = GOES_ON; return begins(); } // the animations may begin; GameThread waits for the drawing later
+            if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { g_now.step = GOES_ON, passes(AT_EARLY); return begins(); } // the animations may begin; GameThread waits for the drawing later
             g_event = NULL, g_later = 0; // the views weren't as expected: in the game's order
         }
         // set by the last job. If GameThread did that itself, this only takes it back
@@ -380,6 +389,16 @@ static const void *owes(int what, const void *of, int all) {
     g_event = NULL, g_sum.waits = os_monotonic_ns();
     return on();
 }
+static void way_ends(void) { // before the next signal
+    const uint64_t from = g_sum.signalled, now = os_monotonic_ns();
+    g_at[AT_OPENED] = g_opened_at, g_at[AT_LAST] = g_ended_at, g_at[AT_SIGNAL] = now;
+    if (from && g_at[AT_EARLY] && now - from < 1000000000) {
+        const int slow = now - from > SLOW_NS;
+        g_way[slow].n++;
+        for (int i = 0; i < STATIONS; i++) if (g_at[i] > from) g_way[slow].at[i] += g_at[i] - from;
+    }
+    memset(g_at, 0, sizeof g_at);
+}
 __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
     const void *next = NULL;
     int asked = 0;
@@ -396,6 +415,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             const int all = runs && (runs == g_until[1] || ((g_ways & LAST_FIRST) == ANIMATED && runs == g_until[0]) || (runs == ADDS_EFFECTS && g_drawing));
             if (runs && runs == g_until[0]) g_met = 1;
             else if (!all) break;
+            passes(AT_MEETS);
             if (g_ways == ONLY_HOLDS && bg3_overlap_watch) bg3_overlap_watch(OVERLAP_HELD, NULL);
             if (g_event) next = owes(what, of, all);
             else if (all || (g_ways == ONLY_HOLDS && g_drawing)) g_now.what = what, g_now.of = of, g_now.all = 1, g_now.step = SIGNAL_NOW, next = on();
@@ -417,7 +437,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
     }
     if (next) return next;
     if (bg3_overlap_watch && !asked) bg3_overlap_watch(what, of);
-    if (what == OVERLAP_SIGNALS) memcpy(g_clock, (const void *)(uintptr_t)(CLOCK + g_bg3_moved), CLOCK_BYTES), g_sum.signalled = os_monotonic_ns();
+    if (what == OVERLAP_SIGNALS) memcpy(g_clock, (const void *)(uintptr_t)(CLOCK + g_bg3_moved), CLOCK_BYTES), way_ends(), g_sum.signalled = os_monotonic_ns();
     return NULL;
 }
 // GameThread has let the drawing start and would now wait until that has read all it needs. of: the loop's object. 1: not in the game's way.
@@ -439,6 +459,13 @@ void bg3_overlap_frame(void) {
     fprintf(stderr, "[overlap] %u frames, %u went on at once, %u before the last job, %u with the animations early; ms on average (at most): for the drawing to begin %.2f (%.1f), before the sync %.2f, with the animations until the update %.2f (%.1f); THE UPDATE BESIDE THE DRAWING %.2f, in %u frames; at work until %.2f after the signal, waited %.2f (%.1f), %u times only before the next, %u times for nothing, the same held back again %u times, no room %u times; %.2f and %.2f for all of the drawing; what was held back %.2f (%.1f); the drawing itself %.2f\n",
             g_sum.frames, g_sum.early, g_sum.sooner, g_sum.animated, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.loop / n / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.beside / n / 1e6, g_sum.met, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
             (double)g_sum.recording / n / 1e6, (double)g_sum.drawing / n / 1e6, (double)g_sum.held / n / 1e6, (double)g_sum.most_held / 1e6, (double)g_sum.section / n / 1e6);
+    for (int k = 0; k < 2; k++) if (g_way[k].n) {
+        double at[STATIONS];
+        for (int i = 0; i < STATIONS; i++) at[i] = (double)g_way[k].at[i] / g_way[k].n / 1e6;
+        fprintf(stderr, "[overlap] %s 35 ms: %u frames; ms after the signal: groups opened %.1f, seen %.1f, GameThread goes on %.1f, sync %.1f, update %.1f, last job %.1f, system that waits %.1f, next signal %.1f\n",
+                k ? "over" : "under", g_way[k].n, at[AT_OPENED], at[AT_SEEN], at[AT_EARLY], at[AT_SYNC], at[AT_UPDATE], at[AT_LAST], at[AT_MEETS], at[AT_SIGNAL]);
+    }
+    memset(g_way, 0, sizeof g_way);
     memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 
