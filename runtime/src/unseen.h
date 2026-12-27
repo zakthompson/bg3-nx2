@@ -18,7 +18,7 @@ int bg3_unseen_begin(VkCommandBuffer cb, uint32_t thing); // around its draw in 
 void bg3_unseen_end(VkCommandBuffer cb, int query);
 void bg3_unseen_frame(void); // once per frame
 // What the work for this takes, on all threads together; told every 600 frames
-enum { UNSEEN_T_WHICH, UNSEEN_T_DECIDE, UNSEEN_T_ASK, UNSEEN_T_ANSWERS, UNSEEN_T_RESET, UNSEEN_TIMES };
+enum { UNSEEN_T_WHICH, UNSEEN_T_DECIDE, UNSEEN_T_ASK, UNSEEN_T_ANSWERS, UNSEEN_T_RESET, UNSEEN_T_WAIT, UNSEEN_T_LOOKED, UNSEEN_TIMES };
 uint64_t os_monotonic_ns(void);
 static inline uint64_t bg3_unseen_ticks(void) { return os_monotonic_ns(); } // not cntvct_el0: a program may not read that on the console (logs 175, 176)
 void bg3_unseen_took(int what, uint64_t since);

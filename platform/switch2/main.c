@@ -201,6 +201,9 @@ int main(void) {
     // The size at which the world is drawn follows the graphics chip's time per frame, with FSR 2: 360p to 480p in handheld mode, 480p or
     // 600p docked (logs 158 to 164). Not in comparisons (BG3_AB) that don't ask for it: their two halves are to have the same size.
     if (!getenv("BG3_AB") && !getenv("BG3_RENDER_TURNS")) setenv("BG3_RENDER_SIZE", "2,1,0:28/0,4:27", 0);
+    // Large things without a pixel in the picture aren't drawn, where the graphics chip is what the game waits for: 1.4 ms walking on the
+    // Nautiloid with handheld clocks (logs 180 and 184), nothing in Act 3 (logs 178 and 182), where it is off most of the time.
+    setenv("BG3_UNSEEN", "3000", 0);
     setenv("BG3_EVEN_TIME", "1", 0); // only while the screen holds the rate (BG3_BUFFER)
     // The threads that make the frame go before those that load and the game's server, as the game itself wants it: 2.9 ms walking, and
     // half as many frames over 35 ms (log 114). Six threads for six cores, so they don't take turns among themselves.

@@ -1,6 +1,7 @@
 #include "../runtime/src/unseen.c"
 #include <assert.h>
 int bg3_ab_off(const char *name) { (void)name; return 0; }
+uint32_t bg3_chip_us(uint32_t *n) { return *n = 0; }
 static int g_can = 1, g_drawn_boxes;
 static PlacedBox g_last;
 int bg3_box_draw(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices, VkDeviceSize at, VkQueryPool pool, uint32_t first, uint32_t n, const uint32_t *count, const PlacedBox *box, uint32_t slot) {
@@ -39,7 +40,7 @@ int main(void) {
     for (int i = 0; i < 160; i++, g_frame++) left += draw(A, (float)i * .3f, 0, 0), seen += draw(B, (float)i * .3f, 1, 1); // the camera moves by 30 cm per frame
     assert(left == 157 && seen == 0 && g_things == 2);
     const Bounds l = bounds_of(&g_last);
-    assert(l.low[1] > .09f && l.low[1] < .11f && l.high[1] > 2.29f && l.low[2] < 19.21f); // its upper part, a little larger than that
+    assert(fabsf(l.low[1] - (.4f - LARGER)) < .01f && l.high[1] > 1.99f + LARGER && l.low[2] < 19.51f - LARGER); // its upper part, a little larger than that
     // Its box comes into view: drawn from the next frame on, and for a while
     assert(draw(A, 48, 0, 1)), g_frame++;
     for (int i = 0; i < WAIT; i++, g_frame++) assert(i >= WAIT - 2 || !draw(A, 48, 0, 0));
@@ -74,8 +75,8 @@ int main(void) {
     PlacedBox made[EACH];
     assert(place_boxes(&longer, two, 2, made) == 2);
     const Bounds b = bounds_of(made), c = bounds_of(made + 1);
-    assert(b.low[0] > 9.69f && b.low[0] < 9.71f && b.high[0] > 12.29f && b.high[0] < 12.31f && b.low[2] < -6.29f && b.low[2] > -6.31f && b.high[2] < .31f);
-    assert(c.low[0] < -5.29f && c.high[1] > 41.29f);
+    assert(fabsf(b.low[0] - (10 - LARGER)) < .01f && fabsf(b.high[0] - (12 + LARGER)) < .01f && fabsf(b.low[2] - (-6 - LARGER)) < .01f && fabsf(b.high[2] - LARGER) < .01f);
+    assert(c.low[0] < -4.99f - LARGER && c.high[1] > 40.99f + LARGER);
     Placement many[UNSEEN_INSTANCES + 1]; // too many for their parts: one box each, and then being in that is close enough
     for (int i = 0; i <= UNSEEN_INSTANCES; i++) many[i] = at_place(-6, -6, 0);
     assert(place_boxes(&corner, many, UNSEEN_INSTANCES, made) == EACH && !close_to_camera(&corner, many, UNSEEN_INSTANCES));
@@ -88,6 +89,19 @@ int main(void) {
     assert(g_things == 1501), tidy();
     assert(g_things == 1 && draw(A, 0, 0, 1)), g_frame++;
     assert(!draw(A, 0, 700, 0) && g_late == 1 && g_late_most == 700);
+    // Only on where the graphics chip is the limit
+    Worth w = {0};
+    int on = 0;
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 24000, 31000);
+    assert(!on);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 28000, 28600);
+    assert(on);
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 26500, 30000); // it has become faster by it
+    assert(on);
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 0, 30000), on = worth_it(&w, 20000, 3000000); // not known, and loading
+    assert(on);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 23000, 31000);
+    assert(!on);
     // Never full
     for (uint64_t i = 1; i < 3 * THINGS; i++) bg3_unseen_skip(UNSEEN_DEPTH, i << 40 | 7, &here, 1, 1, &t);
     assert(g_things <= THINGS * 3 / 4 + 1);

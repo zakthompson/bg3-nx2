@@ -23,8 +23,8 @@ static PFN_vkGetQueryPoolResults g_results;
 int bg3_chip_wanted(void) {
     static int on = -1;
     if (on < 0) {
-        const char *a = getenv("BG3_RENDER_SIZE"), *b = getenv("BG3_CHIP_LOG");
-        on = (a && *a) || (b && atoi(b) > 0);
+        const char *a = getenv("BG3_RENDER_SIZE"), *b = getenv("BG3_CHIP_LOG"), *c = getenv("BG3_UNSEEN");
+        on = (a && *a) || (c && atoi(c) > 0) || (b && atoi(b) > 0);
     }
     return on;
 }

@@ -6,6 +6,7 @@
 // again, for at least WAIT frames. The answers take two or three frames, so a thing that comes into view is late by that, less what the larger box gains.
 //
 //   BG3_UNSEEN=<triangles>  for things of at least so many; in turns with BG3_AB=unseen:<s>
+//   BG3_UNSEEN_ALWAYS=1     also where the graphics chip isn't what the game waits for; so do BG3_AB=unseen:<s>, unless this is 0, and BG3_UNSEEN_CHECK
 //   BG3_UNSEEN_COUNT=1      counts the pixels of what comes back late (for tests on the Mac)
 //   BG3_UNSEEN_CHECK=1      leaves nothing out, but asks for the thing and its boxes in the same frame, and counts how often they were wrong
 //                           and how many pixels would have been missing
@@ -16,6 +17,7 @@
 // A thing is known by its model and how it is turned (bg3_vk_index_which), and by its place. Places count from the camera, so they move with it:
 // one is taken for the same if it is within a metre, and it is only left out if all of its kind so near can't be seen.
 #include "unseen.h"
+#include "chip_time.h"
 #include "unseen_box.h"
 #include "vk_ab.h"
 #include <math.h>
@@ -25,7 +27,7 @@
 #include <string.h>
 
 enum { THINGS = 1 << 13, FRAMES = 5, ASKED = 2048, WAIT = 30, SURE = 2, WAITING = 1024 };
-static const float LARGER = .3f, CLOSE = 1; // m
+static const float LARGER = .6f, CLOSE = 1; // m; with 0.3 more than 200 pixels were missing in 1% of the frames, walking on the console (log 181)
 typedef struct { // what is looked at for every draw comes first, in one line of the cache
     _Alignas(64) uint64_t which;
     float place[3];
@@ -59,7 +61,7 @@ void bg3_unseen_took(int what, uint64_t since) {
     __atomic_fetch_add(g_times + what, 1, __ATOMIC_RELAXED);
 }
 static void tell_times(uint32_t frames) {
-    static const char *const name[UNSEEN_TIMES] = {"reading which", "deciding", "asking", "answers", "reset"};
+    static const char *const name[UNSEEN_TIMES] = {"reading which", "deciding", "asking", "answers", "reset", "waiting for each other to decide", "looking at"};
     fprintf(stderr, "[unseen] work per frame:");
     for (int i = 0; i < UNSEEN_TIMES; i++) {
         const double took = (double)__atomic_exchange_n(g_took + i, 0, __ATOMIC_RELAXED), times = (double)__atomic_exchange_n(g_times + i, 0, __ATOMIC_RELAXED);
@@ -82,6 +84,25 @@ static int precise(void) { // BG3_UNSEEN_COUNT=1: count the pixels, for the log.
     static int on = -1;
     if (on < 0) { const char *e = getenv("BG3_UNSEEN_COUNT"); on = e && atoi(e) > 0; }
     return on || checking();
+}
+// Whether it is worth it: the work for this is done by the threads that draw, and where the game waits for these and not for the graphics
+// chip it only costs (Act 3, log 182). So it is on while the chip's time is nearly that of the whole frame. Looked at once a second or so;
+// between the two limits it stays as it is, as it shortens the chip's time itself.
+enum { LOOK = 30, ON_FROM = 92, OFF_BELOW = 80 }; // frames, hundredths
+typedef struct { uint64_t chip, whole; uint32_t frames; int on; } Worth;
+static int worth_it(Worth *w, uint32_t chip_us, uint32_t frame_us) {
+    if (!chip_us || frame_us > 200000) return w->on; // not known; or loading
+    w->chip += chip_us, w->whole += frame_us;
+    if (++w->frames < LOOK) return w->on;
+    const uint64_t part = w->chip * 100 / (w->whole + 1);
+    w->on = part >= ON_FROM ? 1 : part < OFF_BELOW ? 0 : w->on;
+    w->chip = w->whole = 0, w->frames = 0;
+    return w->on;
+}
+static int always(void) { // to measure it with BG3_AB=unseen, to check, or BG3_UNSEEN_ALWAYS=1
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BG3_UNSEEN_ALWAYS"), *ab = getenv("BG3_AB"); on = checking() || (e ? atoi(e) > 0 : ab && strstr(ab, "unseen")); }
+    return on;
 }
 static void forget(void) { memset(g_thing, 0, sizeof g_thing), g_things = 0, g_waits = g_places = 0, g_life++; }
 static float apart(const float *a, const float *b) {
@@ -158,7 +179,11 @@ static int close_to_camera(const ModelBox *b, const Placement *at, uint32_t n) {
 }
 int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, uint32_t triangles, uint32_t *thing) {
     *thing = 0;
-    pthread_mutex_lock(&g_lock);
+    if (pthread_mutex_trylock(&g_lock)) {
+        const uint64_t t0 = bg3_unseen_ticks();
+        pthread_mutex_lock(&g_lock);
+        bg3_unseen_took(UNSEEN_T_WAIT, t0);
+    }
     if (!which) {
         if (pass == UNSEEN_PICTURE) g_untold += triangles;
         pthread_mutex_unlock(&g_lock);
@@ -172,6 +197,7 @@ int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, u
     int all = 1;
     for (; g_thing[i].which; i = (i + 1) % THINGS) {
         Thing *t = g_thing + i;
+        g_times[UNSEEN_T_LOOKED]++; // things looked at
         if (t->which != which) continue;
         if (g_frame - t->met > 60) old = i;
         const float d = apart(t->place, place);
@@ -292,7 +318,7 @@ void bg3_unseen_end(VkCommandBuffer cb, int query) {
 void bg3_unseen_frame(void) {
     if (!g_pool) return;
     static struct { uint64_t pixels, there; } got[ASKED];
-    static uint32_t frames, on, ages, reads;
+    static uint32_t frames, on, ages, reads, changes;
     pthread_mutex_lock(&g_lock);
     g_frame++;
     // The oldest first. The next one to be filled has to be read now, whatever is there; of the others only one that is complete.
@@ -328,14 +354,20 @@ void bg3_unseen_frame(void) {
         bg3_unseen_took(UNSEEN_T_RESET, t1);
     }
     g_asks[next] = 0, g_read[next] = 0;
-    const int off = bg3_ab_off("unseen");
-    if (off != g_off) forget(), __atomic_store_n(&g_off, off, __ATOMIC_RELAXED);
+    static Worth worth;
+    static uint64_t last;
+    const uint64_t at = os_monotonic_ns();
+    uint32_t counted;
+    const int off = bg3_ab_off("unseen") || !(worth_it(&worth, bg3_chip_us(&counted), (uint32_t)((at - last) / 1000)) || always());
+    last = at;
+    if (off != g_off) forget(), __atomic_store_n(&g_off, off, __ATOMIC_RELAXED), changes++;
     static uint32_t tidied;
     if (g_things > 1000 && g_frame - tidied > 240) tidy(), tidied = g_frame;
     on += !off;
     static uint64_t told_at;
     const uint64_t now = os_monotonic_ns();
     if (++frames >= 600 || (frames >= 60 && now - told_at > 20000000000ull)) { // the Mac may need minutes for 600
+        fprintf(stderr, "[unseen] on in %u of %u frames, switched %u times\n", on, frames, changes), changes = 0;
         tell_times(on ? on : 1), on = 0; // per frame with this switched on
         const double drawn = (double)g_drawn[UNSEEN_PICTURE], out = (double)g_left_out[UNSEEN_PICTURE], all = drawn + out + (double)g_untold + 1;
         fprintf(stderr, "[unseen] left out: depth %.0f%%, picture %.0f%%, motion %.0f%% of the known triangles; picture %.0f%% of all large things (not known %.0f%%); %.1f boxes per frame, %.2f of them seen, %u refused; answers after %.1f frames; %u things\n",
