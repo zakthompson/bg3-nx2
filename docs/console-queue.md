@@ -726,3 +726,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   missed, targets, the wheels of actions). No crash; effects, numbers, slots and the battle's log were right in the pictures looked at.
 - **Every jump of the camera costs a few slow frames.** Jumping 14 times between the same two targets, nearly every jump brought frames of 40 to 66 ms on the Mac, where 14 to 15 are usual, and it didn't get less. So it isn't
   something that has to be loaded only once. In battles the camera jumps with the turns, which would fit the long frames that come together there (suspected; the Mac's samples `jump1` and log 256 are to show it).
+- **What that is on the Mac: one system.** `BG3_SYSTEMS_SLOW=25` during 60 jumps (`jump2`, 140 slow frames, 46 ms of GameThread's part each): `ls::InstancingSystem` (`1422058f0`) takes 39 ms of them and is the largest piece
+  in 99%, on another thread, while GameThread has nothing to do. It hardly runs code of the game in that time, so it waits in something it calls; what isn't known. **On the console it can't be the main cause:** in log 251 it
+  adds up to about 0.9 s in the whole battle (counted from the reports in which it is large enough to be named), and the long frames lose something like 8 s. Whether it makes the few very long ones, log 260 is to tell.
+- **Logs 252 to 254** (Act 3, `BG3_OVERLAP=11` with the groups cleared, 253 swapped): all three ended regularly. 0.21 ± 0.13 ms less per frame, late pictures 2.5% on average instead of 4.4. See `docs/overlap.md`.

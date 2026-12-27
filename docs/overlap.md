@@ -1,10 +1,13 @@
 # The next update during the drawing (`BG3_OVERLAP`)
 
-**State, 2026-12-27: it gains, and a crash is explained.** `BG3_OVERLAP=11` in Act 3 on the console, handheld clocks, walking: 0.65 ± 0.09 ms less per
-frame (four walks, one with the sides swapped) and fewer late pictures (1.2 instead of 3.8% in log 242, 3.3 instead of 5.8% in 243 with the sides swapped, 1.8
-instead of 7.1% in 249); in the end battle 6.1 instead of 12.7% (log 246,
-one run). But the game crashed in two of four walks on the console. The cause found on the Mac
-is removed, see "The crash"; that the console no longer crashes isn't shown yet. Off unless `BG3_OVERLAP` is set. `1` runs stably and gains nothing.
+**State, 2026-12-27: the crash's cause is removed, which cost most of the gain.** Before that, `BG3_OVERLAP=11` gained 0.65 ± 0.09 ms per frame in Act 3
+on the console (handheld clocks, walking, logs 242, 243, 245, 249), but the game crashed in two of those four walks. With the fix (see "The crash")
+three of three walks ended regularly (252 to 254; 253 with the sides swapped). The gain there: 0.21 ± 0.13 ms, late pictures 2.7 instead of 4.5%, 3.2 instead of 3.8,
+1.7 instead of 4.8. Off unless `BG3_OVERLAP` is set. `1` runs stably and gains nothing.
+
+Where the gain went: GameThread stands still until it is known what is seen (about 15 ms after the signal), and only then waits for the physics and the scripts'
+garbage: from "goes on" to the sync 2.0 ms instead of 0.1, in frames over 35 ms 2.8. `27` (11 + 16) clears those groups with the game's own function
+while the drawing still looks for what is seen, and does other jobs meanwhile. Not measured on the console yet.
 
 Nearly all of the gain comes from the animations beginning early. The update itself still hardly meets the drawing.
 
