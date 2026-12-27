@@ -23,7 +23,7 @@ void bg3_unseen_instead(VkCommandBuffer cb, uint32_t thing, uint64_t which, cons
 void bg3_unseen_pass_end(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices, VkDeviceSize at); // before a pass ends in which things are asked about; what the game has bound
 int bg3_unseen_begin(VkCommandBuffer cb, uint32_t thing); // around its draw in such a pass; -1: not asked
 void bg3_unseen_end(VkCommandBuffer cb, int query);
-void bg3_unseen_frame(uint32_t spare_us); // once per frame; how long the game waited for the screen in the one before
+void bg3_unseen_frame(void); // once per frame
 // What the work for this takes, on all threads together; told every 600 frames
 enum { UNSEEN_T_WHICH, UNSEEN_T_DECIDE, UNSEEN_T_ASK, UNSEEN_T_ANSWERS, UNSEEN_T_RESET, UNSEEN_T_WAIT, UNSEEN_T_LOOKED, UNSEEN_TIMES };
 uint64_t os_monotonic_ns(void);

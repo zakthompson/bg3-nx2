@@ -2,6 +2,8 @@
 #include <assert.h>
 int bg3_ab_off(const char *name) { (void)name; return 0; }
 uint32_t bg3_chip_us(uint32_t *n) { return *n = 0; }
+static uint64_t g_busiest; // per frame, in us
+static uint64_t busiest(void) { return g_busiest * LOOK * 1000; }
 static int g_can = 1, g_drawn_boxes;
 static PlacedBox g_last;
 int bg3_box_draw(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices, VkDeviceSize at, VkQueryPool pool, uint32_t first, uint32_t n, const uint32_t *count, const PlacedBox *box, uint32_t slot) {
@@ -119,24 +121,32 @@ int main(void) {
     // Only on where the graphics chip is the limit
     Worth w = {0};
     int on = 0;
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 24000, 31000, 0);
+    g_busiest = 27000;
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 24000, 31000, busiest);
     assert(!on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 28000, 28600, 0);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 28000, 28600, busiest);
     assert(on);
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 26500, 30000, 0); // it has become faster by it
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 26500, 30000, busiest); // it has become faster by it
     assert(on);
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 0, 30000, 0), on = worth_it(&w, 20000, 3000000, 0); // not known, and loading
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 0, 30000, busiest), on = worth_it(&w, 20000, 3000000, busiest); // not known, and loading
     assert(on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 23000, 31000, 0);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 23000, 31000, busiest);
     assert(!on);
-    // Held at 30 by the screen the chip never takes the whole frame, but the game waits
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 27000, 33300, 9000);
+    // Held at 30 by the screen the chip never takes the whole frame, but the threads have time to spare
+    g_busiest = 12000;
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 27000, 33300, busiest);
     assert(on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 25000, 33300, 3000);
+    g_busiest = 23000;
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 25000, 33300, busiest);
     assert(on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 26000, 33300, 1000); // the threads need the time themselves
+    g_busiest = 27000; // they need it themselves
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 26000, 33300, busiest);
     assert(!on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 9000, 33300, 20000); // the chip has nothing to do
+    g_busiest = 0; // not known, as on the Mac
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 26000, 33300, busiest);
+    assert(!on);
+    g_busiest = 5000;
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 9000, 33300, busiest); // the chip has nothing to do
     assert(!on);
     // Never full
     for (uint64_t i = 1; i < 3 * THINGS; i++) bg3_unseen_skip(UNSEEN_DEPTH, i << 40 | 7, &here, 1, 1, &t);

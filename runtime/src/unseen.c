@@ -20,6 +20,7 @@
 #include "chip_time.h"
 #include "unseen_box.h"
 #include "vk_ab.h"
+#include "../../platform/os/os.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -88,19 +89,23 @@ static int precise(void) { // BG3_UNSEEN_COUNT=1: count the pixels, for the log.
     return on || checking();
 }
 // Whether it is worth it: the work for this is done by the threads that draw, and where the game waits for these and not for the graphics
-// chip it only costs (Act 3, log 182). So it is on while the chip's time is nearly that of the whole frame. Or while the game has to wait for
-// the screen, as when it is held at 30: then the threads have time to spare, and what the chip saves goes into a larger picture (log 187).
+// chip it only costs (Act 3, log 182). So it is on while the chip's time is nearly that of the whole frame. Or while the game has to wait
+// anyway, as when it is held at 30: then the threads have time to spare, and what the chip saves goes into a larger picture (log 187).
+// Told by the thread that computes most: 9 to 12 of 33 ms on the Nautiloid, 25 to 31 in Act 3 (logs 192, 191). The game's waiting itself is
+// spread over its threads; counted where it waits for the chip and the screen it was 0.3 ms per frame of these 20.
 // Looked at once a second or so; between the limits it stays as it is, as it shortens the chip's time itself.
-enum { LOOK = 30, ON_FROM = 92, OFF_BELOW = 80, SPARE_ON = 4000, SPARE_OFF = 2000, BUSY = 50 }; // frames, hundredths; us per frame; hundredths, less isn't worth anything
-typedef struct { uint64_t chip, whole, spare; uint32_t frames; int on; } Worth;
-static int worth_it(Worth *w, uint32_t chip_us, uint32_t frame_us, uint32_t spare_us) {
+enum { LOOK = 30, ON_FROM = 92, OFF_BELOW = 80, SPARE_ON = 12000, SPARE_OFF = 8000, BUSY = 50 }; // frames, hundredths; us per frame; hundredths, less isn't worth anything
+typedef struct { uint64_t chip, whole; uint32_t frames, spare; int on; } Worth;
+static int worth_it(Worth *w, uint32_t chip_us, uint32_t frame_us, uint64_t (*busiest)(void)) { // busiest: how many ns that thread computed since the last look; 0: not known
     if (!chip_us || frame_us > 200000) return w->on; // not known; or loading
-    w->chip += chip_us, w->whole += frame_us, w->spare += spare_us;
+    w->chip += chip_us, w->whole += frame_us;
     if (++w->frames < LOOK) return w->on;
     const uint64_t part = w->chip * 100 / (w->whole + 1);
-    const uint64_t spare = part >= BUSY ? w->spare / w->frames : 0;
+    const uint64_t computed = busiest() / 1000;
+    w->spare = computed && computed < w->whole ? (uint32_t)((w->whole - computed) / w->frames) : 0;
+    const uint32_t spare = part >= BUSY ? w->spare : 0;
     w->on = part >= ON_FROM || spare >= SPARE_ON ? 1 : part < OFF_BELOW && spare < SPARE_OFF ? 0 : w->on;
-    w->chip = w->whole = w->spare = 0, w->frames = 0;
+    w->chip = w->whole = 0, w->frames = 0;
     return w->on;
 }
 static int always(void) { // to measure it with BG3_AB=unseen, to check, or BG3_UNSEEN_ALWAYS=1
@@ -327,7 +332,7 @@ int bg3_unseen_begin(VkCommandBuffer cb, uint32_t thing) {
 void bg3_unseen_end(VkCommandBuffer cb, int query) {
     if (query >= 0) g_end(cb, g_pool, (uint32_t)query);
 }
-void bg3_unseen_frame(uint32_t spare_us) {
+void bg3_unseen_frame(void) {
     if (!g_pool) return;
     static struct { uint64_t pixels, there; } got[ASKED];
     static uint32_t frames, on, ages, reads, changes;
@@ -370,9 +375,7 @@ void bg3_unseen_frame(uint32_t spare_us) {
     static uint64_t last;
     const uint64_t at = os_monotonic_ns();
     uint32_t counted;
-    const int off = bg3_ab_off("unseen") || !(worth_it(&worth, bg3_chip_us(&counted), (uint32_t)((at - last) / 1000), spare_us) || always());
-    static uint64_t spare_all;
-    spare_all += spare_us;
+    const int off = bg3_ab_off("unseen") || !(worth_it(&worth, bg3_chip_us(&counted), (uint32_t)((at - last) / 1000), os_busiest_thread_ns) || always());
     last = at;
     if (off != g_off) forget(), __atomic_store_n(&g_off, off, __ATOMIC_RELAXED), changes++;
     static uint32_t tidied;
@@ -381,7 +384,7 @@ void bg3_unseen_frame(uint32_t spare_us) {
     static uint64_t told_at;
     const uint64_t now = os_monotonic_ns();
     if (++frames >= 600 || (frames >= 60 && now - told_at > 20000000000ull)) { // the Mac may need minutes for 600
-        fprintf(stderr, "[unseen] on in %u of %u frames, switched %u times; %.1f ms per frame to spare\n", on, frames, changes, (double)spare_all / 1000 / frames), changes = 0, spare_all = 0;
+        fprintf(stderr, "[unseen] on in %u of %u frames, switched %u times; the busiest thread had %.1f ms per frame to spare\n", on, frames, changes, worth.spare / 1000.), changes = 0;
         tell_times(on ? on : 1), on = 0; // per frame with this switched on
         const double drawn = (double)g_drawn[UNSEEN_PICTURE], out = (double)g_left_out[UNSEEN_PICTURE], all = drawn + out + (double)g_untold[UNSEEN_PICTURE] + 1;
         fprintf(stderr, "[unseen] left out: depth %.0f%%, picture %.0f%%, motion %.0f%% of the known triangles; picture %.0f%% of all large things (not known %.0f%%); %.1f boxes per frame, %.2f of them seen, %u refused; answers after %.1f frames; %u things\n",

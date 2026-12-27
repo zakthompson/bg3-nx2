@@ -43,6 +43,7 @@
 #include "vk_ab.h"
 #include "vk_queue.h"
 #include "vk_far_shadow.h"
+#include "vk_fsr.h"
 #include "profile.h"
 #include "game_set.h"
 #include "lua_lazy.h"
@@ -2431,6 +2432,7 @@ static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     if (has_discard && si.exec_model == 4) {
         zpre_set_insert(g_discard_shaders, (uint64_t)(uintptr_t)*out);
     }
+    if (bg3_fsr_wanted()) bg3_fsr_shader(fn, dev, in, *out);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -2446,6 +2448,7 @@ static int32_t vk_opt_CreateComputePipelines(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS && in && out) {
         for (uint32_t i = 0; i < count; i++) {
             ProfShaderInfo si;
+            if (bg3_fsr_wanted()) bg3_fsr_pipeline(fn, dev, cache, in + i, out[i]);
             if (prof_lookup_shader((uint64_t)(uintptr_t)in[i].stage.module, &si)) {
                 if (si.is_cvrs3) {
                     VkPipeline prep = cvrs3_get_prep_for_layout(in[i].layout);
@@ -3015,7 +3018,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                         else if (cull == VK_CULL_MODE_NONE) __atomic_fetch_add(&g_stat_gb_eq_cull0, 1, __ATOMIC_RELAXED);
                         else __atomic_fetch_add(&g_stat_gb_eq_nodisc, 1, __ATOMIC_RELAXED);
                     }
-                    if (no_zpre && cull != VK_CULL_MODE_NONE &&
+                    if (no_zpre && !has_discard && cull != VK_CULL_MODE_NONE &&
                         ds->depthTestEnable && !ds->depthWriteEnable &&
                         (ds->depthCompareOp == VK_COMPARE_OP_EQUAL ||
                          ds->depthCompareOp == VK_COMPARE_OP_GREATER_OR_EQUAL ||
@@ -3077,6 +3080,7 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
                 }
             }
         }
+        if (bg3_fsr_wanted()) pipe = bg3_fsr_instead(pipe);
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
         if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe), cbi->game_pipe = pipe;
@@ -3214,7 +3218,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (vk_no_zpre_enabled() && fidx >= 12 && w >= 640 && h >= 360 &&
         att_cnt == 1 && is_main_depth(f0) &&
         rpi->load_ops[0] == VK_ATTACHMENT_LOAD_OP_LOAD) {
-        if (cbi) cbi->in_zpre_rp = 1;
+        if (cbi) cbi->in_zpre_rp = !bg3_ab_off("depth");
         return;
     }
 
@@ -5035,8 +5039,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
     bg3_shown_present();
     bg3_chip_frame();
-    static uint64_t spare_ns; /* that the game waited for the screen in the frame before: for a free picture, to hand one over, and asleep */
-    bg3_visible_frame(), bg3_unseen_frame((uint32_t)(spare_ns / 1000));
+    bg3_visible_frame(), bg3_unseen_frame();
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
@@ -5101,11 +5104,6 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
 
     t_end_before = t_end;
-#ifndef __ANDROID__
-    static uint64_t acquired;
-    const uint64_t acquiring = __atomic_load_n(&g_vk_acq_acc_ns, __ATOMIC_RELAXED); /* set to 0 now and then */
-    spare_ns = (acquiring < acquired ? acquiring : acquiring - acquired) + (t_end - t_pre), acquired = acquiring;
-#endif
     bg3_frames_presented = ++frames;
     if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
@@ -5370,11 +5368,11 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_unseen_CreatePipelineLayout, host_fn);
     } else if (strcmp(name, "vkCreateShaderModule") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateShaderModule, host_fn);
-    } else if ((vk_prof_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCreateComputePipelines") == 0) {
+    } else if ((vk_prof_enabled() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3 || bg3_fsr_wanted()) && strcmp(name, "vkCreateComputePipelines") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateComputePipelines, host_fn);
     } else if ((vk_vrs_mode() > 0 || vk_no_zpre_enabled() || bg3_vk_index_on() || vk_prof_enabled() >= 2) && strcmp(name, "vkCreateGraphicsPipelines") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_opt_CreateGraphicsPipelines, host_fn);
-    } else if ((vk_prof_enabled() || vk_cp_opt_active() || vk_no_zpre_enabled() || bg3_vk_index_on() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) && strcmp(name, "vkCmdBindPipeline") == 0) {
+    } else if ((vk_prof_enabled() || vk_cp_opt_active() || vk_no_zpre_enabled() || bg3_vk_index_on() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3 || bg3_fsr_wanted()) && strcmp(name, "vkCmdBindPipeline") == 0) {
         g_vkd_vkCmdBindPipeline = (VkFn3)host_fn;
         va = bg3_register_fast_trampoline(tname, vk_opt_CmdBindPipeline_tramp, (const void *)vk_fast_CmdBindPipeline);
         w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindPipeline);

@@ -141,4 +141,5 @@ void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint
     vm_deallocate(mach_task_self(), (vm_address_t)t, n * sizeof *t);
 }
 void os_thread_times(char *text, size_t size) { if (text && size) *text = 0; }
+uint64_t os_busiest_thread_ns(void) { return 0; }
 void os_driver_times(char *text, size_t size) { if (text && size) *text = 0; }

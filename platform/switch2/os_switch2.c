@@ -272,7 +272,7 @@ typedef struct Started {
     struct Started *next;
     char name[16];
     uint64_t sample_ticks, stuck_ticks; // the same for os_sample_threads and os_stuck_report
-    uint64_t ticks, frame_ticks; // what it had used when switch2_busy_threads and os_thread_times last looked
+    uint64_t ticks, frame_ticks, most_ticks; // what it had used when switch2_busy_threads, os_thread_times and os_busiest_thread_ns last looked
     struct Started *newer, *older; // among the running ones
 } Started;
 static Started *g_ended; // threads that have finished, or are about to; guarded by g_threads
@@ -397,6 +397,22 @@ void os_thread_times(char *text, size_t size) { // for each frame, so with littl
     for (int i = 0; text && i < MOST && top[i].ticks && n < size; i++)
         n += (size_t)snprintf(text + n, size - n, " %s %.1f", !top[i].s ? "main" : top[i].s->name[0] ? top[i].s->name : "?", (double)armTicksToNs(top[i].ticks) / 1e6);
     mutexUnlock(&g_threads);
+}
+uint64_t os_busiest_thread_ns(void) {
+    static uint64_t main_ticks;
+    uint64_t most = 0;
+    mutexLock(&g_threads);
+    for (Started *s = g_running;; s = s->older) {
+        u64 all = 0;
+        uint64_t *before = s ? &s->most_ticks : &main_ticks;
+        if (R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, s ? s->t.handle : envGetMainThreadHandle(), (u64)-1))) {
+            if (all - *before > most) most = all - *before;
+            *before = all;
+        }
+        if (!s) break;
+    }
+    mutexUnlock(&g_threads);
+    return armTicksToNs(most);
 }
 void os_thread_exit(void) {
     Started *s = t_started;

@@ -34,6 +34,7 @@ void *os_thread_self(void); // for the next one; NULL if it can't name other thr
 void os_thread_name_other(void *thread, const char *name); // does nothing if it has ended
 // The threads that computed most since the last call, for a line in the log; with NULL it only starts anew.
 void os_thread_times(char *text, size_t size);
+uint64_t os_busiest_thread_ns(void); // how long the one that computed most has since the last call; 0: not known
 // Where each thread is that has computed since the last call, for profile.c. `got` is called while no thread is held.
 // x4 holds the game's stack pointer in translated code.
 void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to);
