@@ -752,3 +752,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   each group it fills a buffer on the graphics chip, submits that alone (`142dbc1c0`) and waits: mostly for the lock on submitting, which the thread that draws or a loading thread holds, and for the chip. It computes next to nothing. The game has
   another way for the same uploads, in a list that goes ahead of the next picture, and one of its threads always uses it. `BG3_UPLOADS_ALONG=1` (`uploads_along.c`) sets that for this system. The same 60 jumps (`jump5`): 11 updates over 12 ms instead
   of 341, none of them with this system in it instead of 220. Off by default until the console has shown it: logs 267 and 268 (in turns, and swapped), 269 (slow updates by system, to be compared with 266).
+- **The jumps filmed picture by picture** (Mac, `BG3_UPLOADS_ALONG=1`, eight jumps, `film` in the pad file with `BG3_FILM_MS=1`): nothing is missing in the pictures looked at right after a jump, and no picture differs more from the one before than the
+  glide of the camera explains. 28 uploads went along with the picture in that time.
+- **Log 265** (end battle, handheld clocks, 30 fps, everything as by default, so with the longer physics step and without the record for statistics): regular end. 34.7 ms per picture (28.8 per second), 7.4% of the pictures late, 0.85% very late. Before
+  the longer step it was 36.4 to 37.7 ms and 15.5 to 23.6%. So the hardest battle of the game is about one frame per second below 30 on average; what is left to do there are the late pictures.
