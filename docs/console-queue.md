@@ -761,3 +761,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Log 266** (as 265, with a line per update over 30 ms): 34.7 ms per picture, 7.3% late, the same as 265. 105 slow updates, 87 in log 260. `ecl::GameAnalyticsSystem` is in none of them any more (20 in 260), so `BG3_NO_RECORDS` does what it should.
   `ls::InstancingSystem` is in 87% and the largest piece in 81%, with 13.3 ms per slow update, so it makes most of the peaks that are left, and `BG3_UPLOADS_ALONG` is aimed at it. The log has no regular end because a tutorial window took the test script's presses for quitting; the game drew at
   30 fps until it was closed from the home screen.
+- **The early fight, longer** (Mac, the Hollow, all of the console's defaults and `BG3_UPLOADS_ALONG=1`, 13 rounds): the enemies' turns, damage, conditions, somebody nearly dying, others joining in; no crash, one update over 20 ms. That one took 177 ms in
+  `ecl::attack_range::EffectsSystem` (`1421eafa0`), once, just after the fight began. It isn't in the console's logs 260 and 266 (end battle); what it does there is open.
+- **Log 267** (end battle, `BG3_UPLOADS_ALONG=1` in turns of 3 s): regular end, **no gain**: late pictures 6.9% with it and 6.4% without, very late 1.08 and 0.40%, 34.7 and 34.5 ms per picture. One run, sides not swapped yet (268). Whether the system waits for these
+  uploads on the console at all, as it does on the Mac, log 269 is to tell.
