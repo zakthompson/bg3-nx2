@@ -1,8 +1,7 @@
 // BG3_OVERLAP: GameThread works out the next frame while the last one is still being drawn.
 //
-// RESULT: this gains nothing, and is kept for measuring only (docs/overlap.md). The animations of who is seen only begin after the last job of
-// the drawing, and the update's fifth system already needs what they produce. So with the wait for them,
-// which can't be left out, the update never runs beside the drawing.
+// 1 alone gains nothing: the animations of who is seen only begin after the last job of the drawing, and the update's fifth system already needs
+// what they produce. 9 and 11 let them begin early; what those gain isn't measured yet (docs/overlap.md).
 //
 // In the game's own order GameThread updates the level, lets the drawing start, and stands still (or helps) until the last of the drawing's
 // jobs has ended. Only then does it begin the next update. But the first part of an update changes nothing that is drawn. So:
@@ -18,10 +17,12 @@
 //               GameThread also does the last job itself, which takes back the marks "has changed" of all objects: done later, it would
 //               take back those of the new frame as well. When that job's own turn comes it does nothing
 //   3  both
-//   9  animated DOESN'T WORK YET, the game stands still (docs/overlap.md). As 1, but the animations of who is seen don't wait for the
+//   9  animated As 1, but the animations of who is seen don't wait for the
 //               drawing's last job. The jobs that look for what is seen are the last to read nearly all that the animations write. So GameThread
 //               waits for those, does the last job itself as with 2, lets the animations begin, and goes on. The recording still reads a few
 //               of their words later
+//  11  both       as 9, but it doesn't wait before ecl::CharacterManager for the rest of the drawing: only before ecl::AnimationUpdateSystem.
+//               What is seen has been looked for by then, but as with 2 the recording can find an object that moves where it is a frame later
 //   4          for BG3_WATCH: GameThread waits as in the game, but what is held back with 1 is held back too, to see what is left
 //
 // With 2 GameThread waits a second time, now for all of the drawing, before ecl::AnimationUpdateSystem; what changes lamps, particles and the
@@ -33,7 +34,7 @@
 // it, so while GameThread waits at one, no other part of the update is at work. If the system isn't in a frame, GameThread waits before its
 // signal, and in the next frame it doesn't go on early.
 //
-//   BG3_OVERLAP=<1, 2, 3, 4 or 9>
+//   BG3_OVERLAP=<1, 2, 3, 4, 9 or 11>
 //   BG3_OVERLAP_UNTIL=<a>,<b>   other systems to wait at, by the address of their functions; 0: only before the signal
 //   BG3_AB=overlap:<seconds>    in turns with the game's own order
 //   BG3_OVERLAP_SLOWER=<ms>     only for tests on the Mac, where the drawing is through before the update has got anywhere: with BG3_TURNS=1
@@ -392,7 +393,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
         if (t_game && g_ways) {
             const uint8_t *system = *(const uint8_t *const *)(const void *)((const uint8_t *)of + 0x20);
             const uint64_t runs = system ? *(const uint64_t *)(const void *)(system + 0x18) - g_bg3_moved : 0;
-            const int all = runs && (runs == g_until[1] || ((g_ways & ANIMATED) && runs == g_until[0]) || (runs == ADDS_EFFECTS && g_drawing));
+            const int all = runs && (runs == g_until[1] || ((g_ways & LAST_FIRST) == ANIMATED && runs == g_until[0]) || (runs == ADDS_EFFECTS && g_drawing));
             if (runs && runs == g_until[0]) g_met = 1;
             else if (!all) break;
             if (g_ways == ONLY_HOLDS && bg3_overlap_watch) bg3_overlap_watch(OVERLAP_HELD, NULL);

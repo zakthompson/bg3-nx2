@@ -1,14 +1,27 @@
 # The next update during the drawing (`BG3_OVERLAP`)
 
-**Result so far: no gain.** `BG3_OVERLAP=1`, built in the right order, runs stably and gains nothing: the update never gets to run beside the
-drawing. The order given here as the reason was right, but not why the game would need it: it said that the recording reads the bones. That
-was an assumption, and the watcher doesn't show it. Nearly all that the animations write is read for the last time by the jobs that look
-for what is seen, at about half of the drawing (see "Could the animations begin earlier"). Off unless `BG3_OVERLAP` is set, and there is no reason to set it on the console.
+**State, 2026-12-27: worked on again.** `BG3_OVERLAP=1` runs stably and gains nothing, as the update never gets to run beside the drawing.
+`9` and `11` let the animations begin early; the reason why they stood still is found and removed. No gain has been measured yet, on the Mac or
+on the console. Off unless `BG3_OVERLAP` is set.
+
+**What it could gain in Act 3, calculated** from the 250 whole frames of log 230 (walking, held at 30, handheld clocks), if the next update began
+as soon as what is seen has been looked for (`142608e70`):
+
+| The update may run beside the drawing up to | average | slowest quarter | frames over 35 ms, of 250 |
+|---|---|---|---|
+| as it is now | 34.5 ms | 40.8 | 84 |
+| 3.5 ms of its own work (`ecl::CharacterManager`, `9`) | 31.8 | 38.0 | 45 |
+| 5.5 ms | 30.4 | 36.4 | 36 |
+| 7 ms | 29.9 | 35.6 | 27 |
+| the drawing's end (`11` stops at about 11 ms) | 29.7 | 35.0 | 26 |
+
+These are upper bounds: nothing is lost to both sides sharing cores and memory. With 2 or 4 ms lost, 37 or 53 frames are over 35 ms in the last
+row instead of 26. An earlier, much smaller estimate counted only the systems before `ecl::CharacterManager`.
 
 The idea: GameThread updates the level, lets the drawing start, and then waits (or helps) until the last job of the drawing has ended, on the
 console about 13 ms of each frame. It could begin the next update in that time.
 
-## Why it can't work this way
+## Why it can't work with the animations in their place (`1`)
 
 - The animations of the characters that are seen are jobs in the group at `147d200c8`, which begins only after the group at `147d200c0`,
   which holds the last job of the drawing. See "Two groups, one function".
@@ -69,27 +82,35 @@ bytes. "Ends at": where that job ends on the console, 0 the signal, 1 the last j
 - The watcher doesn't see the driver's memory. If these jobs write bones straight into a buffer of the graphics chip that changes with the
   frame, it wouldn't show up here.
 
-### Tried: `BG3_OVERLAP=9` doesn't work yet
+### `BG3_OVERLAP=9` and `11`: the animations early
 
 GameThread waits for those groups, does the last job itself, lets the animations begin (with the group before them taken out of the list for
-that moment), waits for them and runs the update up to `ecl::CharacterManager`; there it waits for the rest of the drawing. No copy of what the
-recording still reads.
+that moment), waits for them and runs the update. With `9` it waits for the rest of the drawing before `ecl::CharacterManager`, with `11` only
+before `ecl::AnimationUpdateSystem`. No copy of what the recording still reads.
 
-**It stands still on the Mac as soon as it takes effect in the city, so nothing about its gain has been measured.** Two causes were found
-with a debugger and removed, a third is still there and not known:
+It used to stand still in the city. Three causes, all removed:
 
 1. The drawing thread waits for the last job's group itself, and a group wakes only one of those who wait for it.
 2. `142492000` does other jobs while it waits. When it came back from one, the drawing had ended and cleared its groups, and nobody woke it.
+   So GameThread only looks whether the drawing's groups are done, and does no jobs meanwhile.
+3. The last job itself waits with `142492000`, for the group with what was seen (`147d209a0`), which it closes first. GameThread, running it early, took on
+   another job there, and that was the last job in its regular turn. So it ran inside itself, counted the group down twice (to -1), and the outer one
+   waited for ever. Now GameThread begins with it only when nothing else is left in that group.
 
-So GameThread now only looks whether the drawing's groups are done and does no jobs meanwhile. On the console it does about 10 ms of jobs in
-that time (log 58), so for a real gain it would have to go on helping. `BG3_OVERLAP=2` and `3` waited in the same way and are changed too; since then only their
-test has run, not the game.
+With `9` the Mac then ran about 16,000 frames in the city; before, it stood still within about 1,000 in every run. `kill -USR1` makes a
+game that stands still list these groups (`bg3_overlap_tell`).
+
+What the watcher says about the systems against the late jobs of the drawing (3 frames, some of it while still loading, so little to go by): 408 of 457
+systems share nothing with them. `ecl::CharacterManager` and the transforms share only the place of an object, five or six words, which the recording
+reads (`1423aae30`, `142884800`). `142397410` reads what `1425fc8d0`
+writes, but in the game's own order the two already run at the same time (399 times in the 250 frames of log 230). `ls::VisualSystem` and `14309c200` share
+things only with loading jobs, which run beside them in the game too.
 
 ## Settings
 
     BG3_OVERLAP=1               the variant described here
     BG3_AB=overlap:20           in turns with the game's own order, every 20 s ([ab] lines with BG3_SHOW_FPS=1)
-    BG3_OVERLAP=9               don't use: stands still (see below)
+    BG3_OVERLAP=9, 11           the animations early (see above): being tested
     BG3_OVERLAP=2, 3            only for measuring: moving objects can be in two places in one picture
     BG3_OVERLAP=4               only for the watcher
     BG3_OVERLAP_SLOWER=<ms>     only for tests on the Mac, with BG3_TURNS=1: up to two jobs of the recording at a time sleep first

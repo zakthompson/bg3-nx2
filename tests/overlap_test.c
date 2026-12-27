@@ -279,6 +279,12 @@ int main(void) {
     // The views aren't as expected: all of the drawing first. The last job was another one: it doesn't go on early at all.
     g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && !g_drawing && g_sum.animated == 3), g_readers = 2;
     SAME(LAST), SAME(SYSTEM), g_ran++, SAME(SIGNAL), CALLED(), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event), SAME(SIGNAL), CALLED();
+    // And on past the system: there it only takes back the event, and all of the drawing, with what was held back, comes before the second one.
+    g_ways = LATER | SOONER | ANIMATED, g_until[1] = THIS + 1;
+    DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    GOES_ON_EARLY(), CALLED(group), HOLDS_BACK(EFFECTS), SAME(SYSTEM), CALLED(0x1234), assert(!g_event && g_drawing && !g_through);
+    SECOND(), CALLED(with), assert(g_through && !g_drawing), SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known && g_met);
+    g_ways = LATER | ANIMATED, g_until[1] = 0;
     // Only a group that is in use, hasn't begun, and has the last job's before it and nothing else.
     for (int k = 0; k < 3; k++) {
         *flags = k == 0 ? 3 : 1, anim[BEFORE / 8] = k == 1 ? last + 8 : last, anim[BEFORE / 8 + 1] = k == 2 ? last : 0;
