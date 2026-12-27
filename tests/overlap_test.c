@@ -5,7 +5,8 @@ static unsigned long long g_test_now = 1000000000;
 #define os_monotonic_ns() (g_test_now += 1000000)
 // The group with what was seen: how many it still waits for, one of them until the last job closes it, and flags. A job of it is done whenever GameThread sleeps.
 static unsigned g_seen[4] = {1, 3}, g_slept;
-static void test_sleeps(void) { g_slept++; if (g_seen[0] > 1) g_seen[0]--; }
+static unsigned g_beside[3][4]; // the groups with the scripts' garbage and the physics: each is done after so many sleeps ([2])
+static void test_sleeps(void) { g_slept++; if (g_seen[0] > 1) g_seen[0]--; for (int i = 0; i < 3; i++) if (g_beside[i][2] && !--g_beside[i][2]) g_beside[i][1] |= 8; }
 #define os_sleep_ns(ns) ((void)(ns), test_sleeps())
 #include "../runtime/src/overlap.c"
 #undef os_monotonic_ns
@@ -57,7 +58,9 @@ static uint8_t g_event_here[64], g_loop[64] __attribute__((aligned(16)));
 static struct { uint64_t head[4]; const void *system; uint64_t more[3]; } g_node;
 static struct { uint64_t head[3], run; } g_system;
 static const uint64_t THIS = 0x142000010;
-static uint64_t g_game[0x10000] __attribute__((aligned(16))); // of the game's memory, from where it keeps the last group to beyond the clock
+static uint64_t g_game[0x10000] __attribute__((aligned(16))); // of the game's memory, from where it keeps its groups to beyond the clock
+static const uint64_t FIRST = 0x147d200b0;
+#define GAME(at) g_game[((at) - FIRST) / 8]
 static uint64_t g_pool = 0x1234;
 uint64_t test_waited[4], test_first[64]; // how often, and with which event, pool and number; the first value of each call
 // Stands in for the game's function that waits. It changes all it may, and more.
@@ -151,7 +154,10 @@ int main(void) {
     for (int i = 0; i < READERS; i++) { const uint8_t *copy; memcpy(&copy, code + READERS_AT + reader[i].at, 8), assert(copy == g_clock + reader[i].is); }
     assert(!memcmp(before + PLAIN, code + PLAIN, SIZE - PLAIN) && !os_code_seal(&place_));
 
-    g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2], g_game[1] = 0x5678, g_game[(SEEN - 0x147d200c0) / 8] = (uint64_t)(uintptr_t)g_seen;
+    static const uint64_t besides[3] = {0x147d200d0, 0x147d200b0, 0x147d200b8};
+    g_bg3_moved = (uint64_t)(uintptr_t)g_game - FIRST;
+    GAME(0x147d200c0) = (uint64_t)(uintptr_t)g_group[2], GAME(0x147d200c8) = 0x5678, GAME(SEEN) = (uint64_t)(uintptr_t)g_seen;
+    for (int i = 0; i < 3; i++) GAME(besides[i]) = (uint64_t)(uintptr_t)g_beside[i];
     uint64_t *const clock = (uint64_t *)(uintptr_t)(CLOCK + g_bg3_moved);
     g_runs_held[HOLDS_SYNC] = g_runs_held[HOLDS_EFFECTS] = g_runs_held[HOLDS_QUEUE] = g_runs_held[HOLDS_CALLS] = waits;
     g_node.system = &g_system, g_system.run = THIS + g_bg3_moved, g_ways = LATER;
@@ -169,9 +175,14 @@ int main(void) {
     SAME(SYSTEM), assert(g_met); // the system was in this frame, so the next may go on early
 
     // Now it goes on without waiting, as if it had: to the loop's start.
-#define GOES_ON_EARLY() ({ SAME(OPENED); const State a = PLAIN_(LOOP), b = MINE(WAIT); assert(!memcmp(&a, &b, sizeof a) && g_event && !g_met); })
+#define GOES_ON_EARLY_NOW() ({ const State a = PLAIN_(LOOP), b = MINE(WAIT); assert(!memcmp(&a, &b, sizeof a) && g_event && !g_met); })
+#define GOES_ON_EARLY() ({ SAME(OPENED); GOES_ON_EARLY_NOW(); })
     GOES_ON_EARLY();
     SAME(LOOP), assert(!test_waited[0]);
+    // But never before the jobs that tidy up in the scripts and step the physics are done: no update may meet them.
+#define BESIDE(i, n) (g_beside[i][1] = 7, g_beside[i][2] = (n))
+#define ALONE() assert(g_beside[0][1] == 15 && g_beside[1][1] == 15 && g_beside[2][1] == 15), memset(g_beside, 0, sizeof g_beside)
+    SAME(SYSTEM), test_waited[0] = 0, SAME(SIGNAL), BESIDE(0, 5), BESIDE(1, 2), BESIDE(2, 3), GOES_ON_EARLY(), ALONE();
     g_node.system = NULL, SAME(SYSTEM), g_node.system = &g_system; // the first of the graph has none
     g_system.run++, SAME(SYSTEM), g_system.run--, assert(!test_waited[0]); // another system
     SAME(SYSTEM); // this one waits before it begins, and nothing else changes
@@ -268,16 +279,17 @@ int main(void) {
     uint32_t *const flags = (uint32_t *)(void *)anim + 1;
     const uint64_t group = (uint64_t)(uintptr_t)anim;
     anim[BEFORE / 8] = last, *flags = 1;
-    g_game[1] = group, g_until[1] = 0, g_ways = LATER | ANIMATED;
+    GAME(0x147d200c8) = group, g_until[1] = 0, g_ways = LATER | ANIMATED;
     GOES_ON_EARLY(), CALLED(group), assert(g_event && g_taken == 3 && g_sum.animated == 1 && anim[BEFORE / 8] == last);
     ONLY_WAITS(), HOLDS_BACK(EFFECTS), SKIPS_LAST(), CALLED(group), SAME(SYSTEM), CALLED(0x1234, with, with), assert(!g_event && g_through && !g_drawing);
     SAME(SIGNAL), CALLED(), assert(g_as_known);
+    BESIDE(0, 9), BESIDE(1, 1), BESIDE(2, 2), GOES_ON_EARLY(), ALONE(), CALLED(group), SKIPS_LAST(), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED(), assert(g_as_known); // after the animations have begun
     GOES_ON_EARLY(), CALLED(group), SKIPS_LAST(), SAME(SIGNAL), CALLED(0x1234), assert(g_as_known && !g_met); // the system doesn't come
     DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED();
     // The drawing was quicker: the last job may still be at work, so the animations wait for its group.
     DRAWN(), (void)MINE(WAIT), CALLED(group), assert(g_event), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED();
     // The views aren't as expected: all of the drawing first. The last job was another one: it doesn't go on early at all.
-    g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && !g_drawing && g_sum.animated == 3), g_readers = 2;
+    g_readers = 0, SAME(OPENED), (void)MINE(WAIT), CALLED(0x1234), assert(!g_event && !g_drawing && g_sum.animated == 4), g_readers = 2;
     SAME(LAST), SAME(SYSTEM), g_ran++, SAME(SIGNAL), CALLED(), assert(!g_as_known), DRAWN(), SAME(WAIT), assert(!g_event), SAME(SIGNAL), CALLED();
     // And on past the system: there it only takes back the event, and all of the drawing, with what was held back, comes before the second one.
     g_ways = LATER | SOONER | ANIMATED, g_until[1] = THIS + 1;

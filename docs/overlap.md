@@ -1,8 +1,11 @@
 # The next update during the drawing (`BG3_OVERLAP`)
 
-**State, 2026-12-27: worked on again.** `BG3_OVERLAP=1` runs stably and gains nothing, as the update never gets to run beside the drawing.
-`9` and `11` let the animations begin early; the reason why they stood still is found and removed. No gain has been measured yet, on the Mac or
-on the console. Off unless `BG3_OVERLAP` is set.
+**State, 2026-12-27: it gains, and a crash is explained.** `BG3_OVERLAP=11` in Act 3 on the console, handheld clocks, walking: 0.58 ± 0.10 ms less per
+frame and about half as many late pictures (1.2 instead of 3.8% in log 242, 3.3 instead of 5.8% in 243); in the end battle 6.1 instead of 12.7% (log 246,
+one run). But the game crashed in two of those three walks. The likely cause is found and removed, see "The crash"; whether the crash is gone on the
+console isn't shown yet. Off unless `BG3_OVERLAP` is set. `1` runs stably and gains nothing.
+
+Nearly all of the gain comes from the animations beginning early. The update itself still hardly meets the drawing.
 
 **What it could gain in Act 3, calculated** from the 250 whole frames of log 230 (walking, held at 30, handheld clocks), if the next update began
 as soon as what is seen has been looked for (`142608e70`):
@@ -106,6 +109,21 @@ reads (`1423aae30`, `142884800`). `142397410` reads what `1425fc8d0`
 writes, but in the game's own order the two already run at the same time (399 times in the 250 frames of log 230). `ls::VisualSystem` and `14309c200` share
 things only with loading jobs, which run beside them in the game too.
 
+### The crash
+
+The sync (`142491510`), where GameThread waits for the drawing, also waits for three other groups: `147d200d0`, `147d200b0` and `147d200b8`. The first
+holds two jobs that collect the scripts' garbage (`145e84cd0`, `145e84d50`, 400 steps each), added by the update (`1427d4d80`) and run beside the
+drawing. The others hold the step of the physics and what comes after it. The game relies on the sync for one thing more than the drawing: that no
+job tidies up in a script state while the update uses it. An update that went on early met them.
+
+Seen on the Mac: once GameThread crashed in `ecl::CharacterManager` in a script call (`14237e240`, an object missing on the scripts' stack), once a worker
+thread in the collecting job (`1421af690` > `14229fa70`). A probe showed that GameThread makes new objects in just the two states in which the
+workers collect, but it caught no two of them at it at the same moment. So the cause is concluded, not watched. That the console's crashes have the
+same cause is likely, not shown: the console gives no address.
+
+Now GameThread waits for these three groups before it goes on early, after the animations have begun. None of them waits for the drawing. The
+report says how long that takes. `tests/overlap_test.c` fails without it.
+
 ## Settings
 
     BG3_OVERLAP=1               the variant described here
@@ -148,7 +166,8 @@ standing, walking and turning.
 | The game's clock (`147d9deb0`) | recording jobs read it late; the loop's start sets it | ten places read a copy made at the signal |
 | Lamps and particles | their jobs run before the update's systems | held back |
 | Marks "this component changed", events | the animations' jobs of `147d200c8` write them; 13 early systems use them | GameThread waits for those jobs first, which ends the overlap |
-| The physics scene | the physics job steps it during the drawing; picking and view checks ask it | nothing: both sides take the physics library's own read/write lock |
+| The scripts' states | jobs of `147d200d0` collect garbage in them; the update runs scripts | GameThread waits for those jobs first |
+| The physics scene | the physics job steps it during the drawing; picking and view checks ask it | the physics library's own read/write lock, and since the crash GameThread waits for the step |
 | Calls left for GameThread (mostly frees) | any thread | held back |
 
 ## What is known
@@ -172,5 +191,4 @@ Only suspected: what exactly would go wrong without the wait.
   animations in the frames watched. Whether they could run on their own during the drawing hasn't been looked at.
 - The watcher saw about 20 frames, no fight, no dialogue, no loading and no change of level. It sees 8 bytes at a time, not the stacks or the
   driver's memory, and the game runs much slower while it looks, which changes who meets whom.
-- Why `BG3_OVERLAP=9` still stands still, and whether an early start of the animations gains anything.
 - One write of job `1423ee570` (`1424988b0`) against an atomic read of the drawing (`142608e80`), seen once or twice, isn't explained.

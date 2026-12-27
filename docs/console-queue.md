@@ -708,3 +708,11 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   runs each way and are rough. `BG3_LATE_SYSTEMS` stays off. The walk itself makes 0.35 ms of difference between the sides.
 - **Logs 236 to 238: `BG3_ASK_FENCES` with the sides swapped.** With 222, 224 and 225, six runs, about 14,260 walking frames a side: over 45 ms 2.71 instead of 3.77% (−1.05 ± 0.43 points, better in five of six), over 35 ms 29.5 and 30.2%,
   mean −0.08 ± 0.17 ms. So a small gain in the longest frames, less than the 1.7 points calculated above. The default stays.
+- **"Frames over 35 ms" overstates what is seen.** With a picture in reserve (`BG3_BUFFER=1`) many of those frames only wait for the screen's rhythm. What counts is how many pictures stay on the screen
+  longer than one beat (`BG3_SHOWN_LOG=1`, lines `[shown]`): in Act 3, walking, handheld clocks, about 5% (3.0 to 7.9 in nine runs) where 31% of the frames are over 35 ms.
+- **Logs 242, 243, 245: the next update during the drawing** (`BG3_OVERLAP=11`, `overlap:3`, 243 with the sides swapped): −0.58 ± 0.10 ms walking, 6.5 points fewer frames over 35 ms, late pictures 1.2 instead of 3.8%
+  (242) and 3.3 instead of 5.8% (243). **The game crashed in 242 and 245.** What the likely cause was is in `docs/overlap.md`, "The crash".
+- **Logs 244 and 246: the end battle** (The High Hall Courtyard, handheld clocks). Standing 30.0 fps, even. While the others take their turns, without the overlap (244) 35.6 ms on average, 12.2% late pictures, the worst
+  stretches about 22 fps; long frames are mostly GameThread at work for 40 to 60 ms. With `overlap:3` (246, one run, ended regularly) 34.2 instead of 35.2 ms and 6.1 instead of 12.7% late pictures. On/off of nothing
+  differs by about 0.7 ms in a battle, so the average needs more runs.
+- **Log 247: `BG3_OVERLAP=9`** (Act 3, walking, ended regularly): late pictures 2.8 instead of 5.1%. One run, sides not swapped, and the walk favours one side.

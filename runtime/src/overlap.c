@@ -163,7 +163,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t nested, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t nested, alone, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, besides, most_besides, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 // The way of one frame, from its signal to the next, in ns after the signal: added up for the frames that took longer than 35 ms and for the others
 // of those in which GameThread went on early. "Drawn" is seen by GameThread only where it asks, so it's the last job's beginning that counts.
@@ -282,6 +282,21 @@ static void until_seen(void) {
     while ((__atomic_load_n(w + 1, __ATOMIC_ACQUIRE) & (IN_USE | CLOSED)) == IN_USE && __atomic_load_n(w, __ATOMIC_ACQUIRE) > 1) os_sleep_ns(20000);
 }
 static void until_drawn(void) { until_done((const void *)(uintptr_t)last_group()); }
+// What the sync waits for besides the drawing: jobs that run beside it, but never beside an update. Two that collect the scripts' garbage (added by the
+// update, 1427d4d80), the step of the physics, and what comes after that. None of them waits for the drawing, so GameThread can wait for them early.
+// Without that the update used the scripts while a job tidied up in them: that crashed the game, on the console in two of three runs (logs 242, 245).
+static const uint64_t BESIDES[] = {0x147d200d0, 0x147d200b0, 0x147d200b8};
+static void until_alone(void) {
+    const uint64_t from = os_monotonic_ns();
+    int waits = 0;
+    for (int i = 0; i < (int)(sizeof BESIDES / sizeof *BESIDES); i++) {
+        const uint8_t *group = *(const uint8_t *const volatile *)(uintptr_t)(BESIDES[i] + g_bg3_moved);
+        if (!group) continue;
+        waits |= (__atomic_load_n((const uint32_t *)(const void *)(group + FLAGS), __ATOMIC_ACQUIRE) & (IN_USE | IS_DONE)) == IN_USE;
+        until_done(group);
+    }
+    if (waits) g_sum.alone++, took(from, &g_sum.besides, &g_sum.most_besides);
+}
 static uint8_t *g_animations; // whose entry is taken out
 static uint64_t g_before;
 static const Call *begins(void) { // the animations. NULL: they have begun already, or something isn't as expected
@@ -294,7 +309,7 @@ static const Call *begins(void) { // the animations. NULL: they have begun alrea
     __atomic_store_n((uint64_t *)(void *)(group + BEFORE), 0, __ATOMIC_SEQ_CST);
     return call(g_begins, (uint64_t)(uintptr_t)group, 0, 0);
 }
-enum { SHORT, ITS_GROUPS, LAST_BEGINS, LAST_ENDS, EVENT, WAITED, SIGNAL_NOW, DRAWN, THEN_HELD, BEFORE_SIGNAL, GOES_ON };
+enum { SHORT, ITS_GROUPS, LAST_BEGINS, LAST_ENDS, EVENT, WAITED, SIGNAL_NOW, DRAWN, THEN_HELD, BEFORE_SIGNAL, ALONE, GOES_ON };
 // The way through the waiting: returns what to call next, or nothing when GameThread may go on.
 static const void *on(void) {
     if (g_animations) __atomic_store_n((uint64_t *)(void *)(g_animations + BEFORE), g_before, __ATOMIC_SEQ_CST), g_animations = NULL;
@@ -329,7 +344,12 @@ static const void *on(void) {
     case EVENT:
         if (g_now.first) {
             g_now.first = 0;
-            if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { g_now.step = GOES_ON, passes(AT_EARLY); return begins(); } // the animations may begin; GameThread waits for the drawing later
+            if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { // the animations may begin; GameThread waits for the drawing later
+                g_now.step = ALONE, passes(AT_EARLY);
+                const Call *c = begins();
+                if (c) return c;
+                break;
+            }
             g_event = NULL, g_later = 0; // the views weren't as expected: in the game's order
         }
         // set by the last job. If GameThread did that itself, this only takes it back
@@ -374,6 +394,10 @@ static const void *on(void) {
         }
         if (g_done == g_holds) g_done = g_holds = 0;
         g_now.step = g_now.what == OVERLAP_SIGNALS ? BEFORE_SIGNAL : GOES_ON;
+        break;
+    case ALONE:
+        until_alone();
+        g_now.step = GOES_ON;
         break;
     case BEFORE_SIGNAL:
         g_through = 0;
@@ -436,7 +460,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             next = on(), asked = 1;
             break;
         }
-        if (g_event && g_later) return NULL; // not yet
+        if (g_event && g_later) { until_alone(); return NULL; } // not yet
         if (g_event) next = owes(what, of, 0), asked = 1;
         break;
     case OVERLAP_WAITED:
@@ -474,7 +498,8 @@ void bg3_overlap_frame(void) {
                 k ? "over" : "under", g_way[k].n, at[AT_OPENED], at[AT_SEEN], at[AT_EARLY], at[AT_SYNC], at[AT_UPDATE], at[AT_LAST], at[AT_MEETS], at[AT_SIGNAL]);
     }
     memset(g_way, 0, sizeof g_way);
-    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
+    fprintf(stderr, "[overlap] waited for the scripts and the physics %u times, %.2f ms each (at most %.1f)\n", g_sum.alone, g_sum.alone ? (double)g_sum.besides / g_sum.alone / 1e6 : 0., (double)g_sum.most_besides / 1e6);
+    memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.besides = g_sum.most_besides = g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 
 // For a game that stands still: where the waiting is, and the drawing's groups of jobs with how many jobs each still waits for.
