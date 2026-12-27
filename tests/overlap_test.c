@@ -154,7 +154,7 @@ int main(void) {
     for (int i = 0; i < READERS; i++) { const uint8_t *copy; memcpy(&copy, code + READERS_AT + reader[i].at, 8), assert(copy == g_clock + reader[i].is); }
     assert(!memcmp(before + PLAIN, code + PLAIN, SIZE - PLAIN) && !os_code_seal(&place_));
 
-    static const uint64_t besides[3] = {0x147d200d0, 0x147d200b0, 0x147d200b8};
+    static const uint64_t besides[3] = {0x147d200b0, 0x147d200b8, 0x147d200d0};
     g_bg3_moved = (uint64_t)(uintptr_t)g_game - FIRST;
     GAME(0x147d200c0) = (uint64_t)(uintptr_t)g_group[2], GAME(0x147d200c8) = 0x5678, GAME(SEEN) = (uint64_t)(uintptr_t)g_seen;
     for (int i = 0; i < 3; i++) GAME(besides[i]) = (uint64_t)(uintptr_t)g_beside[i];
@@ -175,14 +175,17 @@ int main(void) {
     SAME(SYSTEM), assert(g_met); // the system was in this frame, so the next may go on early
 
     // Now it goes on without waiting, as if it had: to the loop's start.
+#define CALLED(...) ({ const uint64_t is[] = {__VA_ARGS__}; assert(test_waited[0] == sizeof is / 8 && !memcmp(is, test_first, sizeof is)); test_waited[0] = 0; })
 #define GOES_ON_EARLY_NOW() ({ const State a = PLAIN_(LOOP), b = MINE(WAIT); assert(!memcmp(&a, &b, sizeof a) && g_event && !g_met); })
 #define GOES_ON_EARLY() ({ SAME(OPENED); GOES_ON_EARLY_NOW(); })
     GOES_ON_EARLY();
     SAME(LOOP), assert(!test_waited[0]);
     // But never before the jobs that tidy up in the scripts and step the physics are done: no update may meet them.
 #define BESIDE(i, n) (g_beside[i][1] = 7, g_beside[i][2] = (n))
+#define IS(i) (uint64_t)(uintptr_t)g_beside[i]
 #define ALONE() assert(g_beside[0][1] == 15 && g_beside[1][1] == 15 && g_beside[2][1] == 15), memset(g_beside, 0, sizeof g_beside)
-    SAME(SYSTEM), test_waited[0] = 0, SAME(SIGNAL), BESIDE(0, 5), BESIDE(1, 2), BESIDE(2, 3), GOES_ON_EARLY(), ALONE();
+    SAME(SYSTEM), test_waited[0] = 0, SAME(SIGNAL), BESIDE(0, 5), BESIDE(1, 2), BESIDE(2, 3), GOES_ON_EARLY(), ALONE(), CALLED(IS(0), IS(1), IS(2)); // and cleared by the game's function
+    BESIDE(1, 1), g_beside[1][1] = 15, g_beside[1][2] = 0, SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), GOES_ON_EARLY(), CALLED(IS(1)), memset(g_beside, 0, sizeof g_beside); // done, but not cleared
     g_node.system = NULL, SAME(SYSTEM), g_node.system = &g_system; // the first of the graph has none
     g_system.run++, SAME(SYSTEM), g_system.run--, assert(!test_waited[0]); // another system
     SAME(SYSTEM); // this one waits before it begins, and nothing else changes
@@ -193,7 +196,6 @@ int main(void) {
     clock[1] = 5, SAME(SIGNAL), clock[1] = 6, assert(g_clock[8] == 5);
 
     // What touches the lamps and particles has to wait too, and what was left for GameThread until its next signal.
-#define CALLED(...) ({ const uint64_t is[] = {__VA_ARGS__}; assert(test_waited[0] == sizeof is / 8 && !memcmp(is, test_first, sizeof is)); test_waited[0] = 0; })
 #define HOLDS_BACK(k) ({ const State b = MINE(k), a = PLAIN_(OPENED); assert(b.x[17] == 0 && b.x[16] == b.guest[33] && b.x[4] == a.x[4] + 8 && b.x[7] == with && b.x[11] == 0x1111111111111111ull * 11 + 11); })
     const uint64_t with = (uint64_t)(uintptr_t)g_loop, moves = 0x5678;
     // Of the sync it does the first wait, for the animations, in its place: called as the game would, and back to where the sync goes.
@@ -283,7 +285,7 @@ int main(void) {
     GOES_ON_EARLY(), CALLED(group), assert(g_event && g_taken == 3 && g_sum.animated == 1 && anim[BEFORE / 8] == last);
     ONLY_WAITS(), HOLDS_BACK(EFFECTS), SKIPS_LAST(), CALLED(group), SAME(SYSTEM), CALLED(0x1234, with, with), assert(!g_event && g_through && !g_drawing);
     SAME(SIGNAL), CALLED(), assert(g_as_known);
-    BESIDE(0, 9), BESIDE(1, 1), BESIDE(2, 2), GOES_ON_EARLY(), ALONE(), CALLED(group), SKIPS_LAST(), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED(), assert(g_as_known); // after the animations have begun
+    BESIDE(0, 9), BESIDE(1, 1), BESIDE(2, 2), GOES_ON_EARLY(), ALONE(), CALLED(group, IS(0), IS(1), IS(2)), SKIPS_LAST(), SAME(SYSTEM), CALLED(0x1234), SAME(SIGNAL), CALLED(), assert(g_as_known); // after the animations have begun
     GOES_ON_EARLY(), CALLED(group), SKIPS_LAST(), SAME(SIGNAL), CALLED(0x1234), assert(g_as_known && !g_met); // the system doesn't come
     DRAWN(), SAME(SYSTEM), SAME(SIGNAL), CALLED();
     // The drawing was quicker: the last job may still be at work, so the animations wait for its group.

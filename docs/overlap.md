@@ -1,9 +1,10 @@
 # The next update during the drawing (`BG3_OVERLAP`)
 
-**State, 2026-12-27: it gains, and a crash is explained.** `BG3_OVERLAP=11` in Act 3 on the console, handheld clocks, walking: 0.58 ± 0.10 ms less per
-frame and about half as many late pictures (1.2 instead of 3.8% in log 242, 3.3 instead of 5.8% in 243); in the end battle 6.1 instead of 12.7% (log 246,
-one run). But the game crashed in two of those three walks. The likely cause is found and removed, see "The crash"; whether the crash is gone on the
-console isn't shown yet. Off unless `BG3_OVERLAP` is set. `1` runs stably and gains nothing.
+**State, 2026-12-27: it gains, and a crash is explained.** `BG3_OVERLAP=11` in Act 3 on the console, handheld clocks, walking: 0.65 ± 0.09 ms less per
+frame (four walks, one with the sides swapped) and fewer late pictures (1.2 instead of 3.8% in log 242, 3.3 instead of 5.8% in 243 with the sides swapped, 1.8
+instead of 7.1% in 249); in the end battle 6.1 instead of 12.7% (log 246,
+one run). But the game crashed in two of four walks on the console. The cause found on the Mac
+is removed, see "The crash"; that the console no longer crashes isn't shown yet. Off unless `BG3_OVERLAP` is set. `1` runs stably and gains nothing.
 
 Nearly all of the gain comes from the animations beginning early. The update itself still hardly meets the drawing.
 
@@ -111,18 +112,21 @@ things only with loading jobs, which run beside them in the game too.
 
 ### The crash
 
-The sync (`142491510`), where GameThread waits for the drawing, also waits for three other groups: `147d200d0`, `147d200b0` and `147d200b8`. The first
-holds two jobs that collect the scripts' garbage (`145e84cd0`, `145e84d50`, 400 steps each), added by the update (`1427d4d80`) and run beside the
-drawing. The others hold the step of the physics and what comes after it. The game relies on the sync for one thing more than the drawing: that no
-job tidies up in a script state while the update uses it. An update that went on early met them.
+The sync (`142491510`), where GameThread waits for the drawing, also waits for three other groups: `147d200b0` (the step of the physics), `147d200b8`
+(what comes after it) and `147d200d0` (two jobs that collect the scripts' garbage, `145e84cd0` and `145e84d50`). The update adds their jobs
+(`14293eed0`, `1429304f0`, `1427d4d80`), the next drawing begins them.
 
-Seen on the Mac: once GameThread crashed in `ecl::CharacterManager` in a script call (`14237e240`, an object missing on the scripts' stack), once a worker
-thread in the collecting job (`1421af690` > `14229fa70`). A probe showed that GameThread makes new objects in just the two states in which the
-workers collect, but it caught no two of them at it at the same moment. So the cause is concluded, not watched. That the console's crashes have the
-same cause is likely, not shown: the console gives no address.
+The game's function for waiting (`142492000`) does two things: it waits, and it clears the group. Until a group is cleared it counts as begun, and
+what is added to it runs at once (`142931b30`). `BG3_OVERLAP` holds the sync back, and so the clearing. The update then added its garbage jobs to a
+group that still counted as begun, and they ran while the same update used the scripts.
 
-Now GameThread waits for these three groups before it goes on early, after the animations have begun. None of them waits for the drawing. The
-report says how long that takes. `tests/overlap_test.c` fails without it.
+Seen on the Mac: GameThread crashed in `ecl::CharacterManager` in script calls (`14237e240` twice, `1421b7b40` once), and once a worker thread in the
+collecting job (`1421af690` > `14229fa70`). A probe showed that GameThread makes new objects in just the two states in which the workers collect; it
+caught no two of them at it at the same moment. The console gives no address, so that its crashes are the same is only likely.
+
+A first repair only waited for the three groups before GameThread went on early. **That wasn't enough:** two of three walks on the Mac still crashed. Now
+it also clears them, with the game's own function and in the sync's order. The report counts the jobs that the update adds and that are now kept
+for the drawing. In the city that is eight per frame, six for the scripts and two after the physics; before, each of them ran at once. `tests/overlap_test.c` fails with the waiting alone.
 
 ## Settings
 
@@ -166,8 +170,8 @@ standing, walking and turning.
 | The game's clock (`147d9deb0`) | recording jobs read it late; the loop's start sets it | ten places read a copy made at the signal |
 | Lamps and particles | their jobs run before the update's systems | held back |
 | Marks "this component changed", events | the animations' jobs of `147d200c8` write them; 13 early systems use them | GameThread waits for those jobs first, which ends the overlap |
-| The scripts' states | jobs of `147d200d0` collect garbage in them; the update runs scripts | GameThread waits for those jobs first |
-| The physics scene | the physics job steps it during the drawing; picking and view checks ask it | the physics library's own read/write lock, and since the crash GameThread waits for the step |
+| The scripts' states | jobs of `147d200d0` collect garbage in them; the update runs scripts | GameThread waits for those jobs first and clears their group |
+| The physics scene | the physics job steps it during the drawing; picking and view checks ask it | the physics library's own read/write lock, and GameThread waits for the step and clears its group |
 | Calls left for GameThread (mostly frees) | any thread | held back |
 
 ## What is known

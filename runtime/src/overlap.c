@@ -163,7 +163,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t nested, alone, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, besides, most_besides, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t nested, alone, added[3], still_begun, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, besides, most_besides, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 // The way of one frame, from its signal to the next, in ns after the signal: added up for the frames that took longer than 35 ms and for the others
 // of those in which GameThread went on early. "Drawn" is seen by GameThread only where it asks, so it's the last job's beginning that counts.
@@ -282,20 +282,33 @@ static void until_seen(void) {
     while ((__atomic_load_n(w + 1, __ATOMIC_ACQUIRE) & (IN_USE | CLOSED)) == IN_USE && __atomic_load_n(w, __ATOMIC_ACQUIRE) > 1) os_sleep_ns(20000);
 }
 static void until_drawn(void) { until_done((const void *)(uintptr_t)last_group()); }
-// What the sync waits for besides the drawing: jobs that run beside it, but never beside an update. Two that collect the scripts' garbage (added by the
-// update, 1427d4d80), the step of the physics, and what comes after that. None of them waits for the drawing, so GameThread can wait for them early.
-// Without that the update used the scripts while a job tidied up in them: that crashed the game, on the console in two of three runs (logs 242, 245).
-static const uint64_t BESIDES[] = {0x147d200d0, 0x147d200b0, 0x147d200b8};
-static void until_alone(void) {
-    const uint64_t from = os_monotonic_ns();
-    int waits = 0;
-    for (int i = 0; i < (int)(sizeof BESIDES / sizeof *BESIDES); i++) {
-        const uint8_t *group = *(const uint8_t *const volatile *)(uintptr_t)(BESIDES[i] + g_bg3_moved);
-        if (!group) continue;
-        waits |= (__atomic_load_n((const uint32_t *)(const void *)(group + FLAGS), __ATOMIC_ACQUIRE) & (IN_USE | IS_DONE)) == IN_USE;
-        until_done(group);
+// What the sync waits for besides the drawing: jobs that run beside it, but never beside an update. The step of the physics, what comes after that, and
+// two jobs that collect the scripts' garbage (1427d4d80). The update adds them, for the next drawing to begin. None of them waits for the drawing.
+// The game's function for waiting (142492000) also clears a group. As long as that hasn't happened the group counts as begun, and what is added to it runs at
+// once. So with the sync held back, the scripts' garbage was collected while the same update used the scripts, and the game crashed. Waiting isn't
+// enough, they have to be cleared too, in the sync's order, before the update adds to them.
+enum { ALL_BESIDES = 3 };
+static const uint64_t BESIDES[ALL_BESIDES] = {0x147d200b0, 0x147d200b8, 0x147d200d0};
+static const uint8_t *beside(int i) { return *(const uint8_t *const volatile *)(uintptr_t)(BESIDES[i] + g_bg3_moved); }
+static uint32_t flags_of(const uint8_t *group) { return __atomic_load_n((const uint32_t *)(const void *)(group + FLAGS), __ATOMIC_ACQUIRE); }
+static const Call *clears(void) { // the next of them. NULL: all are cleared
+    while (g_now.n < ALL_BESIDES) {
+        const uint8_t *group = beside(g_now.n++);
+        if (!group || !(flags_of(group) & IN_USE)) continue;
+        const uint64_t from = os_monotonic_ns();
+        if (!(flags_of(group) & IS_DONE)) until_done(group), g_sum.alone++, took(from, &g_sum.besides, &g_sum.most_besides);
+        return call(g_waits_group, (uint64_t)(uintptr_t)group, 1, 0);
     }
-    if (waits) g_sum.alone++, took(from, &g_sum.besides, &g_sum.most_besides);
+    return NULL;
+}
+static void counts_added(void) { // before the held sync: the jobs this update has added to them. They would have run at once
+    for (int i = 0; i < ALL_BESIDES; i++) {
+        const uint8_t *group = beside(i);
+        if (!group) continue;
+        const uint32_t left = __atomic_load_n((const uint32_t *)(const void *)group, __ATOMIC_ACQUIRE);
+        if (!(flags_of(group) & HAS_BEGUN)) g_sum.added[i] += left;
+        else g_sum.still_begun++;
+    }
 }
 static uint8_t *g_animations; // whose entry is taken out
 static uint64_t g_before;
@@ -345,7 +358,7 @@ static const void *on(void) {
         if (g_now.first) {
             g_now.first = 0;
             if (__atomic_load_n(&g_taken, __ATOMIC_ACQUIRE)) { // the animations may begin; GameThread waits for the drawing later
-                g_now.step = ALONE, passes(AT_EARLY);
+                g_now.step = ALONE, g_now.n = 0, passes(AT_EARLY);
                 const Call *c = begins();
                 if (c) return c;
                 break;
@@ -395,10 +408,12 @@ static const void *on(void) {
         if (g_done == g_holds) g_done = g_holds = 0;
         g_now.step = g_now.what == OVERLAP_SIGNALS ? BEFORE_SIGNAL : GOES_ON;
         break;
-    case ALONE:
-        until_alone();
-        g_now.step = GOES_ON;
+    case ALONE: {
+        const Call *c = clears();
+        if (c) return c;
+        g_now.n = 0, g_now.step = GOES_ON;
         break;
+    }
     case BEFORE_SIGNAL:
         g_through = 0;
         g_as_known = g_job && g_job == g_ran;
@@ -448,6 +463,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             if (runs != g_until[0] && !all) break;
             if (!runs) break;
             passes(AT_MEETS);
+            if (g_drawing && g_holds && !g_done) counts_added();
             if (g_ways == ONLY_HOLDS && bg3_overlap_watch) bg3_overlap_watch(OVERLAP_HELD, NULL);
             if (g_event) next = owes(what, of, all);
             else if (all || (g_ways == ONLY_HOLDS && g_drawing)) g_now.what = what, g_now.of = of, g_now.all = 1, g_now.step = SIGNAL_NOW, next = on();
@@ -460,7 +476,7 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             next = on(), asked = 1;
             break;
         }
-        if (g_event && g_later) { until_alone(); return NULL; } // not yet
+        if (g_event && g_later) { g_now.what = what, g_now.of = of, g_now.n = 0, g_now.step = ALONE, next = on(), asked = 1; break; } // not yet
         if (g_event) next = owes(what, of, 0), asked = 1;
         break;
     case OVERLAP_WAITED:
@@ -498,7 +514,8 @@ void bg3_overlap_frame(void) {
                 k ? "over" : "under", g_way[k].n, at[AT_OPENED], at[AT_SEEN], at[AT_EARLY], at[AT_SYNC], at[AT_UPDATE], at[AT_LAST], at[AT_MEETS], at[AT_SIGNAL]);
     }
     memset(g_way, 0, sizeof g_way);
-    fprintf(stderr, "[overlap] waited for the scripts and the physics %u times, %.2f ms each (at most %.1f)\n", g_sum.alone, g_sum.alone ? (double)g_sum.besides / g_sum.alone / 1e6 : 0., (double)g_sum.most_besides / 1e6);
+    fprintf(stderr, "[overlap] waited for the physics and the scripts %u times, %.2f ms each (at most %.1f); added by the update and kept for the drawing: %u physics, %u after it, %u for the scripts; groups not cleared by then: %u\n",
+            g_sum.alone, g_sum.alone ? (double)g_sum.besides / g_sum.alone / 1e6 : 0., (double)g_sum.most_besides / 1e6, g_sum.added[0], g_sum.added[1], g_sum.added[2], g_sum.still_begun);
     memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.besides = g_sum.most_besides = g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
 }
 

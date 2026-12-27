@@ -715,4 +715,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Logs 244 and 246: the end battle** (The High Hall Courtyard, handheld clocks). Standing 30.0 fps, even. While the others take their turns, without the overlap (244) 35.6 ms on average, 12.2% late pictures, the worst
   stretches about 22 fps; long frames are mostly GameThread at work for 40 to 60 ms. With `overlap:3` (246, one run, ended regularly) 34.2 instead of 35.2 ms and 6.1 instead of 12.7% late pictures. On/off of nothing
   differs by about 0.7 ms in a battle, so the average needs more runs.
-- **Log 247: `BG3_OVERLAP=9`** (Act 3, walking, ended regularly): late pictures 2.8 instead of 5.1%. One run, sides not swapped, and the walk favours one side.
+- **Logs 247, 248, 250: `BG3_OVERLAP=9`** (Act 3, walking, 248 with the sides swapped, all ended regularly): late pictures 2.8 instead of 5.1%, 4.9 and 4.9, 3.4 instead of 6.7%.
+- **Log 249: `11` once more**, with the program of 242 to 246: late pictures 1.8 instead of 7.1%, ended regularly. So `11` crashed in two of four walks, and `9` in none of three.
