@@ -11,6 +11,8 @@ sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_
   runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,people_rate,shadow_parts,quick_boxes,even_time,cloth_beside,render_size,chip_time,visible,unseen,quick_ranges,sun_reach,ui_loop,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,systems,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_slow,vk_room,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
 todo=()
+# Reading this clock ends the program on the console (logs 175, 176), but not on the Mac
+if grep -n 'mrs.*cntvct_el0' "${sources[@]}" runtime/src/*.h platform/os/*.h; then echo "use os_monotonic_ns() or armGetSystemTick()" >&2; exit 1; fi
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"
   objects+=("$o")

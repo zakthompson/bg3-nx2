@@ -40,12 +40,10 @@ void bg3_unseen_took(int what, uint64_t since) {
 }
 static void tell_times(uint32_t frames) {
     static const char *const name[UNSEEN_TIMES] = {"reading which", "deciding", "asking", "answers", "reset"};
-    uint64_t hz;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
     fprintf(stderr, "[unseen] work per frame:");
     for (int i = 0; i < UNSEEN_TIMES; i++) {
         const double took = (double)__atomic_exchange_n(g_took + i, 0, __ATOMIC_RELAXED), times = (double)__atomic_exchange_n(g_times + i, 0, __ATOMIC_RELAXED);
-        fprintf(stderr, "%s %s %.3f ms, %.0f times", i ? ";" : "", name[i], took * 1e3 / (double)hz / frames, times / frames);
+        fprintf(stderr, "%s %s %.3f ms, %.0f times", i ? ";" : "", name[i], took / 1e6 / frames, times / frames);
     }
     fprintf(stderr, "\n");
 }
