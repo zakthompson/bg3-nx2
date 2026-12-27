@@ -667,6 +667,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Logs 224 and 225, the same again:** walking, 3.0 and 3.9% of the frames over 45 ms (224), 1.5 and 3.3% (225). With 222 that is 2.1% with it and 3.9% without, over 35 ms 26.2 and 30.8%. All three
   runs agree about the frames over 45 ms, so `BG3_ASK_FENCES=1` is **on by default on the console**. **What is seen on the screen hasn't been shown to get better:** pictures that stayed for more than
   39 ms were 6.8 and 6.3% in 224, 3.5 and 5.1% in 225. The drawing thread still stood still for more than 15 ms in 57 slow frames with it (109 without), 21 to 23 ms in the middle instead of 36 to 40.
+  **Corrected 2026-12-27:** the walk favours one side (see logs 232 and 233 below). Less what runs with nothing compared show, 1.7 ± 0.3 points fewer frames over 45 ms remain, and nothing over 35 ms (0.5 ± 2.9). The default stays.
 - What is left in Act 3 is mostly computing: walking, a frame takes 34.0 to 34.5 ms on average, more than the 33.3 there are, and in the slow frames without a stall GameThread computes for 41 ms instead
   of the usual 26 (log 220). Log 226 takes samples of it (`BG3_PROFILE`), held at 30.
 - **Log 226, samples of 7,848 usual frames (32.8 ms) and 771 slow ones without a stall (41.7 ms):** GameThread computes 24.3 ms in the game's code instead of 18.2, ServerWorker 32.0 instead of
@@ -696,3 +697,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   the controller's `PhysicsSystem` 0.28 (+0.28); 265 others 3.9 together. The changes made at the end 1.32 (+0.67). No single step is several ms.
 - **Idea: leave out work only in frames that are late already.** Calculated from the 250 walking frames of log 230: with 3 ms less in late frames only, 46 instead of 84 would be over 35 ms, with 2 ms 51, with 1.5 ms 57.
   Open: which systems can miss a frame without losing news that is there for one frame only.
+- **Logs 232 and 233: three systems left out in late frames** (`BG3_LATE_SYSTEMS=35`, `late:3`): walking 28.7 instead of 32.6% of the frames over 35 ms. **That is no gain**, as the next point says. In about 80 to 90% of the late frames
+  the systems had no news and could be left out.
+- **The walk favours one side of a comparison.** Runs 220, 226, 229, 230 and 231 compared nothing, and still "on" had fewer frames over 35 ms while walking in all of them but 226: 27.2 against 32.5% together, −0.35 ms on average.
+  The test walks the same way at the same times in every run and the turns change at the same times, so the same places always meet the same side. The same turn in two runs is alike slow (correlation 0.56, middle of 66
+  pairs of runs, `bias.py`). Repeating such a run therefore confirms the bias as well. Less that: `late` −0.15 ± 0.19 ms and +1.5 ± 3.3 points over 35 ms; loading on one core +0.03 ± 0.19 ms (still nothing).
+  Comparisons "by chance" (`/`) always draw the same sides, too, so a repeated run isn't a second opinion there either. Standing figures aren't affected.
+- `BG3_AB_SWAP=1` makes every turn the other one. **From now on a walking figure counts only from as many runs with it as without.** Logs 234 and 235 are the other half of 232 and 233.

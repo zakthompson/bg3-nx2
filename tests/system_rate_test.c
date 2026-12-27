@@ -3,8 +3,8 @@
 #include "../runtime/src/system_rate.c"
 #include <assert.h>
 
-static int g_off;
-int bg3_ab_off(const char *name) { return !strcmp(name, "systems") && g_off; }
+static int g_off, g_late_off;
+int bg3_ab_off(const char *name) { return !strcmp(name, "systems") ? g_off : !strcmp(name, "late") && g_late_off; }
 static uint64_t g_stack[64], g_world[0x400 / 8], g_queries[4 * 0x58 / 8], g_kinds[2 * 0x40 / 8], g_runs;
 static uint32_t g_kind[2][0x2a0 / 4], g_numbers[2], g_added[3 * 4], g_removed[3 * 4];
 static uint64_t g_at[SYSTEMS];
@@ -42,7 +42,8 @@ int main(void) {
         memcpy(p, place[k].is, 16);
         // the rest: counts, takes back what the beginning put on both stacks, and returns
         const uint32_t end[SYSTEMS][3] = {{0xa8c13c8e /* ldp x14, x15, [x4], #16 */, 0xf8408485 /* ldr x5, [x4], #8 */, 0xd503201f},
-                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xa8c13083 /* ldp x3, x12, [x4], #16 */, 0xa8c1388d /* ldp x13, x14, [x4], #16 */, 0xa8c1148f /* ldp x15, x5, [x4], #16 */}};
+                                          {0x9100a084 /* add x4, x4, #0x28 */, 0xd503201f, 0xd503201f}, {0xa8c13083 /* ldp x3, x12, [x4], #16 */, 0xa8c1388d /* ldp x13, x14, [x4], #16 */, 0xa8c1148f /* ldp x15, x5, [x4], #16 */},
+                                          {0x9100a084, 0xd503201f, 0xd503201f}, {0x9100a084, 0xd503201f, 0xd503201f}, {0x9100a084, 0xd503201f, 0xd503201f}};
         const uint32_t back[] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xf8408490 /* ldr x16, [x4], #8 */, 0x52800011 /* mov w17, #0 */, 0xd65f03c0 /* ret */};
         memcpy(p + 0x10, count, 12), memcpy(p + 0x1c, end[k], 12), memcpy(p + 0x28, back, 16);
         g_at[k] = at + STEP * (uint64_t)(k + 1);
@@ -52,8 +53,15 @@ int main(void) {
     setenv("BG3_SLOW_SYSTEMS", "1", 1);
     assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved));
     setenv("BG3_SLOW_SYSTEMS", "3", 1);
-    assert(!bg3_system_rate_code(meta, SYSTEMS, w, SIZE, at, moved) && !memcmp(w + STEP, place[0].is, 16)); // one isn't there
+    assert(!bg3_system_rate_code(meta, SELDOM, w, SIZE, at, moved) && !memcmp(w + STEP, place[0].is, 16)); // one isn't there
     assert(bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && memcmp(w + STEP, place[0].is, 16));
+    for (int k = SELDOM; k < SYSTEMS; k++) assert(!memcmp(w + STEP * (k + 1), place[k].is, 16)); // the others only when asked for
+    unsetenv("BG3_SLOW_SYSTEMS"), setenv("BG3_LATE_SYSTEMS", "19", 1), g_every = 0;
+    assert(!bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && !g_late);
+    setenv("BG3_LATE_SYSTEMS", "50", 1);
+    assert(!bg3_system_rate_code(meta, SYSTEMS, w, SIZE, at, moved) && !g_late);
+    assert(bg3_system_rate_code(meta, SYSTEMS + 1, w, SIZE, at, moved) && g_late == 50000000 && !g_counts_only && memcmp(w + STEP * SYSTEMS, place[SYSTEMS - 1].is, 16));
+    g_every = 3;
     assert(!os_code_seal(&code));
 
     // Two queries, numbers 1 and 3. The first finds nothing in two kinds of things, the second knows of no kinds at all.
@@ -72,7 +80,7 @@ int main(void) {
         memcpy((uint8_t *)g_kind[i] + ADDED, &lists[0], 8), memcpy((uint8_t *)g_kind[i] + REMOVED, &lists[1], 8);
     }
     g_kind[1][0x1ec / 4] = 5, g_added[4 + 3] = 1, g_removed[2 * 4 + 3] = 1; // no news: entities that were there before, another list, and removed ones that nobody asks for
-    for (int k = 0; k < SYSTEMS; k++) g_calls[k] = g_left[k] = g_asked[k] = 0;
+    for (int k = 0; k < SELDOM; k++) g_calls[k] = g_left[k] = g_asked[k] = 0;
     for (int frame = 0; frame < 9; frame++) {
         const int a = runs(0), b = runs(1), c = runs(2);
         assert(a == (frame % 3 == 0) && b == (frame % 3 == 2) && c == (frame % 3 == 1)); // each in another frame
@@ -94,6 +102,25 @@ int main(void) {
     g_off = 0;
     for (int i = 1; i < 300; i++) bg3_system_rate_frame();
     assert(!g_calls[0] && !g_left[1] && !g_asked[1] && runs(0) + runs(0) + runs(0) == 1);
+    // Those of late frames: only when late, never twice in a row, and not with news.
+    g_added[2 * 4 + 3] = 0, memset(g_calls, 0, sizeof g_calls);
+    for (int k = SELDOM; k < SYSTEMS; k++) {
+        assert(runs(k) && runs(k)); // the first, and one that is in time
+#define LATE(k) (g_last[k] = os_monotonic_ns() - 60000000)
+        LATE(k), assert(!runs(k));
+        LATE(k), assert(runs(k));
+        LATE(k), assert(!runs(k) && runs(k));
+        assert(g_calls[k] == 6 && g_lates[k] == 3 && g_left[k] == 2 && !g_asked[k]);
+        g_news[k][NEWS - 1] = (News){(uint64_t)(uintptr_t)g_numbers, ADDED}, g_added[2 * 4 + 3] = 1;
+        LATE(k), assert(runs(k) && g_asked[k] == 1 && g_left[k] == 2);
+        g_added[2 * 4 + 3] = 0;
+        LATE(k), assert(!runs(k));
+        g_late_off = 1, bg3_system_rate_frame();
+        for (int i = 0; i < 3; i++) LATE(k), assert(runs(k)); // only counted
+        assert(g_left[k] == 5 && g_lates[k] == 8); // the first of them comes after one that was left out
+        g_late_off = 0, bg3_system_rate_frame();
+        LATE(k), assert(!runs(k));
+    }
     puts("ok");
     return 0;
 }

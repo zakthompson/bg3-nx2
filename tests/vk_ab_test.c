@@ -2,10 +2,28 @@
 #include "../runtime/src/vk_ab.c"
 #include <assert.h>
 #include <math.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 volatile uint64_t bg3_played_from;
 uint32_t bg3_chip_us(uint32_t *n) { (void)n; return bg3_ab_side() ? 20000 : 10000; }
+// With BG3_AB_SWAP=1 every turn is the other one, from the first on.
+static void swapped(void) {
+    setenv("BG3_AB", "fences:3", 1), setenv("BG3_AB_SWAP", "1", 1);
+    bg3_played_from = 100;
+    char order[9] = "";
+    unsigned long long world = 200;
+    for (int t = 0; t < 8; t++) {
+        order[t] = bg3_ab_off("fences") ? 'f' : 'n';
+        for (int i = 0; i < 100; i++) bg3_ab_frame(30, ++world);
+    }
+    assert(!strcmp(order, "fnnffnnf") && g_side[0].turns == 4 && g_side[1].turns == 4);
+    _exit(0);
+}
 int main(void) {
+    int how;
+    if (!fork()) swapped();
+    assert(wait(&how) > 0 && !how);
     setenv("BG3_AB", "fences+merge:3", 1);
     assert(!bg3_ab_off("fences"));
     for (int i = 0; i < 500; i++) bg3_ab_frame(900, 100); // loading

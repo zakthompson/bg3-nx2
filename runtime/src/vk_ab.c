@@ -3,6 +3,10 @@
 // BG3_SHOW_FPS=1). Without BG3_AB it logs those of all frames. Two starts of the game are never quite alike, and what somebody
 // saw in the first is hard to compare with the second. The turns are on, off, off, on, so that what changes slowly weighs the
 // same for both.
+//
+// That isn't enough when a test walks the same way each time: the same turns then meet the same places in every run, and one side came out
+// 5 points better at frames over 35 ms with nothing compared (logs 220 to 231). BG3_AB_SWAP=1 makes every turn the other one. A result
+// counts only from as many runs with it as without.
 #include "vk_ab.h"
 #include <stdint.h>
 //
@@ -21,6 +25,7 @@ static Side g_side[2];
 static char g_names[200];
 static double g_turn_ms;
 static uint32_t g_many, g_many_off; // how many are measured at once, and a bit for each that is off now
+static int g_swap; // every turn the other way round
 static int g_off, g_on = -1, g_only; // g_only: nothing to compare, only to count
 
 static int on(void) {
@@ -33,6 +38,11 @@ static int on(void) {
         for (char *c = g_names; *c; c++) if (*c == '/') *c = '+', g_many += g_many ? 1 : 2;
         if (g_many > 16) g_many = 0, g_only = 1;
     } else snprintf(g_names, sizeof g_names, "+frames+"), g_turn_ms = 10000, g_only = 1;
+    const char *w = getenv("BG3_AB_SWAP");
+    g_swap = w && atoi(w) == 1 && !g_only;
+    if (g_swap && g_many) __atomic_store_n(&g_many_off, (1u << g_many) - 1, __ATOMIC_RELAXED);
+    else if (g_swap) __atomic_store_n(&g_off, 1, __ATOMIC_RELAXED);
+    if (g_swap) fprintf(stderr, "[ab] the turns the other way round\n");
     __atomic_store_n(&g_on, v = g_turn_ms > 0, __ATOMIC_RELEASE);
     return v;
 }
@@ -87,14 +97,14 @@ void bg3_ab_frame(double ms, unsigned long long world) {
         static uint32_t chance = 0x9e3779b9;
         fprintf(stderr, "[many] %d off %x: %u frames, %.1f ms, %u over 35 ms;%s\n", turns, g_many_off, many_n, many_sum, many_over, g_names);
         chance ^= chance << 13, chance ^= chance >> 17, chance ^= chance << 5;
-        const uint32_t all = (1u << g_many) - 1, next = turns++ % 2 ? chance >> 7 & all : ~g_many_off & all;
+        const uint32_t all = (1u << g_many) - 1, next = turns++ % 2 ? (chance >> 7 ^ (g_swap ? all : 0)) & all : ~g_many_off & all;
         __atomic_store_n(&g_many_off, next, __ATOMIC_RELAXED);
         turn = settled = many_sum = 0, many_n = many_over = 0;
         return;
     }
     if (g_many || turn < g_turn_ms) return;
     g_side[g_off].turns++, turn = 0;
-    const int now = (++turns + 1) / 2 % 2; // 0 1 1 0 0 1 1 0 …
+    const int now = (++turns + 1) / 2 % 2 ^ g_swap; // 0 1 1 0 0 1 1 0 …
     if (g_only) {
         if (turns % 2 == 0) tell();
         return;
