@@ -789,3 +789,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   waiting for the clothes' solver** (`1424830b0`): 2.2 to 2.6 ms per frame there, 1.9 and 2.2 on average over the battle, nearly all waiting. The next largest is `SoundOcclusionSystem` with 0.1. The graphics chip takes 0.9 and 2.9 ms longer.
   Logs 274 (`BG3_CLOTH_RATE=0:30`, upper bound) and 275 (`0:2,8:4,15:10`) follow.
 - **More pictures in reserve wouldn't help here** (calculated from `[step]` of logs 265, 266, 269 and 272, turns being played): with one, as now, 4.7 to 6.0% late, measured 4.1 to 5.5; with two 4.3 to 5.5, with three 3.9 to 5.2.
+- **Logs 274 and 275:** both ended regularly. Clothes almost still (`0:30`, only to measure): 4.9% late pictures instead of 7.1 to 8.0 (265, 266, 269, 272), waiting for the clothes 1.0 ms per frame instead of 1.9 to 2.2. Clothes less often (`0:2,8:4,15:10`): 8.0%, 2.1 ms, so nothing, though 3.2 instead of
+  3.5 to 4.1 pieces moved per frame.
+- **Why: GameThread waits for the longest piece, and resting makes pieces longer.** In log 272 4.2 pieces move per frame, each a job (`1473ff350`), queued for 0.02 ms, 0.94 ms long on average, the longest of a frame 1.91. Half of it is NvCloth's simulation, which makes time x frequency steps.
+  Counted on the Mac in the end battle, held at 30 (`BG3_CLOTH_STEPS=1000`): 1 step per 60th of a second, so 2 for a piece that moves in every frame, 4 for one that moves in every second, 8 in every fourth.
+- **`BG3_CLOTH_STEPS=<n>`** (`cloth_steps.c`, new, off): no more than n steps at a time, longer ones. Logs 276 (2, in turns), 277 (swapped) and 278 (1, in turns).
