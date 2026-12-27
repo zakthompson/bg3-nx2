@@ -23,6 +23,9 @@
 //                    G: only GameThread, A: may use anything, the places in this list of those before it that use the same components, and
 //                    how often GameThread ran it
 //
+// With BG3_SYSTEMS_SLOW=<ms> also a line for each frame whose update takes longer, at most 40 per report: its parts and the largest pieces of its own longest way.
+// The averages hide such frames.
+//
 // "Waits": time in a system that went into the game's function that waits for a group of jobs and helps meanwhile. Systems that
 // ran in it as well don't count, other jobs do.
 //
@@ -282,6 +285,30 @@ static double declared(uint32_t ran) { // the longest way if only what they decl
     }
     return longest;
 }
+static const char *name(int k) {
+    static char text[80];
+    const Node *n = &g_nodes[k];
+    if (g_names && n->index < NAMES && *g_names[n->index]) snprintf(text, sizeof text, "%s", g_names[n->index]);
+    else snprintf(text, sizeof text, "%llx", (unsigned long long)n->run);
+    return text;
+}
+enum { MOST = 5 };
+typedef struct { int node, mine; double way, ready, waits; } Piece; // way: from when it was ready to when the next was; ready: how much of that no thread had taken it
+static double g_slow; // BG3_SYSTEMS_SLOW
+static uint32_t g_slow_told;
+static Piece g_most[MOST]; // of the frame looked at, if it is slow
+static void keep(Piece *most, Piece p) { // the largest first
+    for (int i = 0; i < MOST; i++) if (p.way > most[i].way) { const Piece was = most[i]; most[i] = p, p = was; }
+}
+static void tell_slow(const Frame *f, uint64_t last, const Piece *most) {
+    char text[600] = "";
+    int n = 0;
+    for (int i = 0; i < MOST && most[i].way > 0; i++)
+        n += snprintf(text + n, sizeof text - (size_t)n, "; %s%s %.1f (ready for %.1f, waits %.1f)", name(most[i].node), most[i].mine ? " on GameThread" : "", most[i].way, most[i].ready, most[i].waits);
+    g_slow_told++;
+    fprintf(stderr, "[systems] slow: part %.1f, update %.1f, to the last system %.1f, changes %.1f; GameThread: its own %.1f, others %.1f, jobs %.1f%s\n", ms(f->main, f->main_end), ms(f->update, f->update_end),
+            ms(f->update, last), f->changes / 1e6, f->ring / 1e6, f->others / 1e6, f->jobs / 1e6, text);
+}
 static void look(const Frame *f) {
     if (g_graph.world != f->world || !g_graph.n) return;
     memset(g_runs, 0, g_graph.n * sizeof *g_runs);
@@ -331,12 +358,16 @@ static void look(const Frame *f) {
         }
     }
     uint64_t until = last; // the pieces on the way: each to where the next was ready
+    const int is_slow = g_slow > 0 && ms(f->update, f->update_end) > g_slow && g_slow_told < 40;
+    if (is_slow) memset(g_most, 0, sizeof g_most);
     for (int guard = 0; at >= 0 && guard < NODES; guard++) {
         const Run *r = &g_runs[at];
+        if (is_slow) keep(g_most, (Piece){.node = at, .way = ms(r->ready, until), .ready = ms(r->ready, r->begin), .waits = r->waits / 1e6, .mine = r->thread == mine});
         Sum *s = &g_sums[at];
         s->on_way++, s->way += ms(r->ready, until), s->way_work += ms(r->begin, until), until = r->ready;
         at = (int)r->after - 1;
     }
+    if (is_slow) tell_slow(f, last, g_most);
     if (g_frames++ % 8 == 0) g_all.declared += declared(ran), g_declared++;
     g_all.main += ms(f->main, f->main_end), g_all.update += ms(f->update, f->update_end), g_all.systems += ms(f->update, last);
     g_all.rest += ms(last, f->update_end) - f->changes / 1e6, g_all.changes += f->changes / 1e6;
@@ -346,13 +377,6 @@ static void look(const Frame *f) {
     g_all.nothing += ms(f->update, last) > busy ? ms(f->update, last) - busy : 0;
     g_all.work += work, g_all.own += own, g_all.longest += longest, g_all.foreign += foreign;
     for (uint32_t t = 0; t < THREADS; t++) g_by[t] += by[t];
-}
-static const char *name(int k) {
-    static char text[80];
-    const Node *n = &g_nodes[k];
-    if (g_names && n->index < NAMES && *g_names[n->index]) snprintf(text, sizeof text, "%s", g_names[n->index]);
-    else snprintf(text, sizeof text, "%llx", (unsigned long long)n->run);
-    return text;
 }
 static double wait_of(const Sum *s) { return s->wait; }
 static double work_of(const Sum *s) { return s->work; }
@@ -411,7 +435,7 @@ static void tell_order(void) {
     }
 }
 static void forget(void) {
-    memset(g_sums, 0, NODES * sizeof *g_sums), memset(&g_all, 0, sizeof g_all), memset(g_by, 0, sizeof g_by), g_frames = g_declared = g_unknown = g_cut = 0;
+    memset(g_sums, 0, NODES * sizeof *g_sums), memset(&g_all, 0, sizeof g_all), memset(g_by, 0, sizeof g_by), g_frames = g_declared = g_unknown = g_cut = g_slow_told = 0;
 }
 static uint32_t checks(void) {
     uint32_t n = 0;
@@ -468,6 +492,8 @@ int bg3_systems_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t 
         fprintf(stderr, "[systems] doesn't go with BG3_TURNS; nothing is measured\n");
         return 0;
     }
+    const char *slow = getenv("BG3_SYSTEMS_SLOW");
+    g_slow = slow ? atof(slow) : 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     uint64_t at[PLACES], from[BRANCHES];
     uint32_t found = 0;

@@ -144,7 +144,7 @@ int main(void) {
 #define CODE() bg3_systems_code(meta, (uint32_t)fns, code, SIZE, (uint64_t)(uintptr_t)runs_at)
     assert(!CODE() && !memcmp(before, code, SIZE)); // nobody asked for it
     bg3_systems_frame();
-    setenv("BG3_SYSTEMS", "1", 1), setenv("BG3_TURNS", "1", 1);
+    setenv("BG3_SYSTEMS", "1", 1), setenv("BG3_TURNS", "1", 1), setenv("BG3_SYSTEMS_SLOW", "40", 1);
     assert(!CODE() && !memcmp(before, code, SIZE));
     unsetenv("BG3_TURNS");
     for (int k = 0; k < PLACES + BRANCHES; k++) { // something else is there
@@ -205,6 +205,9 @@ int main(void) {
     assert(near(g_all.ring / 2, 30) && near(g_all.server / 2, 5) && near(g_all.jobs / 2, 3) && near(g_all.others / 2, 2) && near(g_all.changes / 2, 4) && near(g_all.before / 2, 2));
     assert(near(g_all.systems / 2, 52) && near(g_all.nothing / 2, 12) && near(g_all.work / 2, 62) && near(g_all.own / 2, 30) && near(g_all.foreign / 2, 5) && near(g_all.longest / 2, 51));
     assert(g_declared == 1 && near(g_all.declared, 31));
+    // Both frames were slow. The largest piece of the way comes first, and the three are the whole.
+    assert(g_slow_told == 2 && g_most[0].node == place_of((const uint8_t *)&g_node[1], 0) && g_most[0].way >= g_most[1].way && g_most[1].way >= g_most[2].way && g_most[2].way > 0 && g_most[3].way == 0);
+    assert(near(g_most[0].way + g_most[1].way + g_most[2].way, 52));
 #define AFTER_IT(a, b) (int)(g_after[place_of((const uint8_t *)&g_node[a], 0)][place_of((const uint8_t *)&g_node[b], 0) / 64] >> place_of((const uint8_t *)&g_node[b], 0) % 64 & 1)
     for (int a = 0; a < 5; a++) for (int b = 0; b < 5; b++) assert(AFTER_IT(a, b) == ((a == 1 && b == 4) || (a == 4 && b == 1) || (a == 0 && b == 2) || (a == 2 && b == 0)));
     g_nodes[place_of((const uint8_t *)&g_node[3], 0)].alone = 1, compare_uses();
