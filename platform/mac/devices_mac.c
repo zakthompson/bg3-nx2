@@ -2,12 +2,14 @@
 //
 // BG3_PAD_FILE: each line added to it is a tap of that button ("a", "start", "down"), or holds an axis for half a
 // second ("lx+", "ry-"). A number behind it says for how many milliseconds: "y 2000". "ly- keep" holds it
-// during the next line as well. tools/pad.sh adds them.
+// during the next line as well. "film" films what comes next (vk_shot.c). tools/pad.sh adds them.
 #include "../os/devices.h"
 #include "../os/os.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+void bg3_shot_film(void); // vk_shot.c
 
 void plat_poll(void) {
     static const char *const button[] = {"a", "b", "x", "y", "back", "guide", "start", "l3", "r3", "l", "r", "up", "down", "left", "right"};
@@ -35,6 +37,10 @@ void plat_poll(void) {
     char line[32];
     if (!fgets(line, sizeof line, f)) return;
     line[strcspn(line, "\r\n")] = 0;
+    if (!strcmp(line, "film")) {
+        bg3_shot_film();
+        return;
+    }
     char *hold = strchr(line, ' ');
     if (hold) *hold++ = 0;
     uint64_t ms = hold ? strtoull(hold, NULL, 10) : 0;

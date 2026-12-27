@@ -3,6 +3,7 @@
 //
 // bg3_shot_film() films the next four seconds, to see how something moves: 40 pictures of half the size, side by side in one
 // file, film-N.bmp. They stay in memory until the last one, because the console's card is too slow for them. pad.c calls it.
+// BG3_FILM_MS sets the time from one to the next instead of 100; with 1 it is every picture, as far as the copying keeps up.
 #include "vk_queue.h"
 #include "vk_slow.h"
 #include "../../platform/os/vulkan.h"
@@ -176,13 +177,19 @@ static void save(void *unused) {
     __atomic_store_n(&g_writing, 0, __ATOMIC_RELEASE);
 }
 
+static uint64_t film_ns(void) {
+    static uint64_t ns;
+    const char *e = ns ? NULL : getenv("BG3_FILM_MS");
+    if (!ns) ns = (e && atoi(e) > 0 ? (uint64_t)atoi(e) : 100) * 1000000;
+    return ns;
+}
 const VkSemaphore *bg3_shot_present(VkQueue queue, const VkPresentInfoKHR *pi) {
     uint64_t now = os_monotonic_ns();
     int filming = (int)__atomic_load_n(&film.wanted, __ATOMIC_ACQUIRE);
-    if (filming && g.next > now + 100000000) g.next = now; // it was the time of the next single picture
+    if (filming && g.next > now + film_ns()) g.next = now; // it was the time of the next single picture
     if (!every_ns() || now < g.next || __atomic_load_n(&g_writing, __ATOMIC_ACQUIRE) || !pi || pi->swapchainCount != 1 || !g.sc || pi->pSwapchains[0] != g.sc || pi->waitSemaphoreCount > 8 ||
         pi->pImageIndices[0] >= g.images_n) return NULL;
-    g.next = now + (filming ? 100000000 : every_ns());
+    g.next = now + (filming ? film_ns() : every_ns());
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     if (g.begin(g.cb, &bi)) return NULL;
     VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
