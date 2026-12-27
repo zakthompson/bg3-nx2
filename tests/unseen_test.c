@@ -58,6 +58,33 @@ int main(void) {
     for (int i = 0; i < 100; i++, g_frame++) left += draw(E, 0, 0, 0);
     assert(left == 1 && g_refused == 1);
     g_can = 1;
+    // Two of the sun's maps and the picture: each has its own answer for the same thing, and where the camera is doesn't matter to the sun. There
+    // only the box is asked about, now and then while the thing is drawn, and in every frame while it isn't.
+    const uint64_t F = 7ull << 40, in_one = bg3_unseen_in_map(F, 0x1000), in_two = bg3_unseen_in_map(F, 0x2000);
+    assert(in_one != in_two && in_one != F && in_one == bg3_unseen_in_map(F, 0x1000) && !bg3_unseen_in_map(0, 0x1000));
+    const Placement around = at_place(0, -1, 0);
+    int out[3] = {0}, asked[3] = {0}, last_out = 0;
+    for (int i = 0; i < 60; i++, g_frame++) {
+        const uint64_t w[3] = {in_one, in_two, F};
+        const int pass[3] = {UNSEEN_SUN, UNSEEN_SUN, UNSEEN_PICTURE};
+        for (int k = 0; k < 3; k++) {
+            uint32_t n;
+            const int does = bg3_unseen_skip(pass[k], w[k], &around, 1, 10, &n);
+            assert(n && g_thing[n - 1].sun == (k < 2));
+            if (does & UNSEEN_WANTS_BOX) bg3_unseen_box(n, w[k], &BOX);
+            if (does & UNSEEN_ASK_BOX) {
+                bg3_unseen_instead((VkCommandBuffer)8, n, w[k], &around, 1);
+                bg3_unseen_pass_end((VkCommandBuffer)8, VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
+                assert(k < 2 && fabsf(g_last.high[1] - (2 + LARGER_IN_SUN)) < .01f);
+                answer(n, g_life, 1, (does & UNSEEN_SKIP) != 0, g_frame, k == 1 || i == 50), asked[k]++;
+            } else answer(n, g_life, 0, 0, g_frame, k == 2 ? 0 : 1); // what the thing itself says doesn't matter to the sun
+            out[k] += does & UNSEEN_SKIP;
+            if (!k) assert(i != 51 || !(does & UNSEEN_SKIP)), last_out = does & UNSEEN_SKIP;
+        }
+        g_asks[g_frame % FRAMES] = 0;
+    }
+    assert(out[0] > 40 && out[0] <= 58 && last_out + (out[0] < 58) && !out[1] && !out[2]);
+    assert(asked[1] >= 6 && asked[1] <= 8 && !asked[2] && g_sun_back == 1 && g_left_out[UNSEEN_SUN] == 10u * (uint32_t)out[0]);
     // The camera is in the box
     uint32_t t;
     const Placement here = at_place(0, -1, 0);
@@ -73,14 +100,14 @@ int main(void) {
     const ModelBox longer = {{0, 0, 0}, {3, 1, 1}, 1, {{0, 0, 0, 255, 255, 255}}};
     const Placement two[2] = {{{{0, 0, 2, 10}, {0, 2, 0, 0}, {-2, 0, 0, 0}}}, {{{1, 0, 0, -5}, {0, 1, 0, 40}, {0, 0, 1, 0}}}};
     PlacedBox made[EACH];
-    assert(place_boxes(&longer, two, 2, made) == 2);
+    assert(place_boxes(&longer, two, 2, LARGER, made) == 2);
     const Bounds b = bounds_of(made), c = bounds_of(made + 1);
     assert(fabsf(b.low[0] - (10 - LARGER)) < .01f && fabsf(b.high[0] - (12 + LARGER)) < .01f && fabsf(b.low[2] - (-6 - LARGER)) < .01f && fabsf(b.high[2] - LARGER) < .01f);
     assert(c.low[0] < -4.99f - LARGER && c.high[1] > 40.99f + LARGER);
     Placement many[UNSEEN_INSTANCES + 1]; // too many for their parts: one box each, and then being in that is close enough
     for (int i = 0; i <= UNSEEN_INSTANCES; i++) many[i] = at_place(-6, -6, 0);
-    assert(place_boxes(&corner, many, UNSEEN_INSTANCES, made) == EACH && !close_to_camera(&corner, many, UNSEEN_INSTANCES));
-    assert(place_boxes(&corner, many, UNSEEN_INSTANCES + 1, made) == UNSEEN_INSTANCES + 1 && close_to_camera(&corner, many, UNSEEN_INSTANCES + 1));
+    assert(place_boxes(&corner, many, UNSEEN_INSTANCES, LARGER, made) == EACH && !close_to_camera(&corner, many, UNSEEN_INSTANCES));
+    assert(place_boxes(&corner, many, UNSEEN_INSTANCES + 1, LARGER, made) == UNSEEN_INSTANCES + 1 && close_to_camera(&corner, many, UNSEEN_INSTANCES + 1));
     assert(!bg3_unseen_skip(UNSEEN_DEPTH, 0, &here, 1, 5, &t) && !t && !bg3_unseen_on());
     // Tidied: what is met stays known, the rest goes
     forget();
@@ -92,15 +119,24 @@ int main(void) {
     // Only on where the graphics chip is the limit
     Worth w = {0};
     int on = 0;
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 24000, 31000);
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 24000, 31000, 0);
     assert(!on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 28000, 28600);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 28000, 28600, 0);
     assert(on);
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 26500, 30000); // it has become faster by it
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 26500, 30000, 0); // it has become faster by it
     assert(on);
-    for (int i = 0; i < 100; i++) on = worth_it(&w, 0, 30000), on = worth_it(&w, 20000, 3000000); // not known, and loading
+    for (int i = 0; i < 100; i++) on = worth_it(&w, 0, 30000, 0), on = worth_it(&w, 20000, 3000000, 0); // not known, and loading
     assert(on);
-    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 23000, 31000);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 23000, 31000, 0);
+    assert(!on);
+    // Held at 30 by the screen the chip never takes the whole frame, but the game waits
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 27000, 33300, 9000);
+    assert(on);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 25000, 33300, 3000);
+    assert(on);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 26000, 33300, 1000); // the threads need the time themselves
+    assert(!on);
+    for (int i = 0; i < LOOK * 2; i++) on = worth_it(&w, 9000, 33300, 20000); // the chip has nothing to do
     assert(!on);
     // Never full
     for (uint64_t i = 1; i < 3 * THINGS; i++) bg3_unseen_skip(UNSEEN_DEPTH, i << 40 | 7, &here, 1, 1, &t);

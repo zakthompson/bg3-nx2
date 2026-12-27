@@ -15,6 +15,8 @@ typedef struct {
     VkRenderPass pass;
     uint32_t subpass, colors, states, tried;
     VkSampleCountFlagBits samples;
+    VkCompareOp compare; // NEVER: that of the depth pass
+    VkBool32 clamp; // what is before or behind the map's range counts, too
     VkDynamicState state[STATES];
     int has_viewport;
     VkViewport viewport;
@@ -90,13 +92,15 @@ void bg3_box_layout(VkPipelineLayout l, const VkPipelineLayoutCreateInfo *in) {
 }
 int bg3_box_ready(void) { return g_start && __atomic_load_n(&g_compare, __ATOMIC_RELAXED) != VK_COMPARE_OP_NEVER; }
 static uint32_t place_of(uint64_t h) { return (uint32_t)((h ^ h >> 33) * 0xff51afd7ed558ccdull >> 40) % GAME; }
-void bg3_box_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in, int depth_only, int picture) {
+void bg3_box_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in, int depth_only, int asks) {
     if (!g_start || !p) return;
     const VkPipelineDepthStencilStateCreateInfo *d = in->pDepthStencilState;
     if (depth_only && d && d->depthTestEnable && d->depthWriteEnable && d->depthCompareOp != VK_COMPARE_OP_ALWAYS && d->depthCompareOp != VK_COMPARE_OP_EQUAL)
         __atomic_store_n(&g_compare, d->depthCompareOp, __ATOMIC_RELAXED);
-    if (!picture || !in->pColorBlendState) return;
-    Kind k = {.pass = in->renderPass, .subpass = in->subpass, .colors = in->pColorBlendState->attachmentCount,
+    if (!asks || (asks == 1 && !in->pColorBlendState)) return;
+    if (asks == 2 && !(d && d->depthTestEnable && d->depthWriteEnable && d->depthCompareOp != VK_COMPARE_OP_ALWAYS && d->depthCompareOp != VK_COMPARE_OP_EQUAL)) return;
+    Kind k = {.pass = in->renderPass, .subpass = in->subpass, .colors = asks == 1 ? in->pColorBlendState->attachmentCount : 0, .compare = asks == 1 ? VK_COMPARE_OP_NEVER : d->depthCompareOp,
+              .clamp = asks == 2 && in->pRasterizationState && in->pRasterizationState->depthClampEnable,
               .samples = in->pMultisampleState ? in->pMultisampleState->rasterizationSamples : VK_SAMPLE_COUNT_1_BIT};
     int viewport = 0, scissor = 0, known = in->pNext == NULL && k.colors <= 8;
     for (uint32_t i = 0; in->pDynamicState && i < in->pDynamicState->dynamicStateCount; i++) {
@@ -125,7 +129,7 @@ void bg3_box_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in, int 
     int kind = -1;
     for (int i = 0; known && i < g_kinds && kind < 0; i++) {
         const Kind *o = g_kind + i;
-        if (o->like == k.like && o->pass == k.pass && o->subpass == k.subpass && o->colors == k.colors && o->samples == k.samples && o->states == k.states &&
+        if (o->like == k.like && o->pass == k.pass && o->subpass == k.subpass && o->colors == k.colors && o->samples == k.samples && o->compare == k.compare && o->clamp == k.clamp && o->states == k.states &&
             !memcmp(o->state, k.state, sizeof k.state) && o->has_viewport == k.has_viewport && !memcmp(&o->viewport, &k.viewport, sizeof k.viewport) &&
             !memcmp(&o->scissor, &k.scissor, sizeof k.scissor)) kind = i;
     }
@@ -151,9 +155,9 @@ static void make(Kind *k) { // with the lock
     const VkPipelineVertexInputStateCreateInfo input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO, .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding, .vertexAttributeDescriptionCount = 5, .pVertexAttributeDescriptions = attribute};
     const VkPipelineInputAssemblyStateCreateInfo assembly = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
     const VkPipelineViewportStateCreateInfo viewport = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .pViewports = k->has_viewport ? &k->viewport : NULL, .scissorCount = 1, .pScissors = k->has_viewport ? &k->scissor : NULL};
-    const VkPipelineRasterizationStateCreateInfo raster = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
+    const VkPipelineRasterizationStateCreateInfo raster = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .depthClampEnable = k->clamp, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
     const VkPipelineMultisampleStateCreateInfo samples = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = k->samples};
-    const VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = VK_TRUE, .depthCompareOp = __atomic_load_n(&g_compare, __ATOMIC_RELAXED)};
+    const VkPipelineDepthStencilStateCreateInfo depth = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO, .depthTestEnable = VK_TRUE, .depthCompareOp = k->compare != VK_COMPARE_OP_NEVER ? k->compare : __atomic_load_n(&g_compare, __ATOMIC_RELAXED)};
     const VkPipelineColorBlendAttachmentState nothing[8] = {{0}}; // no color is written
     const VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = k->colors, .pAttachments = nothing};
     const VkPipelineDynamicStateCreateInfo dynamic = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = k->states, .pDynamicStates = k->state};

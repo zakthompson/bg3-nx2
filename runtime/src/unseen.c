@@ -26,13 +26,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { THINGS = 1 << 13, FRAMES = 5, ASKED = 2048, WAIT = 30, SURE = 2, WAITING = 1024 };
+enum { THINGS = 1 << 13, FRAMES = 5, ASKED = 2048, WAIT = 30, SURE = 2, SUN_LOOKS = 8, WAITING = 1024 };
+static const float LARGER_IN_SUN = .1f; // m; the sun's maps only move by whole texels, and nothing turns in them
 static const float LARGER = .6f, CLOSE = 1; // m; with 0.3 more than 200 pixels were missing in 1% of the frames, walking on the console (log 181)
 typedef struct { // what is looked at for every draw comes first, in one line of the cache
     _Alignas(64) uint64_t which;
     float place[3];
     uint32_t triangles, met, decided, wait, seen_in; // frames; wait: not left out before; seen_in: when the thing itself last had a pixel
-    uint8_t unseen, does, out, passes, boxed, back; // unseen: how often in a row, 255 at the most; back: drawn again because of its box, and not heard of since; does: UNSEEN_SKIP and so on, for this frame; out: left out, or while checking what would be
+    uint8_t unseen, does, out, passes, boxed, back, sun; // sun: in one of its maps; unseen: how often in a row, 255 at the most; back: drawn again because of its box, and not heard of since; does: UNSEEN_SKIP and so on, for this frame; out: left out, or while checking what would be
     ModelBox box;
 } Thing;
 static Thing g_thing[THINGS]; // open addressing; 0 stands for "not known" outside, so numbers are one higher there
@@ -45,6 +46,7 @@ static VkDevice g_dev;
 static VkQueryPool g_pool;
 static struct { uint32_t thing, life; uint8_t box, out; } g_asked[FRAMES][ASKED];
 static uint8_t g_read[FRAMES];
+static uint32_t g_sun_boxes, g_sun_back; // boxes of things left out of the sun's maps, and those seen
 static uint32_t g_late, g_late_pixels, g_late_most, g_back, g_boxes, g_refused; // for the log
 static struct { uint32_t right, wrong, hidden, too_large; uint64_t hidden_triangles, too_large_triangles, missing_all; uint32_t missing, frames, missed, missed_200, missed_2000, missed_most; } g_check;
 static uint32_t g_asks[FRAMES];
@@ -53,7 +55,7 @@ static PFN_vkCmdEndQuery g_end;
 static PFN_vkResetQueryPool g_reset;
 static PFN_vkGetQueryPoolResults g_results;
 static int g_off;
-static uint64_t g_left_out[4], g_drawn[4], g_untold; // triangles, by pass
+static uint64_t g_left_out[UNSEEN_PASSES], g_drawn[UNSEEN_PASSES], g_untold[UNSEEN_PASSES]; // triangles, by pass
 
 static uint64_t g_took[UNSEEN_TIMES], g_times[UNSEEN_TIMES];
 void bg3_unseen_took(int what, uint64_t since) {
@@ -86,17 +88,19 @@ static int precise(void) { // BG3_UNSEEN_COUNT=1: count the pixels, for the log.
     return on || checking();
 }
 // Whether it is worth it: the work for this is done by the threads that draw, and where the game waits for these and not for the graphics
-// chip it only costs (Act 3, log 182). So it is on while the chip's time is nearly that of the whole frame. Looked at once a second or so;
-// between the two limits it stays as it is, as it shortens the chip's time itself.
-enum { LOOK = 30, ON_FROM = 92, OFF_BELOW = 80 }; // frames, hundredths
-typedef struct { uint64_t chip, whole; uint32_t frames; int on; } Worth;
-static int worth_it(Worth *w, uint32_t chip_us, uint32_t frame_us) {
+// chip it only costs (Act 3, log 182). So it is on while the chip's time is nearly that of the whole frame. Or while the game has to wait for
+// the screen, as when it is held at 30: then the threads have time to spare, and what the chip saves goes into a larger picture (log 187).
+// Looked at once a second or so; between the limits it stays as it is, as it shortens the chip's time itself.
+enum { LOOK = 30, ON_FROM = 92, OFF_BELOW = 80, SPARE_ON = 4000, SPARE_OFF = 2000, BUSY = 50 }; // frames, hundredths; us per frame; hundredths, less isn't worth anything
+typedef struct { uint64_t chip, whole, spare; uint32_t frames; int on; } Worth;
+static int worth_it(Worth *w, uint32_t chip_us, uint32_t frame_us, uint32_t spare_us) {
     if (!chip_us || frame_us > 200000) return w->on; // not known; or loading
-    w->chip += chip_us, w->whole += frame_us;
+    w->chip += chip_us, w->whole += frame_us, w->spare += spare_us;
     if (++w->frames < LOOK) return w->on;
     const uint64_t part = w->chip * 100 / (w->whole + 1);
-    w->on = part >= ON_FROM ? 1 : part < OFF_BELOW ? 0 : w->on;
-    w->chip = w->whole = 0, w->frames = 0;
+    const uint64_t spare = part >= BUSY ? w->spare / w->frames : 0;
+    w->on = part >= ON_FROM || spare >= SPARE_ON ? 1 : part < OFF_BELOW && spare < SPARE_OFF ? 0 : w->on;
+    w->chip = w->whole = w->spare = 0, w->frames = 0;
     return w->on;
 }
 static int always(void) { // to measure it with BG3_AB=unseen, to check, or BG3_UNSEEN_ALWAYS=1
@@ -156,11 +160,11 @@ static int near_box(const PlacedBox *p) {
 // The boxes of a thing: those around its parts, or if it is there very often one around each.
 enum { EACH = 64 };
 static int parts_of(const ModelBox *b, uint32_t n) { return n * b->parts > EACH ? 0 : b->parts; }
-static uint32_t place_boxes(const ModelBox *b, const Placement *at, uint32_t n, PlacedBox *to) {
+static uint32_t place_boxes(const ModelBox *b, const Placement *at, uint32_t n, float larger, PlacedBox *to) {
     const int parts = parts_of(b, n);
     uint32_t made = 0;
     for (uint32_t m = 0; m < n; m++)
-        for (int i = parts ? 0 : -1; i < parts; i++) to[made++] = place_box(b, i, at + m, LARGER);
+        for (int i = parts ? 0 : -1; i < parts; i++) to[made++] = place_box(b, i, at + m, larger);
     return made;
 }
 // A box that the camera is in, or nearly, can't be asked about: what is behind the camera isn't drawn
@@ -185,7 +189,7 @@ int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, u
         bg3_unseen_took(UNSEEN_T_WAIT, t0);
     }
     if (!which) {
-        if (pass == UNSEEN_PICTURE) g_untold += triangles;
+        g_untold[pass] += triangles;
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
@@ -202,7 +206,7 @@ int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, u
         if (g_frame - t->met > 60) old = i;
         const float d = apart(t->place, place);
         if (!(d < 1)) continue;
-        if (g_frame - t->met <= 2) all &= t->unseen >= SURE; // one that hasn't been met for long says nothing
+        if (g_frame - t->met <= 2) all &= t->unseen >= (pass == UNSEEN_SUN ? 1 : SURE); // one that hasn't been met for long says nothing
         if (d < nearest && !(t->met == g_frame && t->passes >> pass & 1)) nearest = d, best = i; // the same pass has had this one: a twin
     }
     if (best == THINGS) {
@@ -211,7 +215,7 @@ int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, u
         else best = old;
         Thing *t = g_thing + best;
         const Thing was = *t;
-        *t = (Thing){.which = which, .met = g_frame, .boxed = was.boxed};
+        *t = (Thing){.which = which, .met = g_frame, .boxed = was.boxed, .sun = pass == UNSEEN_SUN};
         t->box = was.box;
     }
     Thing *t = g_thing + best;
@@ -222,8 +226,11 @@ int bg3_unseen_skip(int pass, uint64_t which, const Placement *at, uint32_t n, u
     if (t->decided != g_frame) { // all passes of a frame do the same
         t->decided = g_frame, t->does = 0;
         t->out = 0;
-        if (!t->boxed) t->does = t->unseen >= SURE || checking() ? UNSEEN_WANTS_BOX : 0;
-        else {
+        if (!t->boxed) t->does = t->unseen >= SURE || t->sun || checking() ? UNSEEN_WANTS_BOX : 0;
+        else if (t->sun) { // what is drawn is only asked about now and then: is it hidden by now?
+            t->out = (uint8_t)(all && t->unseen && !checking());
+            t->does = t->out ? UNSEEN_SKIP | UNSEEN_ASK_BOX : (g_frame + best) % SUN_LOOKS ? 0 : UNSEEN_ASK_BOX;
+        } else {
             const int could = all && t->unseen >= SURE && (int32_t)(g_frame - t->wait) >= 0;
             if ((could || checking()) && !close_to_camera(&t->box, at, n)) t->out = (uint8_t)could, t->does = checking() ? UNSEEN_ASK_BOX : UNSEEN_SKIP | UNSEEN_ASK_BOX;
         }
@@ -246,7 +253,7 @@ void bg3_unseen_instead(VkCommandBuffer cb, uint32_t thing, uint64_t which, cons
     if (t->which == which && t->boxed) {
         if (g_waits < WAITING && g_places + EACH <= BOXES) {
             g_waiting[g_waits].cb = cb, g_waiting[g_waits].thing = thing, g_waiting[g_waits].from = g_places;
-            g_places += g_waiting[g_waits].n = place_boxes(&t->box, at, n, g_placed + g_places);
+            g_places += g_waiting[g_waits].n = place_boxes(&t->box, at, n, t->sun ? LARGER_IN_SUN : LARGER, g_placed + g_places);
             g_waits++;
         } else t->unseen = 0; // it can't be asked about, so it is drawn from the next frame on
     }
@@ -281,6 +288,11 @@ void bg3_unseen_pass_end(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices,
 static void answer(uint32_t thing, uint32_t life, int box, int out, uint32_t frame, uint64_t pixels) { // with the lock; out: it was left out in that frame, or would have been
     if (!thing || life != g_life) return;
     Thing *t = g_thing + thing - 1;
+    if (t->sun) { // the box alone decides, looked at in the finished map: whether the thing itself had a pixel depends on what was drawn before it
+        if (out) g_sun_boxes++, g_sun_back += pixels > 0;
+        t->unseen = pixels ? 0 : 1;
+        return;
+    }
     if (box && checking()) { // the thing itself was asked about earlier in the same frame
         if (t->seen_in == frame) pixels ? g_check.right++ : g_check.wrong++;
         else if (pixels) g_check.too_large++, g_check.too_large_triangles += t->triangles;
@@ -315,7 +327,7 @@ int bg3_unseen_begin(VkCommandBuffer cb, uint32_t thing) {
 void bg3_unseen_end(VkCommandBuffer cb, int query) {
     if (query >= 0) g_end(cb, g_pool, (uint32_t)query);
 }
-void bg3_unseen_frame(void) {
+void bg3_unseen_frame(uint32_t spare_us) {
     if (!g_pool) return;
     static struct { uint64_t pixels, there; } got[ASKED];
     static uint32_t frames, on, ages, reads, changes;
@@ -358,7 +370,9 @@ void bg3_unseen_frame(void) {
     static uint64_t last;
     const uint64_t at = os_monotonic_ns();
     uint32_t counted;
-    const int off = bg3_ab_off("unseen") || !(worth_it(&worth, bg3_chip_us(&counted), (uint32_t)((at - last) / 1000)) || always());
+    const int off = bg3_ab_off("unseen") || !(worth_it(&worth, bg3_chip_us(&counted), (uint32_t)((at - last) / 1000), spare_us) || always());
+    static uint64_t spare_all;
+    spare_all += spare_us;
     last = at;
     if (off != g_off) forget(), __atomic_store_n(&g_off, off, __ATOMIC_RELAXED), changes++;
     static uint32_t tidied;
@@ -367,13 +381,15 @@ void bg3_unseen_frame(void) {
     static uint64_t told_at;
     const uint64_t now = os_monotonic_ns();
     if (++frames >= 600 || (frames >= 60 && now - told_at > 20000000000ull)) { // the Mac may need minutes for 600
-        fprintf(stderr, "[unseen] on in %u of %u frames, switched %u times\n", on, frames, changes), changes = 0;
+        fprintf(stderr, "[unseen] on in %u of %u frames, switched %u times; %.1f ms per frame to spare\n", on, frames, changes, (double)spare_all / 1000 / frames), changes = 0, spare_all = 0;
         tell_times(on ? on : 1), on = 0; // per frame with this switched on
-        const double drawn = (double)g_drawn[UNSEEN_PICTURE], out = (double)g_left_out[UNSEEN_PICTURE], all = drawn + out + (double)g_untold + 1;
+        const double drawn = (double)g_drawn[UNSEEN_PICTURE], out = (double)g_left_out[UNSEEN_PICTURE], all = drawn + out + (double)g_untold[UNSEEN_PICTURE] + 1;
         fprintf(stderr, "[unseen] left out: depth %.0f%%, picture %.0f%%, motion %.0f%% of the known triangles; picture %.0f%% of all large things (not known %.0f%%); %.1f boxes per frame, %.2f of them seen, %u refused; answers after %.1f frames; %u things\n",
                 100. * (double)g_left_out[1] / (double)(g_left_out[1] + g_drawn[1] + 1), 100. * out / (out + drawn + 1), 100. * (double)g_left_out[3] / (double)(g_left_out[3] + g_drawn[3] + 1),
-                100. * out / all, 100. * (double)g_untold / all, (double)g_boxes / frames, (double)g_back / frames, g_refused, reads ? (double)ages / reads : 0., g_things);
+                100. * out / all, 100. * (double)g_untold[UNSEEN_PICTURE] / all, (double)g_boxes / frames, (double)g_back / frames, g_refused, reads ? (double)ages / reads : 0., g_things);
         fprintf(stderr, "[unseen] came back with something to see: %u in %u frames, with %.0f pixels on average and %u at the most in the first picture\n", g_late, frames, g_late ? (double)g_late_pixels / g_late : 0., g_late_most);
+        const double sun = (double)(g_left_out[UNSEEN_SUN] + g_drawn[UNSEEN_SUN] + g_untold[UNSEEN_SUN]);
+        if (sun > 0) fprintf(stderr, "[unseen] the sun's maps: %.0f large triangles per frame, %.0f%% left out, %.0f%% not known; %.1f boxes of such per frame, %.2f of them seen\n", sun / frames, 100 * (double)g_left_out[UNSEEN_SUN] / sun, 100 * (double)g_untold[UNSEEN_SUN] / sun, (double)g_sun_boxes / frames, (double)g_sun_back / frames);
         const double hidden = (double)(g_check.hidden_triangles + g_check.too_large_triangles);
         if (checking()) fprintf(stderr, "[unseen] check: of %u things with a pixel the boxes had none %u times; of %u without one they had some %u times, with %.0f%% of their triangles\n", g_check.right + g_check.wrong,
                                 g_check.wrong, g_check.hidden + g_check.too_large, g_check.too_large, hidden ? 100 * (double)g_check.too_large_triangles / hidden : 0.);
@@ -381,8 +397,8 @@ void bg3_unseen_frame(void) {
                                 g_check.missed, g_check.frames, g_check.missed_200, g_check.missed_2000, g_check.missed_most, g_check.frames ? (double)g_check.missing_all / g_check.frames : 0.);
         memset(&g_check, 0, sizeof g_check);
         frames = 0, told_at = now;
-        g_late = g_late_pixels = g_late_most = g_boxes = g_back = g_refused = ages = reads = 0, g_untold = 0;
-        memset(g_left_out, 0, sizeof g_left_out), memset(g_drawn, 0, sizeof g_drawn);
+        g_late = g_late_pixels = g_late_most = g_boxes = g_back = g_refused = ages = reads = g_sun_boxes = g_sun_back = 0;
+        memset(g_left_out, 0, sizeof g_left_out), memset(g_drawn, 0, sizeof g_drawn), memset(g_untold, 0, sizeof g_untold);
     }
     pthread_mutex_unlock(&g_lock);
 }

@@ -561,6 +561,7 @@ typedef struct ProfCBInfo {
     uint8_t skip_draws;
     uint8_t in_zpre_rp;
     uint8_t unseen; /* which of the passes of unseen.c this is */
+    uint64_t unseen_map; /* and which of the sun's maps */
     uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
     uint8_t skip_gpipe;
     uint8_t is_vt_cpipe;
@@ -2906,14 +2907,15 @@ static void vk_pipeline_made(VkPipeline p, const VkGraphicsPipelineCreateInfo *i
     bg3_vk_index_pipeline(p, in);
     if (!bg3_unseen_wanted()) return;
     ProfRPInfo r;
-    if (!prof_lookup_rp((uint64_t)(uintptr_t)in->renderPass, &r) || r.depth_idx >= r.att_cnt || !is_main_depth(r.fmts[r.depth_idx])) return;
-    bg3_box_pipeline(p, in, r.att_cnt == 1, r.att_cnt == 6);
+    if (!prof_lookup_rp((uint64_t)(uintptr_t)in->renderPass, &r) || r.depth_idx >= r.att_cnt) return;
+    if (is_main_depth(r.fmts[r.depth_idx])) bg3_box_pipeline(p, in, r.att_cnt == 1, r.att_cnt == 6);
+    else if (r.att_cnt == 1 && r.fmts[0] == VK_FORMAT_D16_UNORM) bg3_box_pipeline(p, in, 0, 2);
 }
-/* The G-buffer pass is about to end: now the boxes around what was left out of it. */
+/* The G-buffer pass or a shadow map of the sun is about to end: now the boxes around what was left out of it. */
 static inline void vk_unseen_pass_end(VkCommandBuffer cb) {
     if (__builtin_expect(!bg3_unseen_wanted(), 1)) return;
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-    if (cbi && cbi->unseen == UNSEEN_PICTURE && bg3_unseen_on())
+    if (cbi && bg3_unseen_asks(cbi->unseen) && bg3_unseen_on())
         bg3_unseen_pass_end(cb, cbi->game_pipe, (VkBuffer)cbi->index.vertices[0].buffer, cbi->index.vertices[0].at);
 }
 static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
@@ -3097,6 +3099,11 @@ static int vk_test_passes(void) {
     if (on < 0) { const char *e = getenv("BG3_AB"); on = e && (strstr(e, "effects") || strstr(e, "lamps") || strstr(e, "sun")); }
     return on;
 }
+static int vk_unseen_sun(void) { /* BG3_UNSEEN_SUN=1: also leave out of the sun's shadow maps what is behind other things there; BG3_AB=behind:<s> */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BG3_UNSEEN_SUN"); on = bg3_unseen_wanted() && e && atoi(e) > 0; }
+    return on;
+}
 static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
                                      VkRenderPassBeginInfo *bi_mod, const VkRenderPassBeginInfo **bi_use,
                                      ProfCBInfo *cbi, int has_rp, const ProfRPInfo *rpi,
@@ -3119,6 +3126,9 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (cbi && bg3_unseen_wanted() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
         cbi->unseen = att_cnt == 1 ? UNSEEN_DEPTH : att_cnt == 6 ? UNSEEN_PICTURE : att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT ? UNSEEN_MOVED : 0;
+    /* The sun's two maps. Larger ones hold several lights, each with a camera of its own. */
+    if (cbi && vk_unseen_sun() && att_cnt == 1 && w == h && w == 1024 && f0 == VK_FORMAT_D16_UNORM && !bg3_ab_off("behind"))
+        cbi->unseen = UNSEEN_SUN, cbi->unseen_map = (uint64_t)(uintptr_t)bi->framebuffer;
     if (cbi && bg3_visible_wanted()) cbi->seen = bg3_visible_wanted() == 2 ? att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM : att_cnt == 6 && w > h && is_main_depth(df);
     if (cbi && __builtin_expect(vk_test_passes(), 0)) {
         const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
@@ -3720,11 +3730,12 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         Placement at[UNSEEN_INSTANCES];
         ModelBox box;
         const uint64_t t0 = bg3_unseen_ticks();
-        const uint64_t which = insc <= UNSEEN_INSTANCES ? bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, UNSEEN_INSTANCES) : 0;
+        uint64_t which = insc <= UNSEEN_INSTANCES ? bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, UNSEEN_INSTANCES) : 0;
+        if (cbi->unseen == UNSEEN_SUN) which = bg3_unseen_in_map(which, cbi->unseen_map);
         bg3_unseen_took(UNSEEN_T_WHICH, t0);
         const uint64_t t1 = bg3_unseen_ticks();
         const int does = bg3_unseen_skip(cbi->unseen, which, at, insc, ic / 3 * insc, &thing);
-        if (cbi->unseen == UNSEEN_PICTURE) {
+        if (bg3_unseen_asks(cbi->unseen)) {
             if (does & UNSEEN_ASK_BOX) bg3_unseen_instead(cb, thing, which, at, insc);
             if (does & UNSEEN_WANTS_BOX && bg3_vk_index_box(&cbi->index, fi, ic, vo, &box)) bg3_unseen_box(thing, which, &box);
         }
@@ -5024,7 +5035,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
     bg3_shown_present();
     bg3_chip_frame();
-    bg3_visible_frame(), bg3_unseen_frame();
+    static uint64_t spare_ns; /* that the game waited for the screen in the frame before: for a free picture, to hand one over, and asleep */
+    bg3_visible_frame(), bg3_unseen_frame((uint32_t)(spare_ns / 1000));
 #endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
@@ -5089,6 +5101,11 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
 
     t_end_before = t_end;
+#ifndef __ANDROID__
+    static uint64_t acquired;
+    const uint64_t acquiring = __atomic_load_n(&g_vk_acq_acc_ns, __ATOMIC_RELAXED); /* set to 0 now and then */
+    spare_ns = (acquiring < acquired ? acquiring : acquiring - acquired) + (t_end - t_pre), acquired = acquiring;
+#endif
     bg3_frames_presented = ++frames;
     if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);

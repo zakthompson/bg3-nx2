@@ -852,16 +852,18 @@ static uint32_t g_boxes_asked, g_boxes_done, g_boxes_known;
 static pthread_mutex_t g_box_lock = PTHREAD_MUTEX_INITIALIZER; // taken inside g_lock or alone, never the other way round
 static void box_worker(void *unused);
 int bg3_vk_index_box(const IndexState *s, uint32_t first, uint32_t count, int32_t vertex, ModelBox *box) {
-    if (!s->of || !(s->pipeline & BOXED) || s->pipeline & POSITIONS || !count) return 0;
+    const int shadow = (s->pipeline & POSITIONS) != 0; // one of a shadow map, which says it in its own way
+    if (!s->of || !(shadow || s->pipeline & BOXED) || !count) return 0;
     static int started;
     if (!__atomic_exchange_n(&started, 1, __ATOMIC_RELAXED) && os_thread_start(box_worker, NULL, 0x10000)) fprintf(stderr, "[index] no boxes around models\n");
-    const uint32_t binding = corner_binding_of(s->pipeline);
+    const uint32_t binding = shadow ? binding_of(s->pipeline) : corner_binding_of(s->pipeline), stride = shadow ? stride_of(s->pipeline) : corner_stride_of(s->pipeline),
+                   offset = shadow ? offset_of(s->pipeline) : corner_offset_of(s->pipeline);
     int known = 0;
     pthread_mutex_lock(&g_lock);
     const Indices *v = find(s->vertices[binding].buffer);
     if (v) {
-        const BoxJob j = {.first = first, .count = count, .serial = s->of->serial, .vertex_serial = v->serial, .stride = corner_stride_of(s->pipeline), .vertex = vertex, .bytes = s->bytes,
-                          .indices = s->of->buffer, .vertices = v->buffer, .at = s->vertices[binding].at + corner_offset_of(s->pipeline)};
+        const BoxJob j = {.first = first, .count = count, .serial = s->of->serial, .vertex_serial = v->serial, .stride = stride, .vertex = vertex, .bytes = s->bytes,
+                          .indices = s->of->buffer, .vertices = v->buffer, .at = s->vertices[binding].at + offset};
         uint64_t h = 1469598103934665603ull;
         const uint64_t part[] = {j.first, j.count, j.serial, j.vertex_serial, j.stride, (uint32_t)j.vertex, j.at};
         for (unsigned i = 0; i < sizeof part / sizeof *part; i++) h = (h ^ part[i]) * 0x9e3779b97f4a7c15ull, h ^= h >> 31;
