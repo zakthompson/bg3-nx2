@@ -1,6 +1,7 @@
 // Which of the things that the G-buffer pass draws can be seen at all. The depth pass before it has drawn the same things, so there a thing
 // that is behind others, or outside the picture, leaves no pixel. Two frames in 30, one after the other, get an occlusion query around each draw;
 // they are read some frames later. The second tells what would go wrong if things not seen in the first were left out. Only for measuring: BG3_VISIBLE_LOG=1.
+// BG3_VISIBLE_LOG=2 looks at the sun's shadow maps instead. No depth pass comes before those, so what is drawn before the thing that hides it counts as seen.
 #include "visible.h"
 #include <math.h>
 #include <stdio.h>
@@ -19,7 +20,7 @@ static PFN_vkGetQueryPoolResults g_results;
 
 int bg3_visible_wanted(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("BG3_VISIBLE_LOG"); on = e && atoi(e) > 0; }
+    if (on < 0) { const char *e = getenv("BG3_VISIBLE_LOG"); on = e ? atoi(e) : 0; if (on < 0 || on > 2) on = 0; }
     return on;
 }
 static int by_which(const void *a, const void *b) {

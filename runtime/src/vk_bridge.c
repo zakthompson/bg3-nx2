@@ -3090,11 +3090,11 @@ static int32_t vk_opt_CmdBindPipeline_tramp(SeCpu *c) {
     return sysv_ret_void(c);
 }
 
-/* To measure what they cost, never for playing: BG3_AB=effects:<s> leaves out what is see-through (fire, smoke), and BG3_AB=lamps:<s>
- * what the lamps' shadow maps show. */
+/* To measure what they cost, never for playing: BG3_AB=effects:<s> leaves out what is see-through (fire, smoke), BG3_AB=lamps:<s>
+ * what the lamps' shadow maps show, and BG3_AB=sun:<s> what the sun's show: then its light goes through walls. */
 static int vk_test_passes(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("BG3_AB"); on = e && (strstr(e, "effects") || strstr(e, "lamps")); }
+    if (on < 0) { const char *e = getenv("BG3_AB"); on = e && (strstr(e, "effects") || strstr(e, "lamps") || strstr(e, "sun")); }
     return on;
 }
 static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBeginInfo *bi,
@@ -3119,11 +3119,12 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (cbi && bg3_unseen_wanted() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
         cbi->unseen = att_cnt == 1 ? UNSEEN_DEPTH : att_cnt == 6 ? UNSEEN_PICTURE : att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT ? UNSEEN_MOVED : 0;
-    if (cbi && bg3_visible_wanted()) cbi->seen = att_cnt == 6 && w > h && is_main_depth(df);
+    if (cbi && bg3_visible_wanted()) cbi->seen = bg3_visible_wanted() == 2 ? att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM : att_cnt == 6 && w > h && is_main_depth(df);
     if (cbi && __builtin_expect(vk_test_passes(), 0)) {
         const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
         const int lamp = att_cnt == 1 && w == h && w <= 512 && f0 == VK_FORMAT_D32_SFLOAT;
-        if ((see_through && bg3_ab_off("effects")) || (lamp && bg3_ab_off("lamps"))) {
+        const int sun = att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM;
+        if ((see_through && bg3_ab_off("effects")) || (lamp && bg3_ab_off("lamps")) || (sun && bg3_ab_off("sun"))) {
             cbi->skip_draws = 1;
             return;
         }
