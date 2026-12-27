@@ -44,6 +44,7 @@
 #include "vk_queue.h"
 #include "vk_far_shadow.h"
 #include "vk_fsr.h"
+#include "depth_pass.h"
 #include "profile.h"
 #include "game_set.h"
 #include "lua_lazy.h"
@@ -565,6 +566,7 @@ typedef struct ProfCBInfo {
     uint64_t unseen_map; /* and which of the sun's maps */
     uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
     uint8_t skip_gpipe;
+    uint8_t depth_kind, both_passes; /* of the pipeline (depth_pass.c); this is the pass that draws depth only, or the one after it */
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
     VkPipeline game_pipe; /* the graphics pipeline that the game bound last, if unseen.c is on */
@@ -1489,7 +1491,8 @@ static inline int vk_no_zpre_enabled(void) {
     if (g_no_zpre < 0) {
         const char *e = getenv("BG3_NO_ZPRE");
         /* Default OFF: skipping BG3's Z-Prepass drops faces whose G-Buffer shader uses discard/stencil
-         * and creates character silhouette/hairline artifacts. Opt-in via BG3_NO_ZPRE=1 only. */
+         * and creates character silhouette/hairline artifacts. Opt-in via BG3_NO_ZPRE=1 only.
+         * 2: all of it, to measure; 3: only what depth_pass.c says can go. */
         g_no_zpre = (e && e[0]) ? atoi(e) : 0;
     }
     return g_no_zpre;
@@ -1616,9 +1619,25 @@ static void zpre_set_insert(uint64_t *ht, uint64_t h) {
     if (!h) return;
     pthread_mutex_lock(&g_prof_meta_lock);
     uint32_t idx = (uint32_t)((h ^ (h >> 33)) * 0xff51afd7ed558ccdULL >> 50) & ZPRE_HT_MASK;
+    uint64_t *free_slot = NULL;
     for (uint32_t i = 0; i < 64; i++) {
         uint64_t *slot = &ht[(idx + i) & ZPRE_HT_MASK];
-        if (*slot == h || *slot == 0) { *slot = h; break; }
+        if (*slot == h) { free_slot = NULL; break; }
+        if (*slot <= 1 && !free_slot) free_slot = slot;
+        if (*slot == 0) break;
+    }
+    if (free_slot) __atomic_store_n(free_slot, h, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&g_prof_meta_lock);
+}
+/* Drivers use the handles of destroyed things again. Its place stays taken (1 is no handle), as others may have been put behind it. */
+static void zpre_set_remove(uint64_t *ht, uint64_t h) {
+    if (!h) return;
+    pthread_mutex_lock(&g_prof_meta_lock);
+    uint32_t idx = (uint32_t)((h ^ (h >> 33)) * 0xff51afd7ed558ccdULL >> 50) & ZPRE_HT_MASK;
+    for (uint32_t i = 0; i < 64; i++) {
+        uint64_t *slot = &ht[(idx + i) & ZPRE_HT_MASK];
+        if (*slot == h) *slot = 1;
+        if (*slot == 0) break;
     }
     pthread_mutex_unlock(&g_prof_meta_lock);
 }
@@ -2431,7 +2450,7 @@ static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     }
     if (has_discard && si.exec_model == 4) {
         zpre_set_insert(g_discard_shaders, (uint64_t)(uintptr_t)*out);
-    }
+    } else zpre_set_remove(g_discard_shaders, (uint64_t)(uintptr_t)*out);
     if (bg3_fsr_wanted()) bg3_fsr_shader(fn, dev, in, *out);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
@@ -2999,6 +3018,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                     if (no_zpre && !ds->stencilTestEnable && (no_zpre >= 2 || (cull != VK_CULL_MODE_NONE && !has_discard)) && zpre_skip_flags) {
                         zpre_skip_flags[i] = 1;
                     }
+                    if (zpre_skip_flags) zpre_skip_flags[i] |= (uint8_t)((ds->stencilTestEnable ? DEPTH_NONE : has_discard ? DEPTH_HOLES : DEPTH_SOLID) << 1);
                     uint32_t lc = __atomic_fetch_add(&g_zpre_log_cnt, 1, __ATOMIC_RELAXED);
                     if (lc < 5) {
                         LOGI("VKOPT ZPRE pipe: test=%u write=%u cmp=%d cull=%u disc=%d",
@@ -3018,6 +3038,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                         else if (cull == VK_CULL_MODE_NONE) __atomic_fetch_add(&g_stat_gb_eq_cull0, 1, __ATOMIC_RELAXED);
                         else __atomic_fetch_add(&g_stat_gb_eq_nodisc, 1, __ATOMIC_RELAXED);
                     }
+                    if (zpre_skip_flags) zpre_skip_flags[i] = (uint8_t)((ds->depthWriteEnable ? (has_discard ? PICTURE_HOLES : PICTURE_SOLID) : PICTURE_EQUAL) << 1);
                     if (no_zpre && (no_zpre >= 2 || !has_discard) && (no_zpre >= 2 || cull != VK_CULL_MODE_NONE) &&
                         ds->depthTestEnable && !ds->depthWriteEnable &&
                         (ds->depthCompareOp == VK_COMPARE_OP_EQUAL ||
@@ -3025,6 +3046,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                          ds->depthCompareOp == VK_COMPARE_OP_LESS_OR_EQUAL)) {
                         ds_buf[i] = *ds;
                         ds_buf[i].depthWriteEnable = VK_TRUE;
+                        if (zpre_skip_flags) zpre_skip_flags[i] = (uint8_t)((has_discard ? PICTURE_HOLES : PICTURE_SOLID) << 1);
                         if (ds_buf[i].depthCompareOp == VK_COMPARE_OP_EQUAL) {
                             ds_buf[i].depthCompareOp = __atomic_load_n(&g_zpre_cmp_op, __ATOMIC_RELAXED);
                         }
@@ -3046,9 +3068,9 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     for (uint32_t i = 0; r == VK_SUCCESS && out && i < count; i++) vk_pipeline_made(out[i], &in[i]);
     if (r == VK_SUCCESS && out && zpre_skip_flags) {
         for (uint32_t i = 0; i < count; i++) {
-            if (zpre_skip_flags[i] && out[i]) {
-                zpre_set_insert(g_zpre_skip_pipes, (uint64_t)(uintptr_t)out[i]);
-            }
+            if (zpre_skip_flags[i] & 1) zpre_set_insert(g_zpre_skip_pipes, (uint64_t)(uintptr_t)out[i]);
+            else zpre_set_remove(g_zpre_skip_pipes, (uint64_t)(uintptr_t)out[i]);
+            bg3_depth_pipeline((uint64_t)(uintptr_t)out[i], zpre_skip_flags[i] >> 1);
         }
     }
     free(zpre_skip_flags);
@@ -3084,7 +3106,7 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
         if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe), cbi->game_pipe = pipe;
-        if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = (uint8_t)zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
+        if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = vk_no_zpre_enabled() != 3 && zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe), cbi->depth_kind = (uint8_t)bg3_depth_kind((uint64_t)(uintptr_t)pipe);
     }
     ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, bp, pipe);
 }
@@ -3115,7 +3137,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->both_passes = 0; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3215,6 +3237,8 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     }
 
     /* 2b. Skip opaque Depth Prepass draws (opt-in BG3_NO_ZPRE>=1 only). With FSR 2 the scene is 640x360. */
+    if (cbi && vk_no_zpre_enabled() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
+        cbi->both_passes = att_cnt == 1 || att_cnt == 6;
     if (vk_no_zpre_enabled() && fidx >= 12 && w >= 640 && h >= 360 &&
         att_cnt == 1 && is_main_depth(f0) &&
         rpi->load_ops[0] == VK_ATTACHMENT_LOAD_OP_LOAD) {
@@ -3326,6 +3350,7 @@ static void vk_fast_CmdEndRenderPass(VkCommandBuffer cb) {
     if (cbi) {
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
+        cbi->both_passes = 0;
         cbi->seen = 0;
         cbi->unseen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
@@ -3417,6 +3442,7 @@ static void vk_fast_CmdEndRenderPass2_impl(PFN_vkCmdEndRenderPass2 fn, VkCommand
     if (cbi) {
         cbi->skip_draws = 0;
         cbi->in_zpre_rp = 0;
+        cbi->both_passes = 0;
         cbi->seen = 0;
         cbi->unseen = 0;
         if (__builtin_expect(cbi->open_rec >= 0 && g_prof_cmd_ts && g_prof_pool, 0)) {
@@ -3718,8 +3744,13 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (__builtin_expect(cbi != NULL, 1)) {
         if (__builtin_expect(cbi->skip_draws, 0)) return;
+        int without = cbi->skip_gpipe;
+        if (__builtin_expect(cbi->both_passes, 0) && insc) {
+            const int may = bg3_depth_draw(cbi->index.of ? (uint64_t)(uintptr_t)cbi->index.of ^ (uint64_t)fi << 40 ^ (uint64_t)(uint32_t)vo << 8 : 0, cbi->depth_kind, ic / 3 * insc);
+            if (vk_no_zpre_enabled() == 3) without = may;
+        }
         if (__builtin_expect(cbi->in_zpre_rp, 0)) {
-            if (cbi->skip_gpipe) {
+            if (without) {
                 if (__builtin_expect(__atomic_load_n(&g_prof_state, __ATOMIC_RELAXED) == 1, 0)) {
                     __atomic_fetch_add(&g_pf_zpre_skip, 1, __ATOMIC_RELAXED);
                 }
@@ -4976,6 +5007,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
     bg3_vk_room_frame();
     bg3_vk_index_frame();
+    if (vk_no_zpre_enabled()) bg3_depth_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
     if (__atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED) == 0) {
