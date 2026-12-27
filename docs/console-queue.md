@@ -706,3 +706,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - `BG3_AB_SWAP=1` makes every turn the other one. **From now on a walking figure counts only from as many runs with it as without.** Logs 234 and 235 are the other half of 232 and 233.
 - **Logs 234 and 235, the sides swapped: leaving out work in late frames gains nothing.** With all four runs (about 9,500 frames a side, walking) −0.08 ± 0.18 ms; over 35 ms 30.2 and 32.6%, over 45 ms 4.3 and 3.8%. The ± come from two
   runs each way and are rough. `BG3_LATE_SYSTEMS` stays off. The walk itself makes 0.35 ms of difference between the sides.
+- **Logs 236 to 238: `BG3_ASK_FENCES` with the sides swapped.** With 222, 224 and 225, six runs, about 14,260 walking frames a side: over 45 ms 2.71 instead of 3.77% (−1.05 ± 0.43 points, better in five of six), over 35 ms 29.5 and 30.2%,
+  mean −0.08 ± 0.17 ms. So a small gain in the longest frames, less than the 1.7 points calculated above. The default stays.

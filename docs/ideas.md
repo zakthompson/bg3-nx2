@@ -123,7 +123,7 @@ fetches in those 45 s. In units of 2 MiB, as our pieces are, only 70 MiB would g
 
 | Idea | Gain | State |
 |---|---|---|
-| Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | **default on the console** (`BG3_ASK_FENCES=1`): held at 30 in Act 3, walking, about 1.7 ± 0.3 points fewer frames over 45 ms (logs 222, 224, 225, less what the walk itself does to a comparison). Pictures late on the screen: 5.2 and 5.7%, within chance. Nothing to gain without the cap or on the Nautiloid |
+| Wait for uploads without locking out the thread that draws (`vk_wait.c`) | 34 to 43 of about 95 long frames per log end together with such a wait | **default on the console** (`BG3_ASK_FENCES=1`): held at 30 in Act 3, walking, 2.7 instead of 3.8% of the frames over 45 ms, nothing over 35 (six runs, half of them with the sides swapped, logs 222 to 238). Pictures late on the screen: 5.2 and 5.7%, within chance. Nothing to gain without the cap or on the Nautiloid |
 | Send uploads along with the picture (`BG3_MERGE_UPLOADS`) | none: 32.3 against 30.7 ms on average on the console, as many long frames (log 36, two turns each), but not held at 30. Held at 30, 12 of 31 long frames wait about 20 ms midway behind five or six uploads (log 35) | off; to be compared held at 30 (starts 3 and 4) |
 | Keep the better orders of models in a file (`order_cache.c`) | 10 s of a core after each loading; our thread was among the four busiest in a fifth to a third of the long frames (logs 35, 36) | built |
 | Fewer submissions per frame: our frame counter has one of its own | one place of 8 | open |
