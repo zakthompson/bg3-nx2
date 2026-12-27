@@ -2996,7 +2996,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                     if (has_discard) __atomic_fetch_add(&g_stat_zp_disc, 1, __ATOMIC_RELAXED);
                     else if (cull == VK_CULL_MODE_NONE) __atomic_fetch_add(&g_stat_zp_cull0, 1, __ATOMIC_RELAXED);
                     else __atomic_fetch_add(&g_stat_zp_skip, 1, __ATOMIC_RELAXED);
-                    if (no_zpre && !ds->stencilTestEnable && cull != VK_CULL_MODE_NONE && (no_zpre >= 2 || !has_discard) && zpre_skip_flags) {
+                    if (no_zpre && !ds->stencilTestEnable && (no_zpre >= 2 || (cull != VK_CULL_MODE_NONE && !has_discard)) && zpre_skip_flags) {
                         zpre_skip_flags[i] = 1;
                     }
                     uint32_t lc = __atomic_fetch_add(&g_zpre_log_cnt, 1, __ATOMIC_RELAXED);
@@ -3018,7 +3018,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
                         else if (cull == VK_CULL_MODE_NONE) __atomic_fetch_add(&g_stat_gb_eq_cull0, 1, __ATOMIC_RELAXED);
                         else __atomic_fetch_add(&g_stat_gb_eq_nodisc, 1, __ATOMIC_RELAXED);
                     }
-                    if (no_zpre && !has_discard && cull != VK_CULL_MODE_NONE &&
+                    if (no_zpre && (no_zpre >= 2 || !has_discard) && (no_zpre >= 2 || cull != VK_CULL_MODE_NONE) &&
                         ds->depthTestEnable && !ds->depthWriteEnable &&
                         (ds->depthCompareOp == VK_COMPARE_OP_EQUAL ||
                          ds->depthCompareOp == VK_COMPARE_OP_GREATER_OR_EQUAL ||

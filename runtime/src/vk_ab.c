@@ -13,9 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+uint32_t bg3_chip_us(uint32_t *n); // chip_time.c
 extern volatile uint64_t bg3_played_from; // pad.c
 enum { BINS = 1000, SETTLE = 600 }; // of 0.25 ms; ms after a change that don't count
-typedef struct { unsigned bin[BINS], n, turns; double sum; } Side;
+typedef struct { unsigned bin[BINS], n, turns; double sum, chip; } Side; // chip: what the graphics chip worked on these frames, where it is measured (chip_time.c)
 static Side g_side[2];
 static char g_names[200];
 static double g_turn_ms;
@@ -59,8 +60,8 @@ static void tell(void) {
         if (!s->n) continue;
         unsigned over = 0, far = 0;
         for (int i = 0; i < BINS; i++) over += i >= 140 ? s->bin[i] : 0, far += i >= 180 ? s->bin[i] : 0; // 35 and 45 ms
-        fprintf(stderr, "[ab] %.*s %s: %u turns, %u frames, mean %.2f ms, half under %.1f, 95%% under %.1f, 99%% under %.1f; over 35 ms %.2f%%, over 45 ms %.2f%%\n",
-                (int)strlen(g_names) - 2, g_names + 1, g_only ? "all" : off ? "off" : "on ", s->turns, s->n, s->sum / s->n, part(s, 0.5), part(s, 0.95), part(s, 0.99), 100.0 * over / s->n, 100.0 * far / s->n);
+        fprintf(stderr, "[ab] %.*s %s: %u turns, %u frames, mean %.2f ms, half under %.1f, 95%% under %.1f, 99%% under %.1f; over 35 ms %.2f%%, over 45 ms %.2f%%; chip %.2f ms\n",
+                (int)strlen(g_names) - 2, g_names + 1, g_only ? "all" : off ? "off" : "on ", s->turns, s->n, s->sum / s->n, part(s, 0.5), part(s, 0.95), part(s, 0.99), 100.0 * over / s->n, 100.0 * far / s->n, s->chip / s->n);
     }
 }
 void bg3_ab_frame(double ms, unsigned long long world) {
@@ -77,7 +78,7 @@ void bg3_ab_frame(double ms, unsigned long long world) {
     if (settled > SETTLE) {
         Side *s = &g_side[g_off];
         const int i = (int)(ms * 4);
-        s->bin[i < 0 ? 0 : i < BINS ? i : BINS - 1]++, s->n++, s->sum += ms;
+        s->bin[i < 0 ? 0 : i < BINS ? i : BINS - 1]++, s->n++, s->sum += ms, s->chip += bg3_chip_us(NULL) / 1000.;
     }
     static double many_sum;
     static unsigned many_n, many_over;

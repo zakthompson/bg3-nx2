@@ -3,6 +3,7 @@
 #include <assert.h>
 
 volatile uint64_t bg3_played_from = 100;
+uint32_t bg3_chip_us(uint32_t *n) { (void)n; return 0; }
 int main(void) {
     setenv("BG3_AB", "cloth/people/reach:3", 1);
     assert(!bg3_ab_off("cloth") && !bg3_ab_off("reach") && !bg3_ab_off("eac") && g_many == 3);

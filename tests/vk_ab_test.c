@@ -4,6 +4,7 @@
 #include <math.h>
 
 volatile uint64_t bg3_played_from;
+uint32_t bg3_chip_us(uint32_t *n) { (void)n; return bg3_ab_side() ? 20000 : 10000; }
 int main(void) {
     setenv("BG3_AB", "fences+merge:3", 1);
     assert(!bg3_ab_off("fences"));
@@ -21,6 +22,7 @@ int main(void) {
     assert(!strcmp(order, "nffnnffn"));
     assert(g_side[0].turns == 4 && g_side[1].turns == 4);
     assert(g_side[0].sum / g_side[0].n == 30 && g_side[1].sum / g_side[1].n == 50);
+    assert(g_side[0].chip / g_side[0].n == 10 && g_side[1].chip / g_side[1].n == 20);
     assert(part(&g_side[0], 0.5) == 30.25 && part(&g_side[1], 0.99) == 50.25);
     // Long and short frames that are done two at a time, as far shadows every other frame make them
     const unsigned n = g_side[0].n + g_side[1].n;
