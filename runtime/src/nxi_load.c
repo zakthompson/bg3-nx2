@@ -17,6 +17,7 @@
 #include "render_size.h"
 #include "sun_reach.h"
 #include "timeline_scene.h"
+#include "physics_step.h"
 #include "ui_loop.h"
 #include "system_rate.h"
 #include "fetch_ahead.h"
@@ -95,6 +96,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_cloth_beside_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_render_size_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_sun_reach_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_physics_step_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_ui_loop_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_timeline_scene_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_system_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
