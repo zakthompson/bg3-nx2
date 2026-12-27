@@ -1,90 +1,231 @@
 // The game draws the world twice: first its depth only, then the picture (the G-buffer), where only what lies exactly at that depth is
 // worked out. Both passes draw the same triangles, 2.25 million each in Act 3's heavy frames, and that is most of their 5 ms each. Nothing
 // reads the depth between the two (a recorded frame). A thing can do without the first pass if the second one tests and writes its
-// depth itself, and that changes nothing in the picture if the second pass's shader cuts the holes that the first one's does.
-// The second pass is drawn by other threads at the same time, so what it does with a model is taken from the frame before.
-//   BG3_DEPTH_LOG=1   how many triangles there are of each kind
+// depth itself. That changes nothing in the picture as long as the first pass's shader cuts no holes, which the second one's doesn't do.
+//
+// Most of the depth shaders can cut holes, but nearly all of those only where something stands between the camera and the character, and
+// only if a value of the material is 1. bg3_depth_shader() finds these by what they are made of, and the value is read at every draw.
+//
+// The second pass's pipelines get a depth state that can be changed while drawing (VK_EXT_extended_dynamic_state). Other threads record it
+// at the same time as the first pass, so whether a model does without the first is decided by what the two did with it in the frame before.
+// If they should ever disagree, then in the first frame in which the holes of a model are cut they are still filled.
+//   BG3_NO_ZPRE=3        this; 1 and 2: older ways, to measure (vk_bridge.c)
+//   BG3_DEPTH_LEAST=<n>  only draws of so many triangles or more are left out
+//   BG3_DEPTH_LOG=1      how many triangles there are of each kind
+//                        BG3_AB=depth:<s> takes turns
 #include "depth_pass.h"
+#include "vk_index.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-enum { PIPES = 1 << 15, MODELS = 1 << 13, NEAR = 16 };
-static uint64_t g_pipe[PIPES];                        // the handle, with the kind in place of its top 4 bits
-static struct { uint64_t model; uint32_t now, before; } g_model[MODELS]; // in which frame, << 8, and the kinds that were drawn there, a bit for each
-static uint32_t g_frame = 1;
-static uint64_t g_count[3][8];                        // triangles: by kind in the first pass, and what the second one had for the model; 0: nothing, 7: several kinds
+enum { PIPES = 1 << 15, MODELS = 1 << 14, SETS = 1 << 15, SHADERS = 1 << 14, NEAR = 32 };
 static uint32_t mix(uint64_t h) { return (uint32_t)((h ^ h >> 33) * 0xff51afd7ed558ccdull >> 40); }
-#define HANDLE(h) ((h) & ~0ull >> 4)
 
-void bg3_depth_pipeline(uint64_t p, int kind) {
-    if (!p) return;
-    for (uint32_t i = 0, at = mix(HANDLE(p)); i < NEAR; i++) {
-        uint64_t *s = &g_pipe[(at + i) % PIPES], v = __atomic_load_n(s, __ATOMIC_RELAXED);
-        while (!v || HANDLE(v) == HANDLE(p)) {
-            if (!v && kind == DEPTH_NONE) return;
-            if (__atomic_compare_exchange_n(s, &v, HANDLE(p) | (uint64_t)kind << 60, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
+// ---- Handles and what is known about them. Drivers use the handles of destroyed things again, so everything is told at every creation.
+typedef struct { uint64_t key; uint32_t what; } Known;
+static Known g_pipe[PIPES], g_shader[SHADERS];
+static void learn(Known *t, uint32_t size, uint64_t key, uint32_t what) {
+    for (uint32_t i = 0, at = mix(key); key && i < NEAR; i++) {
+        Known *k = &t[(at + i) % size];
+        uint64_t v = __atomic_load_n(&k->key, __ATOMIC_ACQUIRE);
+        if (!v && !what) return; // what isn't found is 0
+        if (!v && __atomic_compare_exchange_n(&k->key, &v, key, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) v = key;
+        if (v == key) { __atomic_store_n(&k->what, what, __ATOMIC_RELEASE); return; }
+    }
+}
+static uint32_t known(const Known *t, uint32_t size, uint64_t key) {
+    for (uint32_t i = 0, at = mix(key); i < NEAR; i++) {
+        const uint64_t v = __atomic_load_n(&t[(at + i) % size].key, __ATOMIC_ACQUIRE);
+        if (v == key) return __atomic_load_n(&t[(at + i) % size].what, __ATOMIC_ACQUIRE);
+        if (!v) break;
+    }
+    return 0;
+}
+void bg3_depth_pipeline(uint64_t p, uint32_t what) { learn(g_pipe, PIPES, p, what); }
+uint32_t bg3_depth_about(uint64_t p) { return known(g_pipe, PIPES, p); }
+
+// ---- The shaders. what: DEPTH_CUT, and in the upper bits where the value is: binding << 8, offset << 16
+typedef struct { const uint32_t *w; uint32_t n, bound, *def; } Code;
+static const uint32_t *def(const Code *c, uint32_t id, uint32_t op) { // what makes this id, if it is this instruction
+    const uint32_t at = id < c->bound ? c->def[id] : 0;
+    return at && (c->w[at] & 0xffff) == op ? c->w + at : NULL;
+}
+static int is_float(const Code *c, uint32_t id, float *v) {
+    const uint32_t *k = def(c, id, 43);
+    if (k) memcpy(v, k + 3, 4);
+    return k != NULL;
+}
+static uint32_t cut_only(const Code *c) {
+    enum { LABEL = 248, BRANCH = 249, BRANCH_IF = 250, KILL = 252, PHI = 245, LESS = 184, EQUAL = 180, SUB = 131, LOAD = 61, CHAIN = 65, VARIABLE = 59, POINTER = 32, DECORATE = 71, MEMBER = 72 };
+    uint32_t label = 0, killed = 0, kills = 0, functions = 0, others = 0;
+    for (uint32_t at = 5; at < c->n; at += c->w[at] >> 16) {
+        const uint32_t op = c->w[at] & 0xffff;
+        if (op == LABEL) label = c->w[at + 1];
+        if (op == KILL) killed = label, kills++;
+        functions += op == 54, others += op == 238 || op == 4416 || op == 251; // demote, terminate, switch
+    }
+    if (kills != 1 || functions != 1 || others) return 0;
+    const uint32_t *stop = NULL;
+    for (uint32_t at = 5; at < c->n; at += c->w[at] >> 16) {
+        const uint32_t *w = c->w + at;
+        if ((*w & 0xffff) == BRANCH && w[1] == killed) return 0;
+        if ((*w & 0xffff) == BRANCH_IF && w[3] == killed) return 0;
+        if ((*w & 0xffff) == BRANCH_IF && w[2] == killed) { if (stop) return 0; stop = w; }
+    }
+    // It stops if x - c < 0, with x from one of two ways here, and by one of them it is 1
+    const uint32_t *less = stop ? def(c, stop[1], LESS) : NULL, *sub = less ? def(c, less[3], SUB) : NULL, *phi = less ? def(c, sub ? sub[3] : less[3], PHI) : NULL;
+    float zero, half = 0, one[2] = {0, 0};
+    if (!phi || *phi >> 16 != 7 || !is_float(c, less[4], &zero) || (sub && !is_float(c, sub[4], &half)) || !(1 - half >= zero)) return 0;
+    int way = -1;
+    for (int i = 0; i < 2; i++) if (is_float(c, phi[3 + i * 2], &one[i]) && one[i] == 1) way = i;
+    if (way < 0) return 0;
+    const uint32_t from = phi[4 + way * 2], *start = def(c, from, LABEL);
+    if (!start || (start[2] & 0xffff) != BRANCH) return 0; // nothing happens on that way
+    const uint32_t *fork = NULL;
+    for (uint32_t at = 5; at < c->n; at += c->w[at] >> 16) {
+        const uint32_t *w = c->w + at;
+        if ((*w & 0xffff) == BRANCH && w[1] == from) return 0;
+        if ((*w & 0xffff) == BRANCH_IF && (w[2] == from || w[3] == from)) { if (fork || w[2] == from) return 0; fork = w; }
+    }
+    // That is the way if a value of the material isn't 1
+    const uint32_t *equal = fork ? def(c, fork[1], EQUAL) : NULL, *load = equal ? def(c, equal[3], LOAD) : NULL, *chain = load ? def(c, load[3], CHAIN) : NULL;
+    const uint32_t *of = chain && *chain >> 16 == 5 ? def(c, chain[3], VARIABLE) : NULL, *member = of ? def(c, chain[4], 43) : NULL, *pointer = of ? def(c, of[1], POINTER) : NULL;
+    if (!member || !pointer || of[3] != 2 || !is_float(c, equal[4], &one[0]) || one[0] != 1) return 0;
+    uint32_t set = ~0u, binding = ~0u, offset = ~0u;
+    for (uint32_t at = 5; at < c->n; at += c->w[at] >> 16) {
+        const uint32_t *w = c->w + at;
+        if ((*w & 0xffff) == DECORATE && w[1] == of[2] && *w >> 16 == 4) { if (w[2] == 34) set = w[3]; if (w[2] == 33) binding = w[3]; }
+        if ((*w & 0xffff) == MEMBER && *w >> 16 == 5 && w[1] == pointer[3] && w[2] == member[3] && w[3] == 35) offset = w[4];
+    }
+    return set == 1 && binding < DEPTH_BINDINGS && offset < 1 << 12 && !(offset & 3) ? DEPTH_CUT | binding << 8 | offset << 16 : 0;
+}
+void bg3_depth_shader(uint64_t module, const uint32_t *w, uint32_t n) {
+    uint32_t what = DEPTH_SOLID;
+    Code c = {w, n, n > 5 ? w[3] : 0, NULL};
+    for (uint32_t at = 5; at < n; at += w[at] >> 16) {
+        if (!(w[at] >> 16) || at + (w[at] >> 16) > n) { what = DEPTH_HOLES; break; }
+        if ((w[at] & 0xffff) == 252 || (w[at] & 0xffff) == 238 || (w[at] & 0xffff) == 4416) what = DEPTH_CUT;
+    }
+    if (what == DEPTH_CUT) {
+        what = DEPTH_HOLES;
+        if (c.bound < 1 << 20 && (c.def = calloc(c.bound, 4))) {
+            for (uint32_t at = 5; at < n; at += w[at] >> 16) {
+                const uint32_t op = w[at] & 0xffff, id = op == 248 ? w[at + 1] : op == 32 ? w[at + 1] : w[at] >> 16 > 2 ? w[at + 2] : 0;
+                if ((op == 248 || op == 32 || op == 43 || op == 59 || op == 61 || op == 65 || op == 131 || op == 180 || op == 184 || op == 245) && id < c.bound) c.def[id] = at;
+            }
+            const uint32_t cut = cut_only(&c);
+            if (cut) what = cut;
+            free(c.def);
         }
     }
+    learn(g_shader, SHADERS, module, what);
 }
-int bg3_depth_kind(uint64_t p) {
-    for (uint32_t i = 0, at = mix(HANDLE(p)); i < NEAR; i++) {
-        const uint64_t v = __atomic_load_n(&g_pipe[(at + i) % PIPES], __ATOMIC_ACQUIRE);
-        if (!v) break;
-        if (HANDLE(v) == HANDLE(p)) return (int)(v >> 60);
+uint32_t bg3_depth_shader_about(uint64_t module) { const uint32_t v = known(g_shader, SHADERS, module); return v ? v : DEPTH_HOLES; }
+
+// ---- The materials' constants: which buffers a set has, and where in them the one in use now is
+typedef struct { uint64_t set, buffer[DEPTH_BINDINGS], at[DEPTH_BINDINGS]; uint32_t dynamic; } Set; // dynamic: a bit for each binding whose place comes when the set is bound
+static Set g_set[SETS];
+static Set *set_of(uint64_t set, int make) {
+    for (uint32_t i = 0, at = mix(set); set && i < NEAR; i++) {
+        Set *s = &g_set[(at + i) % SETS];
+        uint64_t v = __atomic_load_n(&s->set, __ATOMIC_ACQUIRE);
+        if (!v && !make) return NULL;
+        if (!v && __atomic_compare_exchange_n(&s->set, &v, set, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) v = set;
+        if (v == set) return s;
     }
-    return DEPTH_NONE;
+    return NULL;
 }
+void bg3_depth_write_set(uint64_t set, uint32_t binding, uint32_t element, VkDescriptorType type, uint64_t buffer, uint64_t at) {
+    const int moving = type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+    if (!moving && type != VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) return;
+    Set *s = set_of(set, 1);
+    if (!s) return;
+    if (binding >= DEPTH_BINDINGS || element) { if (moving) __atomic_fetch_or(&s->dynamic, binding < 31 && !element ? 1u << binding : 1u << 31, __ATOMIC_RELAXED); return; }
+    s->buffer[binding] = buffer, s->at[binding] = at;
+    if (moving) __atomic_fetch_or(&s->dynamic, 1u << binding, __ATOMIC_RELEASE);
+    else __atomic_fetch_and(&s->dynamic, ~(1u << binding), __ATOMIC_RELEASE);
+}
+void bg3_depth_new_set(uint64_t set) { // an old one may have had the same handle
+    Set *s = set_of(set, 0);
+    if (s) memset(s->buffer, 0, sizeof s->buffer), __atomic_store_n(&s->dynamic, 0, __ATOMIC_RELEASE);
+}
+void bg3_depth_bind(DepthState *d, uint32_t first, uint32_t n, const VkDescriptorSet *sets, uint32_t offsets_n, const uint32_t *offsets) {
+    if (first > 1 || first + n <= 1) return;
+    d->set = first == 1 && n == 1 && offsets_n <= DEPTH_BINDINGS ? (uint64_t)(uintptr_t)sets[0] : 0; // the game binds each by itself
+    d->offsets = offsets_n;
+    for (uint32_t i = 0; d->set && i < offsets_n; i++) d->offset[i] = offsets[i];
+}
+static uint64_t g_strange;
+int bg3_depth_kind(const DepthState *d, uint32_t about) {
+    const int kind = about & 255;
+    if (kind != DEPTH_CUT) return kind;
+    const uint32_t binding = about >> 8 & 255;
+    const Set *s = d->set ? set_of(d->set, 0) : NULL;
+    if (!s || !s->buffer[binding]) return DEPTH_HOLES;
+    const uint32_t dynamic = __atomic_load_n(&s->dynamic, __ATOMIC_ACQUIRE);
+    uint64_t at = s->at[binding] + (about >> 16), size = 0;
+    if (dynamic >> 31 || (uint32_t)__builtin_popcount(dynamic) != d->offsets) return DEPTH_HOLES;
+    if (dynamic >> binding & 1) at += d->offset[__builtin_popcount(dynamic & ((1u << binding) - 1))];
+    const uint8_t *bytes = bg3_vk_index_bytes(s->buffer[binding], &size);
+    if (!bytes || at + 4 > size) return DEPTH_HOLES;
+    float v;
+    memcpy(&v, bytes + at, 4);
+    if (v != 0 && v != 1) __atomic_fetch_add(&g_strange, 1, __ATOMIC_RELAXED);
+    return v == 1 ? DEPTH_CUT : v == 0 ? DEPTH_SOLID : DEPTH_HOLES;
+}
+
+// ---- The models
+static struct { uint64_t model; uint32_t now, before; } g_model[MODELS]; // frame << 8, and the kinds that were drawn in it, a bit for each
+static uint32_t g_frame = 1;
+static uint64_t g_count[8], g_left; // triangles by kind, and how many were left out
 static int logging(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("BG3_DEPTH_LOG"); on = e && atoi(e) > 0; }
     return on;
 }
-// The kinds that the second pass had for this model in the last frame, a bit for each; 0: not known
-static uint32_t kinds_before(uint64_t model, uint32_t frame) {
+static uint32_t least(void) {
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("BG3_DEPTH_LEAST"); n = e ? atoi(e) : 0; }
+    return (uint32_t)n;
+}
+// Notes this draw, and tells the kinds of the frame before; 0: not known
+static uint32_t drawn(uint64_t model, int kind, uint32_t frame) {
     for (uint32_t i = 0, at = mix(model); i < NEAR; i++) {
-        const uint64_t m = __atomic_load_n(&g_model[(at + i) % MODELS].model, __ATOMIC_ACQUIRE);
-        if (!m) break;
+        uint64_t m = __atomic_load_n(&g_model[(at + i) % MODELS].model, __ATOMIC_ACQUIRE);
+        uint32_t *now = &g_model[(at + i) % MODELS].now, *before = &g_model[(at + i) % MODELS].before, v = __atomic_load_n(now, __ATOMIC_RELAXED), next;
+        if (m != model && (!m || ((frame - (v >> 8)) & 0xffffff) > 600) && __atomic_compare_exchange_n(&g_model[(at + i) % MODELS].model, &m, model, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(now, frame << 8 | 1u << kind, __ATOMIC_RELAXED), __atomic_store_n(before, 0, __ATOMIC_RELAXED);
+            return 0;
+        }
         if (m != model) continue;
-        const uint32_t now = __atomic_load_n(&g_model[(at + i) % MODELS].now, __ATOMIC_RELAXED), before = __atomic_load_n(&g_model[(at + i) % MODELS].before, __ATOMIC_RELAXED);
-        return (now >> 8 == frame - 1 ? now : before >> 8 == frame - 1 ? before : 0) & 255;
+        if (v >> 8 != frame) __atomic_store_n(before, v, __ATOMIC_RELEASE);
+        do next = v >> 8 == frame ? v | 1u << kind : frame << 8 | 1u << kind;
+        while (v != next && !__atomic_compare_exchange_n(now, &v, next, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
+        const uint32_t b = __atomic_load_n(before, __ATOMIC_ACQUIRE);
+        return b >> 8 == ((frame - 1) & 0xffffff) ? b & 255 : 0;
     }
     return 0;
 }
-static void drawn(uint64_t model, int kind, uint32_t frame) {
-    for (uint32_t i = 0, at = mix(model); i < NEAR; i++) {
-        uint64_t m = __atomic_load_n(&g_model[(at + i) % MODELS].model, __ATOMIC_ACQUIRE);
-        if (!m && __atomic_compare_exchange_n(&g_model[(at + i) % MODELS].model, &m, model, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) m = model;
-        if (m != model) continue;
-        uint32_t *now = &g_model[(at + i) % MODELS].now, v = __atomic_load_n(now, __ATOMIC_RELAXED), next;
-        do next = v >> 8 == frame ? v | 1u << kind : frame << 8 | 1u << kind;
-        while (v != next && !__atomic_compare_exchange_n(now, &v, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED));
-        if (v >> 8 != frame) __atomic_store_n(&g_model[(at + i) % MODELS].before, v, __ATOMIC_RELAXED);
-        return;
-    }
-}
-int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles) {
-    const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED) & 0xffffff;
-    if (kind >= PICTURE_EQUAL) {
-        if (model) drawn(model, kind, frame);
-        if (logging()) __atomic_fetch_add(&g_count[0][kind], triangles, __ATOMIC_RELAXED);
-        return 0;
-    }
+int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles, int off) {
     if (kind == DEPTH_NONE) return 0;
-    const uint32_t kinds = model ? kinds_before(model, frame) : 0;
-    if (logging()) {
-        const int what = !kinds ? 0 : kinds & (kinds - 1) ? 7 : __builtin_ctz(kinds);
-        __atomic_fetch_add(&g_count[kind][what], triangles, __ATOMIC_RELAXED);
-    }
-    return kinds && !(kinds & ~(1u << PICTURE_HOLES | (kind == DEPTH_SOLID ? 1u << PICTURE_SOLID : 0)));
+    const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED) & 0xffffff;
+    const uint32_t kinds = model ? drawn(model, kind, frame) : 0;
+    // Solid in the first pass, and the second can or does write its depth
+    const int without = !off && kinds & 1u << DEPTH_SOLID && kinds & (1u << PICTURE_EITHER | 1u << PICTURE_WRITES) &&
+                        !(kinds & (1u << DEPTH_HOLES | 1u << DEPTH_CUT | 1u << PICTURE_EQUAL));
+    if (logging()) __atomic_fetch_add(&g_count[kind], triangles, __ATOMIC_RELAXED);
+    if (kind >= PICTURE_EQUAL) return without && kind == PICTURE_EITHER;
+    if (!without || kind != DEPTH_SOLID || triangles < least()) return 0;
+    if (logging()) __atomic_fetch_add(&g_left, triangles, __ATOMIC_RELAXED);
+    return 1;
 }
 void bg3_depth_frame(void) {
     const uint32_t frame = __atomic_add_fetch(&g_frame, 1, __ATOMIC_RELAXED);
     if (!logging() || frame % 300) return;
-    for (int k = DEPTH_SOLID; k <= DEPTH_HOLES; k++) {
-        const uint64_t *c = g_count[k];
-        fprintf(stderr, "[depth] %s: k triangles per frame by what the picture has for the model: needs the depth %llu, draws it %llu, draws it with holes %llu, several %llu, not known %llu\n",
-                k == DEPTH_HOLES ? "with holes" : "solid", (unsigned long long)c[PICTURE_EQUAL] / 300000, (unsigned long long)c[PICTURE_SOLID] / 300000,
-                (unsigned long long)c[PICTURE_HOLES] / 300000, (unsigned long long)c[7] / 300000, (unsigned long long)c[0] / 300000);
-    }
-    for (int k = 0; k < 3; k++) for (int i = 0; i < 8; i++) __atomic_store_n(&g_count[k][i], 0, __ATOMIC_RELAXED);
+    uint64_t k[8];
+    for (int i = 0; i < 8; i++) k[i] = __atomic_exchange_n(&g_count[i], 0, __ATOMIC_RELAXED) / 300000;
+    fprintf(stderr, "[depth] k triangles per frame: depth only: solid %llu, cut out now %llu, with other holes %llu; left out %llu; picture: needs the depth %llu, either way %llu, writes it %llu; %llu strange values\n",
+            (unsigned long long)k[DEPTH_SOLID], (unsigned long long)k[DEPTH_CUT], (unsigned long long)k[DEPTH_HOLES], (unsigned long long)__atomic_exchange_n(&g_left, 0, __ATOMIC_RELAXED) / 300000,
+            (unsigned long long)k[PICTURE_EQUAL], (unsigned long long)k[PICTURE_EITHER], (unsigned long long)k[PICTURE_WRITES], (unsigned long long)__atomic_exchange_n(&g_strange, 0, __ATOMIC_RELAXED));
 }

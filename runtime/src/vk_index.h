@@ -29,6 +29,7 @@ uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex,
 enum { MODEL_PARTS = 16 };
 typedef struct { float low[3], high[3]; uint8_t parts, part[MODEL_PARTS][6]; } ModelBox; // the parts: low and high in 255ths of the whole box, never too small
 int bg3_vk_index_box(const IndexState *s, uint32_t first, uint32_t count, int32_t vertex, ModelBox *box);
+const uint8_t *bg3_vk_index_bytes(uint64_t buffer, uint64_t *size); // where the processor finds an index, vertex or uniform buffer; NULL: not known
 void bg3_vk_index_frame(void);
 // In vk_bridge.c: memory that the graphics chip may cache, where that needs help.
 VkResult bg3_vk_alloc_for_models(VkDevice dev, const VkMemoryAllocateInfo *info, VkDeviceMemory *out);

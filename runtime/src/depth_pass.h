@@ -1,10 +1,20 @@
 #pragma once
 // Which things the pass that draws depth only can leave out; see depth_pass.c.
 #include <stdint.h>
-enum { DEPTH_NONE, DEPTH_SOLID, DEPTH_HOLES,          // pipelines of the pass that draws depth only: without and with a shader that cuts holes
-       PICTURE_EQUAL, PICTURE_SOLID, PICTURE_HOLES }; // of the pass after it: needs the depth to be there already; draws it itself, and doesn't cut holes, or does
-void bg3_depth_pipeline(uint64_t pipeline, int kind); // for every graphics pipeline, as handles are used again
-int bg3_depth_kind(uint64_t pipeline);
-// Every draw of the two passes. model: 0 if it isn't known. In the first pass: whether it can be left out.
-int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles);
+#include <vulkan/vulkan.h>
+enum { DEPTH_NONE, DEPTH_SOLID, DEPTH_CUT, DEPTH_HOLES,   // of the pass that draws depth only: no holes; the cut-out around the character, if it is on; others
+       PICTURE_EQUAL, PICTURE_EITHER, PICTURE_WRITES };   // of the pass after it: needs the depth to be there; can be switched to writing it; always writes it
+enum { DEPTH_BINDINGS = 8 };
+typedef struct { uint64_t set; uint32_t offset[DEPTH_BINDINGS], offsets, about; uint8_t both, own; } DepthState; // of a command buffer. about: of the pipeline;
+                                                          // both: this is one of the two passes; own: its depth state now: 1: writes, 0: only compares, 2: not set
+void bg3_depth_shader(uint64_t module, const uint32_t *words, uint32_t n); // every fragment shader
+uint32_t bg3_depth_shader_about(uint64_t module);                          // DEPTH_SOLID, DEPTH_HOLES, or DEPTH_CUT and where its switch is
+void bg3_depth_pipeline(uint64_t pipeline, uint32_t about);                // every graphics pipeline; 0: not one of these
+uint32_t bg3_depth_about(uint64_t pipeline);
+void bg3_depth_new_set(uint64_t set);
+void bg3_depth_write_set(uint64_t set, uint32_t binding, uint32_t element, VkDescriptorType type, uint64_t buffer, uint64_t at);
+void bg3_depth_bind(DepthState *d, uint32_t first, uint32_t n, const VkDescriptorSet *sets, uint32_t offsets_n, const uint32_t *offsets);
+int bg3_depth_kind(const DepthState *d, uint32_t about); // of a draw, now: DEPTH_CUT only if its switch is on
+// Every draw of the two passes. model: 0 if it isn't known. In the first pass: whether to leave it out; in the second: whether it has to write its depth.
+int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles, int off);
 void bg3_depth_frame(void);
