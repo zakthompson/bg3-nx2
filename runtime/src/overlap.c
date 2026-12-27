@@ -82,7 +82,7 @@ static const uint32_t ISNT_IS = 0x54006d21; // b.ne
 // function that lets a group begin goes through (14249b864). When the last job's group is done, that calls the function for those after it.
 // With ANIMATED GameThread calls it earlier, with that entry taken out for as long as the call lasts.
 static const uint64_t BEGINS = 0x14249b830, ANIMATIONS_OF = 0x147d200c8;
-enum { IN_USE = 1, HAS_BEGUN = 2, IS_DONE = 8, FLAGS = 4, BEFORE = 0x268 };
+enum { IN_USE = 1, HAS_BEGUN = 2, CLOSED = 4, IS_DONE = 8, FLAGS = 4, BEFORE = 0x268 };
 static uint64_t g_begins;
 extern uint64_t bg3_turns_on[];
 enum { TURNS_WORKER = 0, TURNS_ISNT = 13 };
@@ -162,7 +162,7 @@ static int g_met;                     // it came to that system in this frame
 static int g_later;                   // it goes on at once in this frame
 static int g_through;                 // it has seen the drawing of the last frame end
 static __thread int t_game;           // this is GameThread
-static struct { uint32_t animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
+static struct { uint32_t nested, animated, frames, early, late, sooner, wrong, again, full, met; uint64_t signalled, waits, begins, waited, drawing; uint64_t section, recording, opens, held, moves, syncs, begun, loop, update, beside, most_opens, most_waited, most_held, most_moves; } g_sum; // early: went on at once; late: waited only before the signal
 
 static void took(uint64_t from, uint64_t *all, uint64_t *most) {
     const uint64_t ns = os_monotonic_ns() - from;
@@ -176,7 +176,7 @@ static uint64_t g_job, g_ran;         // the last job, and what it was called wi
 static int g_opened, g_as_known;      // as_known: the two were the same in the last frame
 static uint64_t g_opened_at, g_ended_at; // when the groups were opened and when the last job began
 static int g_taken;                   // the last job: 1 begun by itself, 2 by GameThread, 3 done by GameThread
-static __thread int t_last;           // GameThread runs it just now
+static __thread int t_last;           // GameThread runs it just now: 1 about to begin, 2 in it
 static uint64_t g_slower;             // ns
 static void slows(uint64_t run) { // two at a time and never GameThread, so that there are threads left for the animations
     static const uint64_t reads[] = {0x142930ff0, 0x142884800, 0x1423aae30, 0x1423b0ab0, 0x142450da0, 0x142450db0};
@@ -194,8 +194,12 @@ __attribute__((used)) void bg3_overlap_opened(uint64_t job) {
 }
 // The last job begins. 1: GameThread has already done it, so there is nothing to do.
 __attribute__((used)) uint64_t bg3_overlap_last(uint64_t job) {
-    if (t_last) return 0;
+    if (t_last == 1) { t_last = 2; return 0; }
     g_ran = job, g_ended_at = os_monotonic_ns();
+    if (t_last) { // while it waited in there it took on another job, and that was itself. See until_seen
+        if (!g_sum.nested++) fprintf(stderr, "[overlap] the last job came to itself\n");
+        return 1;
+    }
     int was = 0;
     if (__atomic_compare_exchange_n(&g_taken, &was, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 0;
     while (was == 2) os_sleep_ns(20000), was = __atomic_load_n(&g_taken, __ATOMIC_ACQUIRE); // the job has to stay until GameThread is through
@@ -260,6 +264,14 @@ static void until_done(const void *group) {
     const uint32_t *flags = (const uint32_t *)(const void *)((const uint8_t *)group + FLAGS);
     while ((__atomic_load_n(flags, __ATOMIC_ACQUIRE) & (IN_USE | IS_DONE)) == IN_USE) os_sleep_ns(20000);
 }
+// The last job closes the group with what was seen, waits until its jobs are done, and does other jobs meanwhile. If GameThread runs it early, one
+// of those can be the last job itself, whose own turn has come: that counted the group down twice, and the first one waited for ever. So
+// GameThread begins with it only when nothing is left in that group but the one that the last job itself takes away.
+static const uint64_t SEEN = 0x147d209a0;
+static void until_seen(void) {
+    const uint32_t *w = *(const uint32_t *const volatile *)(uintptr_t)(SEEN + g_bg3_moved);
+    while ((__atomic_load_n(w + 1, __ATOMIC_ACQUIRE) & (IN_USE | CLOSED)) == IN_USE && __atomic_load_n(w, __ATOMIC_ACQUIRE) > 1) os_sleep_ns(20000);
+}
 static void until_drawn(void) { until_done((const void *)(uintptr_t)last_group()); }
 static uint8_t *g_animations; // whose entry is taken out
 static uint64_t g_before;
@@ -287,6 +299,7 @@ static const void *on(void) {
         break;
     case ITS_GROUPS:
         while (g_now.n) until_done(g_now.group[--g_now.n]);
+        until_seen();
         g_now.step = LAST_BEGINS;
         break;
     case LAST_BEGINS: {
@@ -426,6 +439,25 @@ void bg3_overlap_frame(void) {
             g_sum.frames, g_sum.early, g_sum.sooner, g_sum.animated, (double)g_sum.opens / n / 1e6, (double)g_sum.most_opens / 1e6, (double)g_sum.loop / n / 1e6, (double)g_sum.moves / n / 1e6, (double)g_sum.most_moves / 1e6, (double)g_sum.beside / n / 1e6, g_sum.met, (double)g_sum.begins / n / 1e6, (double)g_sum.waited / n / 1e6, (double)g_sum.most_waited / 1e6, g_sum.late, g_sum.wrong, g_sum.again, g_sum.full,
             (double)g_sum.recording / n / 1e6, (double)g_sum.drawing / n / 1e6, (double)g_sum.held / n / 1e6, (double)g_sum.most_held / 1e6, (double)g_sum.section / n / 1e6);
     memset(&g_sum, 0, offsetof(__typeof__(g_sum), signalled)), g_sum.loop = g_sum.beside = g_sum.moves = g_sum.most_moves = g_sum.section = g_sum.begins = g_sum.waited = g_sum.recording = g_sum.drawing = g_sum.opens = g_sum.held = g_sum.most_opens = g_sum.most_waited = g_sum.most_held = 0;
+}
+
+// For a game that stands still: where the waiting is, and the drawing's groups of jobs with how many jobs each still waits for.
+static void tell_group(const char *name, const uint8_t *g) {
+    if (!g) { fprintf(stderr, "[overlap] %s: none\n", name); return; }
+    const uint32_t *w = (const uint32_t *)(const void *)g;
+    const uint64_t *q = (const uint64_t *)(const void *)g;
+    fprintf(stderr, "[overlap] %s %p: %d left, flags %x (1 in use, 2 begun, 4 closed, 8 done), +25c %u, +260 %x, queue %d, after it %llx %llx, before it %llx %llx\n", name, (const void *)g, (int)w[0], w[1],
+            w[0x25c / 4], w[0x260 / 4], (int)w[0x264 / 4], (unsigned long long)q[0x250 / 8], (unsigned long long)q[0x258 / 8], (unsigned long long)q[0x268 / 8], (unsigned long long)q[0x270 / 8]);
+}
+void bg3_overlap_tell(void) {
+    if (!g_ways) return;
+    fprintf(stderr, "[overlap] now: what %d, step %d, n %d, first %d; opened %d, taken %d, as known %d, drawing %d, through %d, later %d, held %d, done %d, job %llx, ran %llx\n", g_now.what, g_now.step, g_now.n,
+            g_now.first, g_opened, g_taken, g_as_known, g_drawing, g_through, g_later, g_holds, g_done, (unsigned long long)g_job, (unsigned long long)g_ran);
+    static const struct { const char *name; uint64_t at; } of[] = {{"what was seen", SEEN}, {"last", 0x147d200c0}, {"animations", 0x147d200c8}, {"animations of the update", 0x147c09dc8}};
+    for (int i = 0; i < 4; i++) tell_group(of[i].name, *(const uint8_t *const volatile *)(uintptr_t)(of[i].at + g_bg3_moved));
+    unsigned char *of_views[BG3_VIEW_READERS];
+    const int n = bg3_view_readers(of_views);
+    for (int i = 0; i < n; i++) tell_group("a view's", (const uint8_t *)of_views[i]);
 }
 
 static const uint64_t CHARACTERS = 0x143736e70, ANIMATIONS = 0x145b0e1f0; // ecl::CharacterManager, ecl::AnimationUpdateSystem

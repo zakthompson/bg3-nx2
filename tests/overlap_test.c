@@ -3,8 +3,13 @@
 #include "../platform/os/os.h"
 static unsigned long long g_test_now = 1000000000;
 #define os_monotonic_ns() (g_test_now += 1000000)
+// The group with what was seen: how many it still waits for, one of them until the last job closes it, and flags. A job of it is done whenever GameThread sleeps.
+static unsigned g_seen[4] = {1, 3}, g_slept;
+static void test_sleeps(void) { g_slept++; if (g_seen[0] > 1) g_seen[0]--; }
+#define os_sleep_ns(ns) ((void)(ns), test_sleeps())
 #include "../runtime/src/overlap.c"
 #undef os_monotonic_ns
+#undef os_sleep_ns
 #include <assert.h>
 
 volatile uint64_t bg3_played_from = 1;
@@ -146,7 +151,7 @@ int main(void) {
     for (int i = 0; i < READERS; i++) { const uint8_t *copy; memcpy(&copy, code + READERS_AT + reader[i].at, 8), assert(copy == g_clock + reader[i].is); }
     assert(!memcmp(before + PLAIN, code + PLAIN, SIZE - PLAIN) && !os_code_seal(&place_));
 
-    g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2], g_game[1] = 0x5678;
+    g_bg3_moved = (uint64_t)(uintptr_t)g_game - 0x147d200c0, g_game[0] = (uint64_t)(uintptr_t)g_group[2], g_game[1] = 0x5678, g_game[(SEEN - 0x147d200c0) / 8] = (uint64_t)(uintptr_t)g_seen;
     uint64_t *const clock = (uint64_t *)(uintptr_t)(CLOCK + g_bg3_moved);
     g_runs_held[HOLDS_SYNC] = g_runs_held[HOLDS_EFFECTS] = g_runs_held[HOLDS_QUEUE] = g_runs_held[HOLDS_CALLS] = waits;
     g_node.system = &g_system, g_system.run = THIS + g_bg3_moved, g_ways = LATER;
@@ -225,6 +230,13 @@ int main(void) {
     { const State a = PLAIN_(LOOP), b = MINE(WAIT); assert(!memcmp(&a, &b, sizeof a) && !g_event && g_taken == 3); } // goes on at the loop's start
     CALLED(0x1234);
     SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known && !g_taken);
+    // The last job waits for that group and does other jobs meanwhile, and one of those could be itself. So nothing may be left in it by then.
+    SAME(OPENED), g_seen[0] = 4, g_slept = 0, (void)MINE(WAIT), CALLED(0x1234), assert(g_taken == 3 && g_seen[0] == 1 && g_slept == 3);
+    SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    SAME(OPENED), g_seen[0] = 4, g_seen[1] = 7, g_slept = 0, (void)MINE(WAIT), CALLED(0x1234), assert(!g_slept), g_seen[0] = 1, g_seen[1] = 3; // closed: that job has begun
+    SKIPS_LAST(), SAME(SIGNAL), CALLED(), assert(g_as_known);
+    // If it still comes to itself in there, it isn't done twice.
+    t_last = 1, g_taken = 2, SAME(LAST), assert(!g_sum.nested), SKIPS_LAST(), assert(g_sum.nested == 1 && g_taken == 2), t_last = g_taken = 0, g_ran = 0;
     // The drawing was quicker: the last job is on its way already, so this only waits for it.
     DRAWN(), (void)MINE(WAIT), CALLED(0x1234), assert(g_taken == 1), SAME(SIGNAL), CALLED(), assert(g_as_known);
     // The groups aren't as expected, the job was another one, or the drawing has opened nothing: as the game does it.

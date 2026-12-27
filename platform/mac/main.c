@@ -2,6 +2,7 @@
 // as the console. For finding faults without the console; it isn't meant for playing.
 //
 //   bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments for the game]
+#include "../../runtime/src/overlap.h"
 #include "bg3_cpu.h"
 #include "../os/archive_cache.h"
 #include "../os/first_settings.h"
@@ -37,6 +38,7 @@ static void list(int sig) { // kill -USR1
     archive_report(text, sizeof text);
     fprintf(stderr, "[files] %s\n", text);
     bg3_list_threads();
+    bg3_overlap_tell();
 }
 
 static void snapshot(int sig) { // kill -USR2: the game's memory into BG3_SNAPSHOT, for tools/heap.py. It holds the game's data: never commit it
