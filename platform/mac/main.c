@@ -7,6 +7,7 @@
 #include "../os/archive_cache.h"
 #include "../os/first_settings.h"
 #include "../os/os.h"
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <mach-o/dyld.h>
@@ -85,6 +86,20 @@ static void crashed(int sig, siginfo_t *si, void *context) {
     if (!fn && ts) {
         const char *import = bg3_tramp_name(ts->cpu.rip);
         fprintf(stderr, "[crash] in host code (lr 0x%llx: game function 0x%llx); last import %s\n", lr, w64_jit_lookup_host_pc(lr, &off), import ? import : "unknown");
+    }
+    if (!fn) { // which library, and who called it there
+        uint64_t frame = __darwin_arm_thread_state64_get_fp(*h), at = pc, next = lr;
+        for (int i = 0; i < 12 && at; i++) {
+            Dl_info d;
+            if (dladdr((void *)(uintptr_t)at, &d) && d.dli_fname) {
+                const char *file = strrchr(d.dli_fname, '/');
+                fprintf(stderr, "    %s %s + 0x%llx (at 0x%llx of the file)\n", file ? file + 1 : d.dli_fname, d.dli_sname ? d.dli_sname : "?", at - (uint64_t)(uintptr_t)d.dli_saddr, at - (uint64_t)(uintptr_t)d.dli_fbase);
+            } else fprintf(stderr, "    0x%llx\n", at);
+            if (i == 0) { at = next; continue; }
+            const uint64_t *f = (const uint64_t *)(uintptr_t)frame;
+            if (!frame || frame & 15) break;
+            frame = f[0], at = f[1] & 0x7fffffffffull;
+        }
     }
     if (ts) bg3_print_stack(ts, fn ? h->__x[4] : ts->cpu.r[R_RSP]);
     _exit(128 + sig);

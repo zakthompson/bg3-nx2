@@ -168,6 +168,18 @@ static void make(Kind *k) { // with the lock
     if (r) k->ours = VK_NULL_HANDLE;
     fprintf(stderr, "[unseen] pipeline %d for boxes, of %d kinds: %d, depth compared with %d\n", (int)(k - g_kind), g_kinds, (int)r, (int)depth.depthCompareOp);
 }
+// The game destroys a render pass (seen in the last battle, among them passes of kinds that had not been needed yet). Ours can only be made while that is still
+// there, and the same handle can come again for another pass, which such a kind must not be taken for.
+void bg3_box_pass_gone(VkRenderPass pass) {
+    if (!g_start || !pass) return;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_kinds; i++) {
+        if (g_kind[i].pass != pass) continue;
+        if (!g_kind[i].tried) make(g_kind + i);
+        g_kind[i].pass = VK_NULL_HANDLE;
+    }
+    pthread_mutex_unlock(&g_lock);
+}
 int bg3_box_draw(VkCommandBuffer cb, VkPipeline last, VkBuffer vertices, VkDeviceSize at, VkQueryPool pool, uint32_t first, uint32_t n, const uint32_t *count, const PlacedBox *box, uint32_t slot) {
     uint32_t all = 0;
     for (uint32_t i = 0; i < n; i++) all += count[i];

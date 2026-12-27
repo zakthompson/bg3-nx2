@@ -2284,6 +2284,11 @@ static int32_t vk_unseen_CreateDescriptorSetLayout(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) bg3_box_set_layout(*out, in);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
+static int32_t vk_unseen_DestroyRenderPass(SeCpu *c, void *ctx) {
+    bg3_box_pass_gone((VkRenderPass)SYSV_ARG1(c));
+    ((PFN_vkDestroyRenderPass)ctx)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkRenderPass)SYSV_ARG1(c), (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG2(c));
+    return sysv_ret_void(c);
+}
 static int32_t vk_unseen_CreatePipelineLayout(SeCpu *c, void *ctx) {
     const VkPipelineLayoutCreateInfo *in = (const VkPipelineLayoutCreateInfo *)(uintptr_t)SYSV_ARG1(c);
     VkPipelineLayout *out = (VkPipelineLayout *)(uintptr_t)SYSV_ARG3(c);
@@ -5543,6 +5548,8 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_thunk_CmdSetFragmentShadingRateKHR, host_fn);
     } else if (bg3_unseen_wanted() && strcmp(name, "vkCreateDescriptorSetLayout") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_unseen_CreateDescriptorSetLayout, host_fn);
+    } else if (bg3_unseen_wanted() && strcmp(name, "vkDestroyRenderPass") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_unseen_DestroyRenderPass, host_fn);
     } else if (bg3_unseen_wanted() && strcmp(name, "vkCreatePipelineLayout") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_unseen_CreatePipelineLayout, host_fn);
     } else if (strcmp(name, "vkCreateShaderModule") == 0) {

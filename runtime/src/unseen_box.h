@@ -11,6 +11,7 @@ void bg3_box_layout(VkPipelineLayout l, const VkPipelineLayoutCreateInfo *in);
 // Every pipeline the game makes. depth_only: for the pass that draws the picture's depth. asks: for one in which boxes are drawn, 1: the picture's,
 // which is drawn into the finished depth; 2: a shadow map of the sun, which makes its own depth
 void bg3_box_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in, int depth_only, int asks);
+void bg3_box_pass_gone(VkRenderPass pass); // before the game destroys it
 int bg3_box_ready(void); // whether boxes can be drawn at all
 // At the end of the pass, with the game's pipeline `last` bound. `n` queries from `first` on, each for as many of the boxes as `count` says, one after the other; binds everything
 // of the game's again. 0: not possible with this pipeline, nothing was drawn.
