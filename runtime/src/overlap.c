@@ -413,8 +413,16 @@ __attribute__((used)) const void *bg3_overlap_at(int what, const void *of) {
             const uint8_t *system = *(const uint8_t *const *)(const void *)((const uint8_t *)of + 0x20);
             const uint64_t runs = system ? *(const uint64_t *)(const void *)(system + 0x18) - g_bg3_moved : 0;
             const int all = runs && (runs == g_until[1] || ((g_ways & LAST_FIRST) == ANIMATED && runs == g_until[0]) || (runs == ADDS_EFFECTS && g_drawing));
-            if (runs && runs == g_until[0]) g_met = 1;
-            else if (!all) break;
+            if (runs && runs == g_until[0]) {
+                g_met = 1;
+                // From here on things move while the recording may still read where they are. The console doesn't tell where it crashed, so this is written
+                // down at once: if it is the last line of a log, that is what to look at.
+                static uint32_t times;
+                if (g_drawing && (g_ways & LAST_FIRST) == LAST_FIRST && g_at[AT_EARLY] && g_ended_at < g_opened_at)
+                    fprintf(stderr, "[overlap] %u: things move, and the drawing isn't through, %.1f ms after the signal\n", ++times, (double)(os_monotonic_ns() - g_sum.signalled) / 1e6);
+            }
+            if (runs != g_until[0] && !all) break;
+            if (!runs) break;
             passes(AT_MEETS);
             if (g_ways == ONLY_HOLDS && bg3_overlap_watch) bg3_overlap_watch(OVERLAP_HELD, NULL);
             if (g_event) next = owes(what, of, all);
