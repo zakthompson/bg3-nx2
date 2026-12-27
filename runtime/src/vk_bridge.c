@@ -3683,10 +3683,15 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         }
     }
     uint32_t thing = 0;
-    if (__builtin_expect(cbi && cbi->unseen, 0) && bg3_unseen_on()) {
+    if (__builtin_expect(cbi && cbi->unseen, 0) && ic / 3 * insc >= (uint32_t)bg3_unseen_wanted() && bg3_unseen_on()) {
         float place[3];
+        const uint64_t t0 = bg3_unseen_ticks();
         const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);
-        if (bg3_unseen_skip(cbi->unseen, which, place, ic / 3 * insc, &thing)) return;
+        bg3_unseen_took(UNSEEN_T_WHICH, t0);
+        const uint64_t t1 = bg3_unseen_ticks();
+        const int skip = bg3_unseen_skip(cbi->unseen, which, place, ic / 3 * insc, &thing);
+        bg3_unseen_took(UNSEEN_T_DECIDE, t1);
+        if (skip) return;
         if (cbi->unseen != UNSEEN_PICTURE) thing = 0;
     }
     if (cbi) ic = bg3_vk_index_draw(&cbi->index, cb, ic, insc, fi, vo, finst);
@@ -3696,7 +3701,12 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
     int query = -1;
-    const int asked = __builtin_expect(thing != 0, 0) ? bg3_unseen_begin(cb, thing) : -1;
+    int asked = -1;
+    if (__builtin_expect(thing != 0, 0)) {
+        const uint64_t t0 = bg3_unseen_ticks();
+        asked = bg3_unseen_begin(cb, thing);
+        bg3_unseen_took(UNSEEN_T_ASK, t0);
+    }
     if (__builtin_expect(cbi && cbi->seen, 0) && asked < 0 && bg3_visible_on()) {
         float place[3] = {0};
         const uint64_t which = bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, place);

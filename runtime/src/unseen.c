@@ -4,7 +4,9 @@
 // is left out of all three passes from then on, but drawn again every AGAIN frames to ask once more.
 //
 // So a thing that comes into view is missing for up to AGAIN frames and those that a result takes. This is for measuring what can be gained
-// (BG3_UNSEEN=1, in turns with BG3_AB=unseen:<s>); for playing, what is left out has to be asked about in every frame.
+// (BG3_UNSEEN=<triangles>, in turns with BG3_AB=unseen:<s>); for playing, what is left out has to be asked about in every frame.
+//
+// Smaller things than that are drawn without a look: asking about all of the 700 in a frame of Act 3 cost more than it saved (log 172).
 //
 // A thing is known by its model and how it is turned (bg3_vk_index_which), and by its place. Places count from the camera, so they move with it:
 // one is taken for the same if it is within a metre, and it is only left out if all of its kind so near can't be seen.
@@ -31,9 +33,25 @@ static PFN_vkGetQueryPoolResults g_results;
 static int g_off;
 static uint64_t g_left_out[4], g_drawn[4]; // triangles, by pass
 
+static uint64_t g_took[UNSEEN_TIMES], g_times[UNSEEN_TIMES];
+void bg3_unseen_took(int what, uint64_t since) {
+    __atomic_fetch_add(g_took + what, bg3_unseen_ticks() - since, __ATOMIC_RELAXED);
+    __atomic_fetch_add(g_times + what, 1, __ATOMIC_RELAXED);
+}
+static void tell_times(uint32_t frames) {
+    static const char *const name[UNSEEN_TIMES] = {"reading which", "deciding", "asking", "answers", "reset"};
+    uint64_t hz;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
+    fprintf(stderr, "[unseen] work per frame:");
+    for (int i = 0; i < UNSEEN_TIMES; i++) {
+        const double took = (double)__atomic_exchange_n(g_took + i, 0, __ATOMIC_RELAXED), times = (double)__atomic_exchange_n(g_times + i, 0, __ATOMIC_RELAXED);
+        fprintf(stderr, "%s %s %.3f ms, %.0f times", i ? ";" : "", name[i], took * 1e3 / (double)hz / frames, times / frames);
+    }
+    fprintf(stderr, "\n");
+}
 int bg3_unseen_wanted(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("BG3_UNSEEN"); on = e && atoi(e) > 0; }
+    if (on < 0) { const char *e = getenv("BG3_UNSEEN"); on = e && atoi(e) > 0 ? atoi(e) : 0; }
     return on;
 }
 int bg3_unseen_on(void) { return g_pool && !__atomic_load_n(&g_off, __ATOMIC_RELAXED); }
@@ -97,20 +115,26 @@ void bg3_unseen_end(VkCommandBuffer cb, int query) {
 void bg3_unseen_frame(void) {
     if (!g_pool) return;
     static struct { uint64_t pixels, there; } got[ASKED];
-    static uint32_t frames;
+    static uint32_t frames, on;
     pthread_mutex_lock(&g_lock);
     g_frame++;
     const uint32_t f = g_frame % FRAMES, n = g_asks[f]; // the oldest, and the next to be filled
     if (n) {
+        const uint64_t t0 = bg3_unseen_ticks();
         memset(got, 0, n * sizeof *got);
         g_results(g_dev, g_pool, f * ASKED, n, n * sizeof *got, got, sizeof *got, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         for (uint32_t i = 0; i < n; i++) if (got[i].there) answer(g_asked[f][i].thing, g_asked[f][i].life, got[i].pixels);
-        g_reset(g_dev, g_pool, f * ASKED, ASKED);
+        bg3_unseen_took(UNSEEN_T_ANSWERS, t0);
+        const uint64_t t1 = bg3_unseen_ticks();
+        g_reset(g_dev, g_pool, f * ASKED, n); // only those that were used
+        bg3_unseen_took(UNSEEN_T_RESET, t1);
         g_asks[f] = 0;
     }
     const int off = bg3_ab_off("unseen");
     if (off != g_off) forget(), __atomic_store_n(&g_off, off, __ATOMIC_RELAXED);
+    on += !off;
     if (++frames % 600 == 0) {
+        tell_times(on ? on : 1), on = 0; // per frame with this switched on
         fprintf(stderr, "[unseen] left out, of all known triangles: depth %.0f%%, picture %.0f%%, motion %.0f%%; %u things\n", 100. * (double)g_left_out[1] / (double)(g_left_out[1] + g_drawn[1] + 1),
                 100. * (double)g_left_out[2] / (double)(g_left_out[2] + g_drawn[2] + 1), 100. * (double)g_left_out[3] / (double)(g_left_out[3] + g_drawn[3] + 1), g_things);
         memset(g_left_out, 0, sizeof g_left_out), memset(g_drawn, 0, sizeof g_drawn);
