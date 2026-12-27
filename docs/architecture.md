@@ -153,8 +153,8 @@ exists, every pipeline's shaders go there. The first fault found with it: Molten
   makes its own shaders (`tests/spv_index`); it needs spirv-tools.
 - `BG3_HIDE_WORLD=1` (set on the console) leaves out the world's triangles while the game draws the tall view of the character, as
   in the inventory, whose page covers the screen.
-- `BG3_NO_ZPRE=1` leaves out the depth pass for everything that has no holes; the G-buffer pass then writes the depth itself. On the
-  Mac a frame takes 17.1 instead of 18.7 ms. Off until it has been tried on the console.
+- `BG3_NO_ZPRE=3` (set on the console) leaves out of the depth pass what the G-buffer pass can draw with its own depth: everything solid, and what has
+  holes only around the character while those are switched off (`depth_pass.c`). 0.5 to 1.3 ms of the graphics chip's time per frame (logs 212 and 217).
 
 ### Shaders between runs
 

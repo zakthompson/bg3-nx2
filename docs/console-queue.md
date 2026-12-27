@@ -646,4 +646,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   console's heap instead of 35 to 90, and it loaded. One run; it doesn't prove that the crash is gone.
 - The three loads on the Mac with freed memory overwritten say nothing about the skipping: `BG3_UNSEEN` isn't a default there, so it was off. Two loads with it on went through as well.
 - Looked into on the way, and not the cause: when a pass of the sun ends, the vertex buffer that the game had bound is bound again, and that could be one from an earlier
-  recording. What is remembered is now forgotten when a recording begins, and the log counts how often it would have mattered: never in two loads on the Mac.
+  recording. What is remembered is now forgotten when a recording begins, and the log counts how often it would have mattered: never in two loads on the Mac, two to four times per run on the console, and once the older buffer was gone already (log 217).
+- **Logs 212 to 216: five loads of Act 3 with the settings that had crashed, none crashed** (before: 5 of 9 did). The console's heap never ran full, at least 148 MiB of it stayed free, and
+  no request of the C library needed the region. If the crash still came as often as before, five good loads in a row would happen about once in 60 times. Which request ended the older
+  runs was never seen.
+- **The depth pass with less in it, on the console** (`BG3_NO_ZPRE=3`, handheld clocks, 360p, turns of 3 s, the graphics chip's own time): Act 3 0.46 ± 0.05 ms less standing and
+  1.33 ± 0.43 walking (log 212; whole frames 0.03 ± 0.17 and 1.66 ± 0.53), Nautiloid 1.22 ± 0.04 and 0.65 ± 0.15 (log 217; whole frames the same). In Act 3 many of the triangles have holes of
+  other kinds and stay. Nine pictures of the Nautiloid looked at, nothing wrong. **On by default on the console now.**
