@@ -1,10 +1,12 @@
-// The program's requests of 1 MiB and more, served from blocks.h instead of the console's allocator, and a count of the others.
+// The program's requests of 128 KiB and more, served from blocks.h instead of the console's allocator, and a count of the others.
 //
 // That allocator fits a request of 16 MiB or more into one of its 32 MiB chunks or begins a new one, so two of 16 MiB + 64 KiB,
 // which is what the graphics driver takes its memory in, need 64 MiB: of 8942 MiB only 4529 could be used like that
 // (tests/console_heap_test.c). Act 3 twice ended with "growth of 0x1000000 bytes failed", with 780 and 700 MiB free.
 // Since nearly all memory is one region (main.c) that allocator only has the rest, so all that adds up must come here. That includes the
 // driver's chunks of 4 MiB + 64 KiB, 830 MiB in the menu: with a limit of 16 MiB they used up the rest and the game crashed (logs 38, 39).
+// With a limit of 1 MiB what was left ran full in Act 3 all the same: 35 to 90 of 768 MiB were free, and in some runs none (logs 199 to 208). From 128 KiB on,
+// 158 MiB and more stay free (log 209). Below that the steps of 64 KiB would waste too much.
 // The linker sends the whole program's calls here (--wrap in tools/build_switch2.sh).
 #include "../os/blocks.h"
 #include "../os/os.h"
@@ -23,10 +25,12 @@ size_t __real_malloc_usable_size(void *at);
 size_t __real_heapGetFreeSize(void);
 #endif
 
-enum { BIG_LEAST = 1 << 20, BIG_COUNT = 1 << 14 };
+enum { BIG_LEAST = 128 << 10, BIG_COUNT = 1 << 14 };
 static struct { void *at; size_t size; } g_big[BIG_COUNT];
 static int g_bigs;
 static size_t g_big_sum;
+static size_t g_big_least = BIG_LEAST; // BG3_BIG_LEAST=<KiB>
+void switch2_big_from(size_t least) { __atomic_store_n(&g_big_least, least, __ATOMIC_RELAXED); } // any time: what is given back is looked up
 static pthread_mutex_t g_big_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // ---- What the rest consists of: live bytes by size, and by who asked for the larger ones.
@@ -127,13 +131,13 @@ static void *or_block(void *at, size_t size) {
     return at;
 }
 static void *get(size_t size, const void *who) {
-    void *at = size >= BIG_LEAST ? big_alloc(size) : NULL;
+    void *at = size >= __atomic_load_n(&g_big_least, __ATOMIC_RELAXED) ? big_alloc(size) : NULL;
     if (at || !(at = __real_malloc(size))) return or_block(at, size);
     count(at, who, 1);
     return at;
 }
 static void *get_aligned(size_t align, size_t size, const void *who) {
-    void *at = size >= BIG_LEAST && align <= BLOCKS_STEP ? big_alloc(size) : NULL;
+    void *at = size >= __atomic_load_n(&g_big_least, __ATOMIC_RELAXED) && align <= BLOCKS_STEP ? big_alloc(size) : NULL;
     if (at) return at;
     if (!(at = __real_memalign(align, size))) return align <= BLOCKS_STEP ? or_block(at, size) : NULL;
     count(at, who, 1);
@@ -143,7 +147,7 @@ void *__wrap_malloc(size_t size) { return get(size, __builtin_return_address(0))
 void *__wrap_calloc(size_t n, size_t size) {
     size_t all;
     if (__builtin_mul_overflow(n, size, &all)) return NULL;
-    void *at = all < BIG_LEAST ? __real_calloc(n, size) : NULL;
+    void *at = all < __atomic_load_n(&g_big_least, __ATOMIC_RELAXED) ? __real_calloc(n, size) : NULL;
     if (at) return count(at, __builtin_return_address(0), 1), at;
     return (at = get(all, __builtin_return_address(0))) ? memset(at, 0, all) : NULL;
 }
@@ -172,7 +176,7 @@ void __wrap_free(void *at) {
 void *__wrap_realloc(void *at, size_t size) {
     const size_t old = big_size(at);
     if (!at) return get(size, __builtin_return_address(0));
-    if (old || size >= BIG_LEAST) {
+    if (old || size >= __atomic_load_n(&g_big_least, __ATOMIC_RELAXED)) {
         const size_t had = old ? old : __real_malloc_usable_size(at);
         if (!size) return __wrap_free(at), NULL;
         void *to = get(size, __builtin_return_address(0));
@@ -180,10 +184,28 @@ void *__wrap_realloc(void *at, size_t size) {
         return to;
     }
     count(at, NULL, -1);
+    const size_t had = __real_malloc_usable_size(at);
     void *to = __real_realloc(at, size);
     count(to ? to : size ? at : NULL, __builtin_return_address(0), 1);
+    if (!to && size && (to = or_block(NULL, size))) memcpy(to, at, had < size ? had : size), __wrap_free(at); // no room to grow there
     return to;
 }
+// The C library's own requests, for files that are opened, strdup, asprintf and posix_memalign. Those went past all this and got nothing when the
+// console's heap was full, and not everyone checks: the driver clears what it got from posix_memalign in any case.
+static void *for_library(void *at, size_t size, const void *who) {
+    static int told;
+    if (at && big_size(at) && size < __atomic_load_n(&g_big_least, __ATOMIC_RELAXED) && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 20) {
+        char text[120];
+        snprintf(text, sizeof text, "[mem] the C library would have got nothing: %zu bytes for %+lld\n", size, (long long)((intptr_t)who - (intptr_t)switch2_heap_report));
+        fputs(text, stderr);
+    }
+    return at;
+}
+void *__wrap__malloc_r(void *r, size_t size) { return (void)r, for_library(get(size, __builtin_return_address(0)), size, __builtin_return_address(0)); }
+void *__wrap__calloc_r(void *r, size_t n, size_t size) { return (void)r, for_library(__wrap_calloc(n, size), n * size, __builtin_return_address(0)); }
+void *__wrap__memalign_r(void *r, size_t align, size_t size) { return (void)r, for_library(get_aligned(align, size, __builtin_return_address(0)), size, __builtin_return_address(0)); }
+void *__wrap__realloc_r(void *r, void *at, size_t size) { return (void)r, for_library(__wrap_realloc(at, size), size, __builtin_return_address(0)); }
+void __wrap__free_r(void *r, void *at) { (void)r, __wrap_free(at); }
 size_t __wrap_malloc_usable_size(void *at) {
     const size_t size = big_size(at);
     return size ? size : __real_malloc_usable_size(at);

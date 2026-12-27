@@ -428,6 +428,12 @@ static const uint8_t *bytes_of(uint64_t buffer, uint64_t *size) {
     return start;
 }
 const uint8_t *bg3_vk_index_bytes(uint64_t buffer, uint64_t *size) { return bytes_of(buffer, size); }
+int bg3_vk_index_known(uint64_t buffer) {
+    pthread_mutex_lock(&g_lock);
+    const int known = find(buffer) != NULL;
+    pthread_mutex_unlock(&g_lock);
+    return known;
+}
 uint64_t bg3_vk_index_model(const IndexState *s, uint32_t first, int32_t vertex) {
     return s->of ? ((uint64_t)s->of->serial << 32 | first) ^ (uint64_t)(uint32_t)vertex * 0x9e3779b97f4a7c15ull : 0;
 }

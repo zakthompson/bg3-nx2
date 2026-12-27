@@ -2,6 +2,7 @@
 #define os_thread_prefer told_to
 #define os_thread_start starts
 #define os_stuck_report reports
+#define os_busy_report reports
 #include "../runtime/src/prefer.c"
 #include <assert.h>
 

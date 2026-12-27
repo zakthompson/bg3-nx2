@@ -202,7 +202,7 @@ static void monitor(void *unused) {
         fprintf(stderr, "[monitor] %.0f s: %.1f fps, %llu MiB free, cores busy:%s; CPU %u, GPU %u, memory %u MHz; %s\n", (double)now / 1e9,
                 (double)(shown - frames) / seconds, (unsigned long long)os_free_memory() >> 20, busy, mhz(PcvModuleId_CpuBus),
                 mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld");
-        // Pieces, pages, the game's image and all requests of 1 MiB and more, so also the archives' cache, are cut from blocks; the rest is in the console's heap.
+        // Pieces, pages, the game's image and all requests of 128 KiB and more, so also the archives' cache, are cut from blocks; the rest is in the console's heap.
         const size_t taken = os_total_memory() - os_free_memory(), region = blocks_taken(), blocks = region - blocks_unused(), cache = archive_cache_taken();
         fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu of %zu in blocks (pieces %zu of %zu of addresses, small pages %zu, archives %zu) + %zd others; graphics %zu; outside the blocks %zd free; in the blocks: largest free piece %zu, room for %zu in the game's pieces\n",
                 taken >> 20, blocks >> 20, region >> 20, pieces_taken() >> 20, pieces_reserved() >> 20, pages_taken() >> 20, cache >> 20,

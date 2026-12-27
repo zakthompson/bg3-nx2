@@ -15,6 +15,7 @@
 //   BG3_STUCK_TEST=<s>  writes that file once, so long after the first picture of the world, though nothing is wrong: to see that it works.
 //   BG3_WATCH_FROM=<n>  writes it again and again from picture n on, 400 pictures long: for a crash that always comes at the same place. A fault
 //                       ends the program at once, but what was written shortly before is there.
+//   BG3_WATCH_BUSY=1    it only writes what is at work, in short: all of it takes so long that such a crash stayed away (log 205)
 //   BG3_PREFER_GUARD=0  it only does that, and doesn't step in before: to find out what happens without it.
 #include "prefer.h"
 #include "vk_ab.h"
@@ -88,9 +89,10 @@ static void before_all(void *arg) {
     uint64_t test_at = test && atoi(test) > 0 ? os_monotonic_ns() + (uint64_t)atoi(test) * 1000 * MS : 0;
     const char *from = getenv("BG3_WATCH_FROM");
     const uint64_t watch = from ? (uint64_t)atoi(from) : 0;
+    const int busy = getenv("BG3_WATCH_BUSY") && atoi(getenv("BG3_WATCH_BUSY")) > 0;
     for (;; os_sleep_ns(10 * MS)) {
         const uint64_t pictures = __atomic_load_n(&bg3_frames_presented, __ATOMIC_RELAXED);
-        if (watch && pictures >= watch && pictures < watch + 400) os_stuck_report("watching");
+        if (watch && pictures >= watch && pictures < watch + 400) busy ? os_busy_report("watching") : os_stuck_report("watching");
         if (test_at && os_monotonic_ns() >= test_at) test_at = 0, os_stuck_report("only a test"), os_stuck_report("only a test, once more");
         guard(os_monotonic_ns(), __atomic_load_n(&g_beat, __ATOMIC_RELAXED), pictures);
     }

@@ -497,7 +497,7 @@ static int game_calls(char *line, int n, size_t size, uint64_t at) { // the plac
 }
 // Any lock may be held by a thread that has stopped, so this waits for none: not for the log's, not for
 // the list of threads, and not for the heap's (printing a number with a fraction allocates).
-void os_stuck_report(const char *why) {
+static void report(const char *why, int busy) { // busy: only threads that computed since the last time, and less of each
     static uint64_t main_ticks;
     static char line[4000];
     if (g_stuck < 0) return;
@@ -513,6 +513,10 @@ void os_stuck_report(const char *why) {
         u64 all = 0;
         s32 priority = -1;
         svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1), svcGetThreadPriority(&priority, h);
+        if (busy && (all == *before || s == t_started)) {
+            if (!s) break;
+            continue;
+        }
         n = snprintf(line, sizeof line, "%-15s handle %x priority %x computed %llu us", !s ? "main" : s->name[0] ? s->name : "?", h, (unsigned)priority, (unsigned long long)armTicksToNs(all - *before) / 1000);
         *before = all;
         ThreadContext c;
@@ -529,6 +533,7 @@ void os_stuck_report(const char *why) {
                 n += snprintf(line + n, sizeof line - (size_t)n, " %llx", (unsigned long long)frame[1]);
             n += snprintf(line + n, sizeof line - (size_t)n, "; the game's calls:");
             n = game_calls(line, n, sizeof line, c.cpu_gprs[4].x);
+            if (busy) goto next;
             // A thread that sleeps in the kernel comes without its registers. What it waits for and the game's stack are on its own stack then.
             static uint64_t own[200];
             const size_t have = c.sp & 7 ? 0 : os_read_other(c.sp, own, sizeof own) / sizeof *own;
@@ -545,13 +550,16 @@ void os_stuck_report(const char *why) {
                 if (n > title + 24) shown++; else n = before_it; // two calls or more
             }
         }
+    next:
         line[n++] = '\n';
         write(g_stuck, line, (size_t)n);
         if (!s) break;
     }
-    fsync(g_stuck);
+    if (!busy) fsync(g_stuck);
     if (locked) mutexUnlock(&g_threads);
 }
+void os_stuck_report(const char *why) { report(why, 0); }
+void os_busy_report(const char *why) { report(why, 1); }
 void os_yield(void) { svcSleepThread(YieldType_WithCoreMigration); }
 void os_sleep_ns(uint64_t ns) { svcSleepThread(ns ? (s64)ns : YieldType_WithCoreMigration); }
 

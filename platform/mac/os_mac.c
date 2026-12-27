@@ -99,6 +99,7 @@ void os_exit(int code) { _exit(code); }
 void os_thread_name(const char *name) { pthread_setname_np(name); }
 void *os_thread_self(void) { return NULL; }
 void os_stuck_report(const char *why) { (void)why; } // only for the console
+void os_busy_report(const char *why) { (void)why; }
 int os_thread_prefer(const char *name, int on) { (void)name, (void)on; return 0; } // only for the console
 void os_thread_name_other(void *thread, const char *name) { (void)thread, (void)name; }
 uint64_t os_thread_cpu_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }

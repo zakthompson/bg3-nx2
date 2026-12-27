@@ -47,6 +47,7 @@ int os_thread_ahead(void); // from now on the calling thread runs before the oth
 int os_thread_prefer(const char *name, int on); // threads of that name ("main": the first) run before the others whenever they can, or no longer. How many there are
 void os_sleep_ns(uint64_t ns);
 void os_stuck_report(const char *why); // where all threads are, past the log, for a program that stands still. Only from a thread that is ahead of the others
+void os_busy_report(const char *why); // the same in short, and only of those that computed since the last one
 static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }
 
 // ---- Clocks

@@ -113,9 +113,18 @@ static int act3(enum How how) {
     // With the console's heap used up small requests still get something.
     void *last = NULL, *small = NULL;
     while ((small = R->malloc(512 << 10))) *(void **)small = last, last = small;
-    while ((small = R->malloc(8 << 10))) *(void **)small = last, last = small;
+    static const size_t less[] = {8 << 10, 8000, 5000, 3000, 2048};
+    for (int i = 0; i < 5; i++) while ((small = R->malloc(less[i]))) *(void **)small = last, last = small;
     CHECK((small = __wrap_malloc(8 << 10)) && __wrap_malloc_usable_size(small) == 8 << 10);
     __wrap_free(small);
+    CHECK((small = __wrap__malloc_r(NULL, 3000)) && __wrap_malloc_usable_size(small) == 3000 && g_bigs == STAY + MOST + 1); // the C library's, too
+    memset(small, 7, 3000);
+    CHECK((small = __wrap__realloc_r(NULL, small, 5000)) && ((char *)small)[2999] == 7);
+    __wrap__free_r(NULL, small);
+    CHECK((small = __wrap__calloc_r(NULL, 10, 800)) && !((char *)small)[7999]);
+    __wrap__free_r(NULL, small);
+    CHECK((small = __wrap__memalign_r(NULL, 64, 2048)));
+    __wrap__free_r(NULL, small);
     while (last) small = *(void **)last, R->free(last), last = small;
     CHECK(!g_class_bytes[5] && !g_class_count[5] && !g_class_bytes[3] && !g_class_count[3] && g_bigs == STAY + MOST);
     switch2_heap_report(text, sizeof text);

@@ -570,6 +570,7 @@ typedef struct ProfCBInfo {
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
     VkPipeline game_pipe; /* the graphics pipeline that the game bound last, if unseen.c is on */
+    uint64_t old_vertices; /* vertex buffer 0 of the recording before this one, for the log */
     IndexState index;
 } ProfCBInfo;
 
@@ -2937,12 +2938,34 @@ static void vk_pipeline_made(VkPipeline p, const VkGraphicsPipelineCreateInfo *i
     if (is_main_depth(r.fmts[r.depth_idx])) bg3_box_pipeline(p, in, r.att_cnt == 1, r.att_cnt == 6);
     else if (r.att_cnt == 1 && r.fmts[0] == VK_FORMAT_D16_UNORM) bg3_box_pipeline(p, in, 0, 2);
 }
+/* A command buffer is recorded anew: nothing is bound in it. What was bound the last time may have been destroyed since, and
+ * vk_unseen_pass_end below binds the game's vertex buffer again. */
+static VkResult vk_fast_BeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo *in) {
+    ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
+    if (cbi) {
+        cbi->old_vertices = cbi->index.vertices[0].buffer;
+        memset(&cbi->index, 0, sizeof cbi->index), cbi->game_pipe = VK_NULL_HANDLE;
+    }
+    return ((PFN_vkBeginCommandBuffer)g_vkd_vkBeginCommandBuffer)(cb, in);
+}
+static int32_t vk_index_begin_tramp(SeCpu *c) {
+    return sysv_ret(c, (uint64_t)(int64_t)vk_fast_BeginCommandBuffer((VkCommandBuffer)(uintptr_t)SYSV_ARG0(c), (const VkCommandBufferBeginInfo *)(uintptr_t)SYSV_ARG1(c)));
+}
+static void vk_old_vertices(const ProfCBInfo *cbi) { /* how often one from before would have been bound, and how often it was gone already */
+    static uint32_t times, gone;
+    if (cbi->index.vertices[0].buffer || !cbi->old_vertices) return;
+    const uint32_t g = bg3_vk_index_known(cbi->old_vertices) ? __atomic_load_n(&gone, __ATOMIC_RELAXED) : __atomic_add_fetch(&gone, 1, __ATOMIC_RELAXED);
+    const uint32_t n = __atomic_add_fetch(&times, 1, __ATOMIC_RELAXED);
+    if (!(n & (n - 1))) fprintf(stderr, "[unseen] a pass without a vertex buffer 0 of its own: %u times, the one from before was gone in %u\n", n, g);
+}
 /* The G-buffer pass or a shadow map of the sun is about to end: now the boxes around what was left out of it. */
 static inline void vk_unseen_pass_end(VkCommandBuffer cb) {
     if (__builtin_expect(!bg3_unseen_wanted(), 1)) return;
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-    if (cbi && bg3_unseen_asks(cbi->unseen) && bg3_unseen_on())
+    if (cbi && bg3_unseen_asks(cbi->unseen) && bg3_unseen_on()) {
+        vk_old_vertices(cbi);
         bg3_unseen_pass_end(cb, cbi->game_pipe, (VkBuffer)cbi->index.vertices[0].buffer, cbi->index.vertices[0].at);
+    }
 }
 /* The depth state of this pipeline is to be set while drawing (depth_pass.c). */
 static int vk_depth_can_change(VkGraphicsPipelineCreateInfo *to, VkPipelineDynamicStateCreateInfo *dyn, VkDynamicState **states) {
@@ -5490,6 +5513,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         g_vkd_vkCmdBindIndexBuffer = (VkFn4)host_fn;
         va = bg3_register_fast_trampoline(tname, vk_index_bind_tramp, (const void *)vk_fast_CmdBindIndexBuffer);
         w64_jit_register_fast_sysv(va, (const void *)vk_fast_CmdBindIndexBuffer);
+    } else if (bg3_vk_index_on() && strcmp(name, "vkBeginCommandBuffer") == 0) {
+        g_vkd_vkBeginCommandBuffer = (VkFn2)host_fn;
+        va = bg3_register_fast_trampoline(tname, vk_index_begin_tramp, (const void *)vk_fast_BeginCommandBuffer);
+        w64_jit_register_fast_sysv(va, (const void *)vk_fast_BeginCommandBuffer);
     } else if (bg3_vk_index_on() && strcmp(name, "vkCmdBindVertexBuffers") == 0) {
         g_vkd_vkCmdBindVertexBuffers = (VkFn5)host_fn;
         va = bg3_register_fast_trampoline(tname, vk_index_vertices_tramp, (const void *)vk_fast_CmdBindVertexBuffers);

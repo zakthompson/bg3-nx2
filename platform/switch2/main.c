@@ -139,6 +139,7 @@ static void show_end(const char *log, const char *what) {
     }
     close_text();
 }
+void switch2_big_from(size_t least);
 int main(void) {
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
@@ -226,7 +227,8 @@ int main(void) {
         os_exit(0);
     }
     // Nearly all memory in one region, before anything else is in the way (platform/os/blocks.h). What stays outside is for all
-    // requests below 1 MiB of our own and the driver's: 320 MiB in the menu. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
+    // requests below 128 KiB of our own and the driver's. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
+    if (getenv("BG3_BIG_LEAST")) switch2_big_from(strtoull(getenv("BG3_BIG_LEAST"), NULL, 10) << 10); // KiB; big_malloc.c
     const uint64_t left = (getenv("BG3_HEAP_LEFT_MB") ? strtoull(getenv("BG3_HEAP_LEFT_MB"), NULL, 10) : BLOCKS_LEFT_MB) << 20, chunk = 32 << 20, all = os_free_memory();
     if (left && all > left + chunk) {
         const uint64_t size = (all - left) / chunk * chunk - 0x20000;
