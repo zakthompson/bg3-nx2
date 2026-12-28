@@ -804,3 +804,16 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Log 285, program 285 with only the defaults** (clothes in one step): end battle 34.0 ms per picture, **3.5% late** (one run; before the change 7.1 to 8.0% in 265, 266, 269 and 272).
 - **What GameThread waits for most now are the animations:** `ecl::AnimationUpdateSystem` 2.66 ms per frame, 2.63 of it waiting (log 284). Its jobs (`14249bbe0`, 64 per frame in log 272, both groups) take 18 ms per frame over all threads, 19% of all busy samples (log 273). The wait follows from the sum, not from one long job.
   `BG3_PEOPLE_RATE` gained nothing standing in Act 3 (log 77), but there GameThread didn't wait for them. Logs 286 (everybody every tenth frame, only to measure) and 287 (`8:2,15:3,25:6`). On the Mac the end battle ran for 5 minutes with the latter: no crash, 10.8 figures moved per frame, 44.2 rested.
+- **Figures that move less often, end battle, one run each (all ended regularly):**
+
+  | Log | `BG3_PEOPLE_RATE` | Late pictures | Waits for the animations | GameThread's part |
+  |---|---|---|---|---|
+  | 284 | off | 4.2% | 2.66 ms | 16.8 ms |
+  | 286 | `0:10`, everybody (only to measure) | 1.1% | 0.40 | 12.4 |
+  | 287 | `8:2,15:3,25:6` | 0.8% | 0.45 | 12.4 |
+  | 288 | `40:6`: only those that no view has, neither the picture nor a shadow | 1.7% | 0.84 | 14.0 |
+  | 289 | `20:3,30:10` | 1.1% | not looked up | |
+
+- **Part of that isn't the resting itself:** with 286 and 287 about 44 figures for scenes ("timeline dummies") never begin to move, 50 figures instead of 94, and `ecl::TimelinePostSystem` (1 ms) has nothing to do. On the Mac (`tl.sh`, in turns of 30 s) they begin as soon as nobody rests, and then stay.
+  The game has a system of its own that puts them to sleep (`ecl::TimelineDummyAnimationThrottleSystem`, `142242ba0`); why resting leads to it isn't known. With `40:6` they do move (80 figures). They wake when needed: a conversation in Act 3 with 287's setting on the Mac ran as it should, every picture of a film moving.
+- Next, in turns and swapped, `40:6`: walking in Act 3 (290, 291) and the end battle (292, 293).
