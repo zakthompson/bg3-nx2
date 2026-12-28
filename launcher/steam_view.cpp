@@ -76,6 +76,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
     // Only for the interface's thread
     Shown shown;
     std::function<void()> changed, page_changed;
+    bool awake = false;
     void sync() { shown.busy = true, set(&want_sync, true); }
     void code(bool wanted) { // the QR code is only asked for while its page is open
         set(&want_code, wanted);
@@ -95,6 +96,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
         brls::sync([weak = weak_from_this(), copy = now] {
             const auto self = weak.lock();
             if (!self || flag(&self->quit)) return;
+            if (copy.busy != self->awake) Application::getPlatform()->disableScreenDimming(self->awake = copy.busy, "saves are being synced", "bg3-nx2"); // asleep, the console has no network
             self->shown = copy;
             if (self->changed) self->changed();
             if (self->page_changed) self->page_changed();

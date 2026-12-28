@@ -85,7 +85,7 @@ static bool here(const char *rel, const char *text) {
 static bool there(const char *name, const char *text) { const Stored *t = find(name); return t ? text && t->b.len == strlen(text) && !memcmp(t->b.p, text, t->b.len) : !text; }
 static void told(void *u, SyncStage g, const char *n, int at, int of) { (void)n; CHECK(g == SYNC_COMPARING || (at >= 1 && at <= of)); if (g == SYNC_FETCHING) CHECK(!*(int *)u || of); }
 static SyncDone d;
-static bool run(bool send, int most) { int u = 0; return sync_run(NULL, &(SyncPlace){root, copies, state, send, 5}, most, &stop, told, &u, &d); }
+static bool run(bool send, int most) { int u = 0; return sync_run(NULL, &(SyncPlace){root, copies, state, send, 5, false}, most, &stop, told, &u, &d); }
 int main(void) {
     if (!mkdtemp(top)) return 1;
     snprintf(root, sizeof root, "%s/Public", top), snprintf(copies, sizeof copies, "%s/copies", top), snprintf(state, sizeof state, "%s/sync.txt", top);
@@ -121,6 +121,10 @@ int main(void) {
     // no more than wanted
     put("a/a.lsv", "LSPK a"), put("b/b.lsv", "LSPK b"), store(S "c/c.lsv", "LSPK c", 6);
     CHECK(run(true, 1) && d.sent == 1 && d.later == 2); CHECK(run(true, 0) && d.sent == 1 && d.fetched == 1 && !d.later);
+    // from within the game: sends, and leaves alone what is new in the cloud
+    put("g/g.lsv", "LSPK g"), store(S "h/h.lsv", "LSPK h", 6);
+    CHECK(sync_run(NULL, &(SyncPlace){root, copies, state, true, 5, true}, 0, &stop, told, &(int){0}, &d) && d.sent == 1 && !d.fetched && !d.later && here("h/h.lsv", NULL) && there(S "g/g.lsv", "LSPK g"));
+    CHECK(run(true, 0) && d.fetched == 1 && here("h/h.lsv", "LSPK h"));
     for (size_t i = 0; i < stored; i++) bytes_free(&cloud[i].b);
     free(up.b); snprintf(t, sizeof t, "rm -rf '%s'", top); if (system(t)) bad++;
     if (!bad) printf("steam_run_test: ok\n");

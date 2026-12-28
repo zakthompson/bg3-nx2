@@ -2,6 +2,7 @@
 // as the console. For finding faults without the console; it isn't meant for playing.
 //
 //   bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments for the game]
+#include "../os/save_sender.h"
 #include "../../runtime/src/overlap.h"
 #include "bg3_cpu.h"
 #include "../os/archive_cache.h"
@@ -105,6 +106,9 @@ static void crashed(int sig, siginfo_t *si, void *context) {
     _exit(128 + sig);
 }
 
+bool os_network(int on) { (void)on; return true; }
+extern void (*lx_save_written)(void), (*bg3_before_exit)(void);
+static void finish_saves(void) { save_sender_finish(40); }
 int main(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr, "usage: bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments]\n");
@@ -145,6 +149,11 @@ int main(int argc, char **argv) {
     int n = 1;
     for (int i = 4; i < argc && n < 15; i++) args[n++] = argv[i];
     bg3_first_settings(user);
+    // BG3_CLOUD=<file with the sign-in>, BG3_CLOUD_STATE=<sync.txt>: saves go to the real Steam cloud, as on the console
+    if (getenv("BG3_CLOUD") && getenv("BG3_CLOUD_STATE")) {
+        save_sender_start(getenv("BG3_CLOUD"), user, getenv("BG3_CLOUD_STATE"));
+        lx_save_written = save_sender_written, bg3_before_exit = finish_saves;
+    }
     return bg3_elf_run_main(game, user, n, args);
 }
 

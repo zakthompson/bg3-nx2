@@ -51,7 +51,7 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
         int of = 0, n = 0;
         for (size_t i = 0; i < p.n; i++) of += p.s[i].what == what;
         if (most > 0 && of > most - moved) of = most - moved;
-        if (!fetch && !at->send) continue;
+        if (fetch ? at->only_send : !at->send) continue;
         for (size_t i = 0; ok && i < p.n; i++) {
             const SyncStep *t = &p.s[i];
             if (t->what != what) continue;

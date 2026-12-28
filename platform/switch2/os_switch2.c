@@ -676,3 +676,15 @@ void switch2_memory_test(const char *file) {
     }
     fprintf(stderr, "[memory] end\n");
 }
+
+// ---- The network, for save_sender.c: only while it is used, as its buffers take some MiB
+#include <curl/curl.h>
+bool os_network(int on) {
+    static bool curl;
+    if (!on) return socketExit(), true;
+    const Result rc = socketInitializeDefault();
+    if (R_FAILED(rc)) return fprintf(stderr, "[cloud] no network: 0x%x\n", rc), false;
+    if (!curl) curl = !curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (!curl) socketExit();
+    return curl;
+}

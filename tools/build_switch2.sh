@@ -7,7 +7,7 @@ source "$DEVKITPRO/switch2vars.sh"
 out="$BG3NX_FAST/build/switch2"
 mkdir -p "$out"
 tools/build_rt.sh aarch64-unknown-none >&2
-sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,page_test,log,gpu_cache,driver_times,big_malloc,report_text,error_reports}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place}.c
+sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,page_test,log,gpu_cache,driver_times,big_malloc,report_text,error_reports}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,starts,events,pad,pages,blocks,place,save_sender}.c launcher/steam_{wire,net,login,cloud,sync,run}.c
   runtime/src/{elf_loader,sysv_dispatch,threads,profile,lua_lazy,game_set,server_tick,people_distance,people_rate,physics_step,cloth_steps,uploads_along,shadow_parts,quick_boxes,even_time,cloth_beside,render_size,chip_time,visible,unseen,unseen_box,quick_ranges,sun_reach,ui_loop,timeline_scene,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,overlap,systems,hold_first,waits,unwind,nxi_load,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_fsr,depth_pass,vk_slow,vk_room,vk_slim,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
 todo=()
@@ -16,14 +16,14 @@ if grep -n 'mrs.*cntvct_el0' "${sources[@]}" runtime/src/*.h platform/os/*.h; th
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"
   objects+=("$o")
-  if [[ ! -e $o || $s -nt $o || -n $(find runtime/include platform/os platform/switch2 runtime/src -name '*.h' -newer "$o" | head -1) ]]; then todo+=("$s"); fi
+  if [[ ! -e $o || $s -nt $o || -n $(find runtime/include platform/os platform/switch2 runtime/src launcher -name '*.h' -newer "$o" | head -1) ]]; then todo+=("$s"); fi
 done
 if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
-    'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC -ffunction-sections -fdata-sections $CPPFLAGS -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
+    'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC -ffunction-sections -fdata-sections $CPPFLAGS -I"$DEVKITPRO/portlibs/switch/include" -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
 fi
 aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=gsvGpuMap,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=calloc,--wrap=memalign,--wrap=aligned_alloc,--wrap=posix_memalign,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_memalign_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=heapGetFreeSize -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
-  "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
+  "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 "$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "0.1.0" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" >/dev/null
 echo "$out/bg3-nx2.nro"

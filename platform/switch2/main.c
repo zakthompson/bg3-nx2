@@ -5,6 +5,7 @@
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
 //   sdmc:/bg3-nx2/models.bin            orders of models' triangles that were worked out earlier (order_cache.h)
 //   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
+#include "../os/save_sender.h"
 #include "../os/blocks.h"
 #include "bg3_cpu.h"
 #include "switch2.h"
@@ -142,6 +143,8 @@ static void show_end(const char *log, const char *what) {
 void switch2_big_from(size_t least);
 // What a player gets who starts from the launcher (launcher/main_switch2.cpp): what all tests since log 158 have had from their entries in
 // starts.txt, the three scenes of the story among them. settings.txt comes first, so the launcher's options win.
+extern void (*lx_save_written)(void), (*bg3_before_exit)(void);
+static void finish_saves(void) { save_sender_finish(40); } // a save of 15 MB takes about 6 s
 static void player_defaults(void) {
     static const char *const own[][2] = {
         {"BG3_FPS_CAP", "30"}, {"BG3_BUFFER", "1"}, // held at 30, with one finished picture in reserve
@@ -150,6 +153,7 @@ static void player_defaults(void) {
         {"BG3_TILE_CACHE_MB", "128"},
         {"BG3_CLOTH_RATE", "6:2,15:4,25:10"}, {"BG3_PEOPLE_DISTANCE", "30"},
         {"BG3_SUN_REACH", "40"}, {"BG3_SERVER_US", "150000"},
+        {"BG3_CLOUD", ROOT "/steam.txt"}, // saves go to the Steam cloud, if somebody has signed in
         {"BG3_SHOT_EVERY", "0"}, {"BG3_SHOW_FPS", "0"}, // no pictures for the log, no frame counter
     };
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) setenv(own[i][0], own[i][1], 0);
@@ -294,6 +298,10 @@ int main(int argc, char **argv) {
     mkdir(user, 0777);
     fprintf(stderr, "[main] saves and settings in %s\n", user);
     bg3_first_settings(user);
+    if (getenv("BG3_CLOUD") && !(own && *own)) { // the launcher syncs the usual folder only
+        save_sender_start(getenv("BG3_CLOUD"), user, ROOT "/sync.txt");
+        lx_save_written = save_sender_written, bg3_before_exit = finish_saves;
+    }
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be
     static char pad[] = "-startInControllerMode"; // else it ignores the sticks until the first button, when it goes straight into a save

@@ -219,8 +219,27 @@ ssize_t lx_write(int fd, const void *buf, size_t n) {
     gm_unlock(&g_lock);
     return total ? (ssize_t)total : r;
 }
+// Saves being written, for save_sender.c
+void (*lx_save_written)(void);
+static int g_saves[8]; // fd + 1
+static void save_opened(const char *path, int flags, int fd) {
+    const size_t n = strlen(path);
+    if (!lx_save_written || fd < 0 || !(flags & LX_O_ACCMODE) || n < 4 || strcmp(path + n - 4, ".lsv")) return;
+    for (int i = 0; i < 8; i++) {
+        int none = 0;
+        if (__atomic_compare_exchange_n(&g_saves[i], &none, fd + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+    }
+}
+static int file_closed(int fd) {
+    int save = -1;
+    for (int i = 0; lx_save_written && i < 8; i++) if (__atomic_load_n(&g_saves[i], __ATOMIC_ACQUIRE) == fd + 1) save = i;
+    if (save >= 0) __atomic_store_n(&g_saves[save], 0, __ATOMIC_RELEASE); // before the number can be given to another file
+    const int r = lx_file_close(fd);
+    if (save >= 0) lx_save_written();
+    return r;
+}
 int lx_close(int fd) {
-    if (fd < FIRST) return lx_file_close(fd);
+    if (fd < FIRST) return file_closed(fd);
     gm_lock(&g_lock);
     Fd *f = get(fd);
     if (f) {
@@ -302,6 +321,7 @@ int lx_open(const char *path, int flags, int mode) {
         lx_file_close(fd);
         return fail(EMFILE);
     }
+    save_opened(path, flags, fd);
     return fd;
 }
 ssize_t lx_getdents(int fd, void *buf, size_t n) {

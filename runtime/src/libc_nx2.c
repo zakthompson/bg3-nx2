@@ -82,7 +82,15 @@ static int32_t s_mkdir(SeCpu *c) { return ret(c, mkdir(ARG(const char *, 0), (mo
 static int32_t s_rmdir(SeCpu *c) { return ret(c, rmdir(ARG(const char *, 0))); }
 static int32_t s_unlink(SeCpu *c) { return ret(c, unlink(ARG(const char *, 0))); }
 static int32_t s_remove(SeCpu *c) { return ret(c, remove(ARG(const char *, 0))); }
-static int32_t s_rename(SeCpu *c) { return ret(c, rename(ARG(const char *, 0), ARG(const char *, 1))); }
+extern void (*lx_save_written)(void);
+static int32_t s_rename(SeCpu *c) {
+    const char *to = ARG(const char *, 1);
+    const int r = rename(ARG(const char *, 0), to);
+    const int e = errno;
+    if (!r && lx_save_written && strlen(to) > 4 && !strcmp(to + strlen(to) - 4, ".lsv")) lx_save_written();
+    errno = e;
+    return ret(c, r);
+}
 static int32_t s_readlink(SeCpu *c) {
     const char *path = ARG(const char *, 0);
     if (!path || strcmp(path, "/proc/self/exe")) return fail(c, EINVAL); // not a link

@@ -5,6 +5,7 @@ typedef struct {
     const char *root, *copies, *state; // the game's PlayerProfiles/Public; replaced saves; what both sides had last time
     bool send;                         // false: only fetch, and count what would have to be sent
     uint64_t client;                   // of the SteamKey
+    bool only_send;                    // while the game runs nothing may change under it
 } SyncPlace;
 typedef enum { SYNC_COMPARING, SYNC_FETCHING, SYNC_SENDING } SyncStage;
 typedef void SyncTold(void *user, SyncStage stage, const char *name, int at, int of);

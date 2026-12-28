@@ -237,7 +237,9 @@ static void end_anyway(void *unused) {
     os_sleep_ns(8000000000);
     os_exit(1);
 }
+void (*bg3_before_exit)(void);
 void bg3_exit(int code) {
+    if (bg3_before_exit) bg3_before_exit();
     os_thread_start(end_anyway, NULL, 0x10000); /* if one of the others holds a lock that this needs, and waits */
     vk_cache_save();
     fflush(NULL);
