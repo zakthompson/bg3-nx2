@@ -677,14 +677,34 @@ void switch2_memory_test(const char *file) {
     fprintf(stderr, "[memory] end\n");
 }
 
-// ---- The network, for save_sender.c: only while it is used, as its buffers take some MiB
+// ---- The network, for save_sender.c. Once begun it stays: socketExit frees the memory it has lent to the system (2 MiB, so of the game's
+// region) without waiting until the system has let go of it, and who gets that memory next would crash (BG3_NET_TEST=1 measures how long that takes).
 #include <curl/curl.h>
 bool os_network(int on) {
-    static bool curl;
-    if (!on) return socketExit(), true;
+    static bool ready;
+    if (!on || ready) return true;
     const Result rc = socketInitializeDefault();
     if (R_FAILED(rc)) return fprintf(stderr, "[cloud] no network: 0x%x\n", rc), false;
-    if (!curl) curl = !curl_global_init(CURL_GLOBAL_DEFAULT);
-    if (!curl) socketExit();
-    return curl;
+    if (!(ready = !curl_global_init(CURL_GLOBAL_DEFAULT))) fprintf(stderr, "[cloud] curl doesn't start\n"); // tried again with the next save
+    return ready;
+}
+void switch2_net_test(void) {
+    enum { SIZE = 4 << 20 };
+    u8 *own = aligned_alloc(0x1000, SIZE);
+    for (int i = 0; own && i < 5; i++) {
+        BsdInitConfig c = *bsdGetDefaultInitConfig();
+        c.tmem_buffer = own, c.tmem_buffer_size = SIZE;
+        const Result rc = bsdInitialize(&c, 3, BsdServiceType_User);
+        MemoryInfo m = {0};
+        u32 page;
+        svcQueryMemory(&m, &page, (u64)own);
+        const u32 during = m.perm;
+        if (R_SUCCEEDED(rc)) bsdExit();
+        const uint64_t t = os_monotonic_ns();
+        int asked = 0;
+        do svcQueryMemory(&m, &page, (u64)own), asked++; while ((m.perm & Perm_Rw) != Perm_Rw && os_monotonic_ns() - t < 1000000000);
+        fprintf(stderr, "[net] test %d: 0x%x, access %u while lent; back to %u after %.3f ms, asked %d times\n", i, rc, during, m.perm, (double)(os_monotonic_ns() - t) / 1e6, asked);
+        if ((m.perm & Perm_Rw) != Perm_Rw) return; // not to be touched any more
+    }
+    free(own);
 }

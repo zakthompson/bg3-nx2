@@ -7,5 +7,5 @@
 void save_sender_start(const char *key, const char *user, const char *state);
 void save_sender_written(void);       // a save has been closed
 void save_sender_finish(int seconds); // sends what is still to be sent, for so long at most
-bool os_network(int on);              // of the platform: before the first connection and after the last
+bool os_network(int on);              // of the platform: before a connection and after it
 #endif

@@ -264,6 +264,7 @@ int main(int argc, char **argv) {
         show_end(text, "The system's notes about crashes are in the log. Nothing else runs in this start.");
         os_exit(0);
     }
+    if (getenv("BG3_NET_TEST")) switch2_net_test();
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();
