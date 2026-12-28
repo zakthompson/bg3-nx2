@@ -24,7 +24,7 @@
 //                    how often GameThread ran it
 //
 // With BG3_SYSTEMS_SLOW=<ms> also a line for each frame whose update takes longer, at most 40 per report: its parts and the largest pieces of its own longest way.
-// The averages hide such frames.
+// The averages hide such frames. BG3_PROFILE_LONG=<ms>:<function>,... tells the profiler which systems' long times to look at (profile.c).
 //
 // "Waits": time in a system that went into the game's function that waits for a group of jobs and helps meanwhile. Systems that
 // ran in it as well don't count, other jobs do.
@@ -34,6 +34,7 @@
 //
 // All checks are around whole functions, but one around a call. The game has the function that runs a system also in the middle of
 // two others; there a branch is changed, so that they call it. Not together with BG3_TURNS, which has a check at one of these places.
+#include "profile.h"
 #include "systems.h"
 #include "../../platform/os/os.h"
 #include "../../platform/os/waits.h"
@@ -206,6 +207,20 @@ static void copy_graph(const uint8_t *world) {
     g_graph.world = (uint64_t)(uintptr_t)world, g_graph.counted = at32(world, 0x2cc);
 }
 
+static struct { uint64_t fn, ns; } g_long[4]; // BG3_PROFILE_LONG=<ms>:<function>,...
+static uint32_t g_longs;
+static void read_long(void) {
+    g_longs = 0;
+    for (const char *s = getenv("BG3_PROFILE_LONG"); s && *s && g_longs < 4;) {
+        char *end;
+        const double ms = strtod(s, &end);
+        if (end == s || *end != ':' || !(ms > 0)) break;
+        const uint64_t fn = strtoull(s = end + 1, &end, 16);
+        if (end == s || (*end && *end != ',')) break;
+        g_long[g_longs].fn = fn, g_long[g_longs++].ns = (uint64_t)(ms * 1e6);
+        s = *end ? end + 1 : end;
+    }
+}
 static void tell_waits(const void *node, int in) { // BG3_WAITS=in:<function>
     const uint8_t *system = (const uint8_t *)(uintptr_t)at64(node, 0x20);
     if (system) os_waits->system(at64(system, 0x18) - g_bg3_moved, in);
@@ -238,6 +253,11 @@ __attribute__((used)) void bg3_systems_ends(int what) {
     if (what == SYSTEM) {
         if (waits()) tell_waits(o->of, 0);
         const uint64_t world = at64(o->of, 0x28);
+        for (uint32_t i = 0; i < g_longs; i++)
+            if (ns > g_long[i].ns) {
+                const uint8_t *system = (const uint8_t *)(uintptr_t)at64(o->of, 0x20);
+                if (system && at64(system, 0x18) - g_bg3_moved == g_long[i].fn) bg3_profile_keep();
+            }
         t->done[t->n % RING] = (Done){.node = o->of, .begin = o->begin, .end = now, .inner = (uint32_t)o->inner, .waits = (uint32_t)o->waits, .world = world};
         __atomic_store_n(&t->n, t->n + 1, __ATOMIC_RELEASE);
         if (t_main && g_frame.update && !g_frame.update_end) { // each without those within it
@@ -500,7 +520,7 @@ int bg3_systems_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t 
         return 0;
     }
     const char *slow = getenv("BG3_SYSTEMS_SLOW");
-    g_slow = slow ? atof(slow) : 0;
+    g_slow = slow ? atof(slow) : 0, read_long();
     const Fn *f = (const Fn *)(meta + HEADER);
     uint64_t at[PLACES], from[BRANCHES];
     uint32_t found = 0;

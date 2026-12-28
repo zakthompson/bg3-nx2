@@ -7,6 +7,8 @@
 //
 // BG3_PROFILE_STACKS=1 also writes stacks.bin: for each place in the game, what on its stack looks like a return address into
 // the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
+// With BG3_PROFILE_LONG=<ms>:<function>,... (systems.c, needs BG3_SYSTEMS=1) only those stay that are from a frame in which one of
+// these systems took longer than that, and from the one before it, where it may have begun: for what happens only now and then.
 // With BG3_AB=<name>:<seconds> each also tells the turn it is from, and tools/profile.py --sides compares both.
 #include "profile.h"
 #include "vk_ab.h"
@@ -23,6 +25,7 @@ static uint32_t *g_stacks; // each: how many addresses | kind << 8 | 1 << 10 in 
 static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
 enum { STACKS = 8 << 20, DEPTH = 48, LOOK = 1024 };
 extern uint64_t g_bg3_moved;
+static uint32_t g_only, g_keep, g_stacks_sure, g_kept; // g_only: BG3_PROFILE_LONG; those before g_stacks_sure stay for good; g_kept: frames
 static uint32_t g_pending_n, g_frames[KINDS], g_samples[KINDS];
 static double g_ms[KINDS], g_side_ms[2]; // the latter only while there is room for stacks
 static uint32_t g_side_frames[2];
@@ -63,11 +66,22 @@ static void got(void *unused, const char *name, uint64_t pc, uint64_t x4) { // w
     else g_lost++;
     if (g_stacks && which == 'g') stack(x4, (uint32_t)name_of(name), at);
 }
+void bg3_profile_keep(void) { __atomic_store_n(&g_keep, 1, __ATOMIC_RELEASE); } // from any thread, before the frame ends
+// The stacks of the frame that has ended are those from g_stacks_from on.
+static void end_stacks(int kind, int off) {
+    const uint32_t start = g_stacks_from;
+    for (uint32_t i = start; i < g_stacks_n; i += (g_stacks[i] & 255) + 2) g_stacks[i] |= (uint32_t)kind << 8 | (uint32_t)off << 10;
+    if (!g_only || __atomic_exchange_n(&g_keep, 0, __ATOMIC_ACQUIRE)) g_kept++, g_stacks_sure = g_stacks_n;
+    else { // the frame before this one goes, this one waits for the next
+        memmove(g_stacks + g_stacks_sure, g_stacks + start, (g_stacks_n - start) * sizeof *g_stacks);
+        g_stacks_n -= start - g_stacks_sure;
+    }
+    g_stacks_from = g_stacks_n;
+}
 static void count(int kind) {
     const int off = bg3_ab_side();
     if (g_stacks && g_stacks_n + DEPTH + 2 <= STACKS) g_side_frames[off]++, g_side_ms[off] += g_last_ms;
-    for (uint32_t i = g_stacks_from; i < g_stacks_n; i += (g_stacks[i] & 255) + 2) g_stacks[i] |= (uint32_t)kind << 8 | (uint32_t)off << 10;
-    g_stacks_from = g_stacks_n;
+    if (g_stacks) end_stacks(kind, off);
     for (uint32_t i = 0; i < g_pending_n; i++) {
         const uint64_t p = g_pending[i];
         uint32_t k = (uint32_t)((p ^ p >> 31) * 0xff51afd7ed558ccdull >> 40) % PLACES, tries = 0;
@@ -96,7 +110,7 @@ static void write_all(void) {
     if (!g_stacks) return;
     snprintf(path, sizeof path, "%s/stacks.bin", dir ? dir : ".");
     if (!(f = fopen(path, "wb"))) return;
-    fwrite(g_stacks, sizeof *g_stacks, g_stacks_from, f);
+    fwrite(g_stacks, sizeof *g_stacks, g_stacks_sure, f);
     fclose(f);
 }
 static void sampler(void *every) {
@@ -125,6 +139,7 @@ static void sampler(void *every) {
         write_all();
         fprintf(stderr, "[profile] %llu rounds, %.3f ms late on average and %.2f at most, %.3f ms long%s\n", (unsigned long long)rounds, (double)late / 1e6 / (double)rounds,
                 (double)latest / 1e6, (double)took / 1e6 / (double)rounds, behind ? "; couldn't get ahead of the other threads" : "");
+        if (g_only) fprintf(stderr, "[profile] kept the stacks of %u frames, %u numbers\n", g_kept, g_stacks_sure);
         rounds = late = latest = took = 0;
         written = os_monotonic_ns();
     }
@@ -140,6 +155,8 @@ void bg3_profile_frame(double ms, double submit_ms) {
         const char *stacks = getenv("BG3_PROFILE_STACKS");
         if (us < 100 || !(g_count = calloc(PLACES, sizeof *g_count))) return;
         if (stacks && atoi(stacks)) g_stacks = malloc(STACKS * sizeof *g_stacks);
+        const char *only = getenv("BG3_PROFILE_LONG");
+        g_only = only && *only;
         if (os_thread_start(sampler, (void *)(uintptr_t)(us * 1000ull), 0x10000)) return;
         state = 1;
         fprintf(stderr, "[profile] looks at the threads every %d us; the program is at %llx, the game's code at %llx\n", us, (unsigned long long)os_program_start(), (unsigned long long)g_code);

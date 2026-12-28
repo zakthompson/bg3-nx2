@@ -18,7 +18,25 @@ static void compute(void *unused) {
     os_thread_name("Busy_7");
     while (!g_stop) for (int i = 0; i < 1000; i++) g_sum += (uint64_t)i * i;
 }
+static void put(uint32_t mark) { // a stack with one address
+    g_stacks[g_stacks_n] = 1, g_stacks[g_stacks_n + 1] = mark, g_stacks[g_stacks_n + 2] = mark, g_stacks_n += 3;
+}
+static void only_long_ones(void) {
+    static uint32_t place[64];
+    g_stacks = place, g_only = 1;
+    for (uint32_t frame = 1; frame <= 9; frame++) { // of 4, 5 and 8 something took long
+        for (uint32_t i = 0; i < 1 + frame % 2; i++) put(frame);
+        if (frame == 4 || frame == 5 || frame == 8) bg3_profile_keep();
+        end_stacks(2, 1);
+    }
+    static const uint32_t want[] = {3, 3, 4, 5, 5, 7, 7, 8}; // each with the one before it
+    assert(g_stacks_sure == 3 * 8 && g_kept == 3);
+    for (uint32_t i = 0; i < 8; i++) assert(place[3 * i] == (1 | 2 << 8 | 1 << 10) && place[3 * i + 1] == want[i] && place[3 * i + 2] == want[i]);
+    g_only = 0, put(10), end_stacks(0, 0), assert(g_stacks_sure == g_stacks_n && g_stacks_from == g_stacks_n);
+    g_stacks = NULL, g_stacks_n = g_stacks_from = g_stacks_sure = 0;
+}
 int main(void) {
+    only_long_ones();
     char dir[] = "/tmp/profile_test.XXXXXX", path[64], line[256];
     assert(mkdtemp(dir));
     setenv("BG3_SHOT_DIR", dir, 1);

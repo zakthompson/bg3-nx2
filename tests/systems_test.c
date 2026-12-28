@@ -13,6 +13,8 @@ static unsigned long long test_clock(void) { return g_now; }
 
 volatile uint64_t bg3_played_from = 1;
 uint64_t g_bg3_moved;
+static int g_kept_for;
+void bg3_profile_keep(void) { __atomic_fetch_add(&g_kept_for, 1, __ATOMIC_RELAXED); }
 
 // ---- the checks
 enum { SIZE = 0x20000, PAGE = 0x2000 };
@@ -145,6 +147,7 @@ int main(void) {
     assert(!CODE() && !memcmp(before, code, SIZE)); // nobody asked for it
     bg3_systems_frame();
     setenv("BG3_SYSTEMS", "1", 1), setenv("BG3_TURNS", "1", 1), setenv("BG3_SYSTEMS_SLOW", "40", 1);
+    setenv("BG3_PROFILE_LONG", "15:142000020,25:142000010", 1); // the first takes 10 ms, the second 30
     assert(!CODE() && !memcmp(before, code, SIZE));
     unsetenv("BG3_TURNS");
     for (int k = 0; k < PLACES + BRANCHES; k++) { // something else is there
@@ -194,6 +197,7 @@ int main(void) {
         bg3_systems_frame(), assert(!g_ready && g_frames == (uint32_t)(f > 1 ? f - 1 : 0));
     }
     pthread_join(second, NULL);
+    assert(g_longs == 2 && g_kept_for == 3); // in each of the three frames, for the second one
     assert(g_graph.n == 5 && g_graph.links == 5 && g_graph.counted == 5 && !g_again && !g_unknown && !g_cut);
     Sum s[5];
     for (int i = 0; i < 5; i++) s[i] = g_sums[place_of((const uint8_t *)&g_node[i], 0)], assert(s[i].times == 2);
