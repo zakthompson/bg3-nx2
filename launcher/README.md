@@ -4,7 +4,8 @@ One page before the game: play, and a few options for those who prefer a better 
 
 - `options.c`: the options, and `settings.txt`, through which they reach the game. Tested by `tests/launcher_options_test.c`.
 - `page.cpp`: the page, with borealis. `main_mac.cpp`: the same on a Mac, to work on it (`tools/build_launcher_mac.sh`).
-- Not there yet: the console's side, the Steam cloud.
+- `main_switch2.cpp`: the console's side, a program of its own (`tools/build_launcher_switch2.sh`). "Play" has the homebrew loader start the game, as the homebrew menu does. **Not yet tried on a console.**
+- Not there yet: the Steam cloud.
 
 It needs two libraries beside each other in `~/.local/share/bg3-nx2/deps` (or `BG3_LAUNCHER_DEPS`), both at fixed commits:
 
