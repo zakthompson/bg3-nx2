@@ -1,5 +1,5 @@
 // The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. The sign-in to Steam goes beside it, into <settings.txt>.steam, and the saves into the folder <settings.txt>.saves, which it syncs both ways. "Play" only says so and ends.
-// BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, u, d ...>: presses these, one every half second.
+// BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, x, y, u, d, l, r ...>: presses these, one every half second; anything else is a pause.
 #include "page.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -26,7 +26,9 @@ int main(int argc, char **argv) {
         const auto since = std::chrono::steady_clock::now() - begin;
         if (press && press[pressed] && since > std::chrono::milliseconds(500 * (pressed + 2))) {
             const char p = press[pressed++];
-            brls::Application::onControllerButtonPressed(p == 'a' ? brls::BUTTON_A : p == 'b' ? brls::BUTTON_B : p == 'u' ? brls::BUTTON_NAV_UP : brls::BUTTON_NAV_DOWN, false);
+            const std::string names = "abxyudlr";
+            const brls::ControllerButton buttons[] = {brls::BUTTON_A, brls::BUTTON_B, brls::BUTTON_X, brls::BUTTON_Y, brls::BUTTON_NAV_UP, brls::BUTTON_NAV_DOWN, brls::BUTTON_NAV_LEFT, brls::BUTTON_NAV_RIGHT};
+            if (const size_t at = names.find(p); at != std::string::npos) brls::Application::onControllerButtonPressed(buttons[at], false);
         }
         if (limit && since > std::chrono::seconds(atoi(limit))) break;
     }

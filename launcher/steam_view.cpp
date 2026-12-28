@@ -64,12 +64,11 @@ std::string save_name(const std::string &path) {
     const size_t two = folder.find("__"), dash = folder.rfind('-', two);
     return two == std::string::npos || dash == std::string::npos ? folder : folder.substr(0, dash) + ", " + folder.substr(two + 2);
 }
-std::string version(uint64_t when, uint64_t size) {
+std::string date(uint64_t when) {
     const time_t t = (time_t)when;
-    char s[64] = "at an unknown time", mb[32];
-    if (const tm *l = when ? localtime(&t) : nullptr) strftime(s, sizeof s, "%e %B %Y, %H:%M", l);
-    snprintf(mb, sizeof mb, " (%.1f MB)", (double)size / 1e6);
-    return std::string(s) + mb;
+    char s[64] = "at an unknown time";
+    if (const tm *l = when ? localtime(&t) : nullptr) strftime(s, sizeof s, "%e %b %Y, %H:%M", l);
+    return s;
 }
 bool flag(const bool *b) { return __atomic_load_n(b, __ATOMIC_ACQUIRE); }
 void set(bool *b, bool v) { __atomic_store_n(b, v, __ATOMIC_RELEASE); }
@@ -297,8 +296,8 @@ class SteamBox : public Box {
             return;
         }
         const SyncClash c = all[at];
-        auto *d = new Dialog(save_name(c.name) + "\nhas changed on both sides. Which one is to stay?\n\nThis console: " + version(c.here_time, c.here_size) + "\nSteam cloud: " + version(c.there_time, c.there_size) +
-                             "\n\nThe other one is kept as a copy on the card.");
+        auto *d = new Dialog(save_name(c.name) + "\nhas changed on both sides.\nWhich one is to stay?\n\nThis console: " + date(c.here_time) + "\nSteam cloud: " + date(c.there_time) +
+                             "\n\nThe other one is kept on the card.");
         d->addButton("This console's", [=] { steam->choose(c, true), ask(steam, all, at + 1, true); });
         d->addButton("The cloud's", [=] { steam->choose(c, false), ask(steam, all, at + 1, true); });
         d->addButton("Later", [=] { ask(steam, all, at + 1, chosen); });
