@@ -7,6 +7,8 @@ With stacks.bin beside it (BG3_PROFILE_STACKS=1):
   --all                 what each function takes together with all that it calls
   --callers-of 14297e400   the chains of callers that lead there
   --slow                what the slow frames in which the processor was the limit have more of than usual ones
+  --outside             of a run with BG3_PROFILE_LONG: where threads were outside the game's code, and the game's functions that led there
+                        (from the one in --tree-from down)
   --sides               with BG3_AB: what each function takes with all that it calls, in the turns that are on and off
 What functions take with all that they call is a lower bound: a return address only counts if the call before it can have led to the
 function inside it, and that loses some real ones as well, as where jobs have stacks of their own. Before 2026-12-27 left-over addresses
@@ -143,11 +145,26 @@ def stacks(a):
     d = open(os.path.join(os.path.dirname(a.file) or ".", os.path.basename(a.file).replace("profile.txt", "stacks.bin").replace(".txt", ".bin")), "rb").read()
     d = struct.unpack(f"<{len(d) // 4}I", d)
     i, total, whole, by, chains, threads = 0, 0, 0, collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
-    paths = collections.Counter()
+    paths, outside = collections.Counter(), collections.Counter()
+    host = host_functions(a.host) if a.outside else []
+
+    def where_in(at):
+        k = bisect.bisect_right(host, (at + 3, "~")) - 1
+        return host[k][1] if at and k >= 0 else "?"
+
     sides, slow = [collections.Counter(), collections.Counter()], [collections.Counter() for _ in range(4)]
     while i < len(d):
         n, thread, at = d[i] & 255, names.get(d[i] >> 16, "?"), d[i + 1] * 4
         off, kind = d[i] >> 10 & 1, d[i] >> 8 & 3
+        if d[i] & 1 << 11:
+            if a.outside and (not a.thread or thread.startswith(a.thread)):
+                inside = [fns[bisect.bisect_right(offs, w * 4 - 1) - 1][1] for w in d[i + 2:i + 2 + n]]
+                if not a.tree_from or a.tree_from in inside:
+                    if a.tree_from:
+                        inside = inside[:inside.index(a.tree_from) + 1]
+                    outside[("waits " if d[i] & 1 << 12 else "works ") + where_in(at), tuple(inside[:a.depth])] += 1
+            i += n + 2
+            continue
         chain = real(fns[bisect.bisect_right(offs, at + 15) - 1][1], d[i + 2:i + 2 + n])
         whole += chain[-1] in ROOTS or len(chain) > 1 and chain[-2] in ROOTS
         i += n + 2
@@ -167,6 +184,10 @@ def stacks(a):
                 paths[tuple(below[:k])] += 1
         if a.callers_of and chain[0] == a.callers_of:
             chains[tuple(chain[:a.depth])] += 1
+    if a.outside:
+        print(sum(outside.values()), "samples outside the game's code")
+        for (what, inside), k in outside.most_common(a.top):
+            print(f"  {k:5}  {what[:60]:60} < " + " < ".join(f"{f:x}" for f in inside))
     print(f"{total} samples in the game's code; {whole} of all stacks lead to where a thread begins")
     if a.slow:  # the stacks may end before the run does, so they only give shares; how many samples a frame has is in profile.txt
         kinds = [(int(w[2]), float(w[4])) for w in map(str.split, open(a.file)) if w[0] == "kind"]
@@ -221,6 +242,7 @@ def main():
     a.add_argument("--all", action="store_true")
     a.add_argument("--sides", action="store_true")
     a.add_argument("--slow", action="store_true")
+    a.add_argument("--outside", action="store_true")
     a.add_argument("--callers-of", type=lambda x: int(x, 16))
     a.add_argument("--tree-from", type=lambda x: int(x, 16), help="what this function calls, --depth levels down")
     a.add_argument("--least", type=float, default=1, help="percent; smaller branches aren't shown")

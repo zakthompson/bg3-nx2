@@ -327,29 +327,30 @@ size_t os_read_other(uint64_t from, void *out, size_t size) {
     memcpy(out, (const void *)(uintptr_t)from, size);
     return size;
 }
-void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to) {
+void os_sample_threads(const char *always, void (*got)(void *to, const OsSample *s), void *to) {
     static uint64_t main_ticks;
     enum { MOST = 64 };
-    struct { char name[16]; uint64_t pc, x4; } seen[MOST];
+    struct { char name[16]; uint64_t pc, x4, sp; int waits; } seen[MOST];
     int n = 0;
     mutexLock(&g_threads);
     for (Started *s = g_running; n < MOST; s = s->older) {
         const Handle h = s ? s->t.handle : envGetMainThreadHandle();
         uint64_t *before = s ? &s->sample_ticks : &main_ticks;
         u64 all = 0;
-        if (s != t_started && R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1)) && all != *before) {
+        if (s != t_started && R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1)) && (all != *before || (always && s && !strcmp(s->name, always)))) {
+            const int waits = all == *before;
             *before = all;
             ThreadContext c;
             if (R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
                 const Result rc = svcGetThreadContext3(&c, h);
                 svcSetThreadActivity(h, ThreadActivity_Runnable);
-                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n].x4 = c.cpu_gprs[4].x, seen[n++].pc = c.pc.x;
+                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n].x4 = c.cpu_gprs[4].x, seen[n].sp = c.sp, seen[n].waits = waits, seen[n++].pc = c.pc.x;
             }
         }
         if (!s) break;
     }
     mutexUnlock(&g_threads);
-    for (int i = 0; i < n; i++) got(to, seen[i].name, seen[i].pc, seen[i].x4);
+    for (int i = 0; i < n; i++) got(to, &(OsSample){seen[i].name, seen[i].pc, seen[i].x4, seen[i].sp, seen[i].waits});
 }
 // The threads that computed most since the last call, in milliseconds for each of `frames`.
 void switch2_busy_threads(char *text, size_t size, double frames) {

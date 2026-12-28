@@ -22,6 +22,7 @@
 // Those who play in a scene never rest: the game puts them somewhere far away before it begins, and waits for something that happens
 // to them there in the first one or two seconds. While they rested, the scene after the crash of the Nautiloid never began (log 318).
 // A check in ecl::TimelineDummyAnimationThrottleSystem, which goes through all of them in every frame, notes who they are.
+// With BG3_PEOPLE_CAST=<frames> only for so long after the game has first named them.
 // That system does nothing while the game loads. So nobody rests then either, or the scene would begin a second or two late.
 //
 // Cloth: a check at the start of the game's function for one piece. It is left the same way. A piece whose figure rests too gets
@@ -133,8 +134,8 @@ static uint32_t g_frame, g_moved[2], g_rested[2];
 static uint32_t g_nearest = 0x7f800000; // of the figures seen in this frame, squared; the bits of a float, which compare like the float
 
 // Who plays in a scene, by what their flags are in, and the frame it was last said in. Only one thread at a time writes.
-static struct { const void *of; uint32_t frame; } g_cast[CAST][WAYS];
-static uint32_t g_plays;
+static struct { const void *of; uint32_t frame, since; } g_cast[CAST][WAYS]; // since: when that began
+static uint32_t g_plays, g_cast_for; // BG3_PEOPLE_CAST=<frames>: only for so long they never rest; 0: always
 
 static uint32_t mix(const void *p) { return (uint32_t)(((uint64_t)(uintptr_t)p >> 4) * 0x9e3779b97f4a7c15u >> 40); }
 static Known *known(const void *of, int make) {
@@ -158,13 +159,14 @@ __attribute__((used)) void bg3_rate_plays(const void *flags) {
         if (g_cast[set][i].of == flags) { at = i; break; }
         if (now - g_cast[set][i].frame > now - g_cast[set][at].frame || !g_cast[set][i].of) at = i; // the one not named for longest
     }
+    if (g_cast[set][at].of != flags || now - g_cast[set][at].frame > FRESH) __atomic_store_n(&g_cast[set][at].since, now, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cast[set][at].frame, now, __ATOMIC_RELAXED), __atomic_store_n(&g_cast[set][at].of, flags, __ATOMIC_RELEASE);
     __atomic_fetch_add(&g_plays, 1, __ATOMIC_RELAXED);
 }
 static int plays(const void *flags) {
     const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), set = mix(flags) % CAST;
     for (int i = 0; i < WAYS; i++)
-        if (__atomic_load_n(&g_cast[set][i].of, __ATOMIC_ACQUIRE) == flags) return now - __atomic_load_n(&g_cast[set][i].frame, __ATOMIC_RELAXED) <= FRESH;
+        if (__atomic_load_n(&g_cast[set][i].of, __ATOMIC_ACQUIRE) == flags) return now - __atomic_load_n(&g_cast[set][i].frame, __ATOMIC_RELAXED) <= FRESH && (!g_cast_for || now - __atomic_load_n(&g_cast[set][i].since, __ATOMIC_RELAXED) < g_cast_for);
     return 0;
 }
 // Every how many frames, for a distance from the camera (squared). Below 0: nobody knows where the camera is.
@@ -289,6 +291,8 @@ static void tell(const char *what, const Plan *p) {
     fprintf(stderr, "[rate] %s:%s\n", what, line);
 }
 int bg3_people_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
+    const char *cast_for = getenv("BG3_PEOPLE_CAST");
+    g_cast_for = cast_for && atoi(cast_for) > 0 ? (uint32_t)atoi(cast_for) : 0;
     const int bones = plan("BG3_PEOPLE_RATE", &g_bones), cloth = plan("BG3_CLOTH_RATE", &g_cloth);
     if (!bones && !cloth) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);

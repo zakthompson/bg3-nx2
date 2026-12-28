@@ -125,7 +125,7 @@ size_t os_read_other(uint64_t from, void *out, size_t size) {
     mach_vm_size_t n = 0;
     return mach_vm_read_overwrite(mach_task_self(), from, size, (mach_vm_address_t)(uintptr_t)out, &n) ? 0 : (size_t)n;
 }
-void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint64_t x4), void *to) {
+void os_sample_threads(const char *always, void (*got)(void *to, const OsSample *s), void *to) {
     thread_act_array_t t;
     mach_msg_type_number_t n;
     const thread_act_t self = mach_thread_self();
@@ -135,11 +135,12 @@ void os_sample_threads(void (*got)(void *to, const char *name, uint64_t pc, uint
         arm_thread_state64_t s;
         mach_msg_type_number_t size = THREAD_BASIC_INFO_COUNT, state = ARM_THREAD_STATE64_COUNT;
         char name[64] = "";
-        if (t[i] != self && !thread_info(t[i], THREAD_BASIC_INFO, (thread_info_t)&b, &size) && b.run_state == TH_STATE_RUNNING &&
-            !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state)) {
+        if (t[i] != self && !thread_info(t[i], THREAD_BASIC_INFO, (thread_info_t)&b, &size) && (always || b.run_state == TH_STATE_RUNNING)) {
             const pthread_t p = pthread_from_mach_thread_np(t[i]);
             if (p) pthread_getname_np(p, name, sizeof name);
-            got(to, name, arm_thread_state64_get_pc(s), s.__x[4]);
+            const int waits = b.run_state != TH_STATE_RUNNING;
+            if ((!waits || !strcmp(name, always)) && !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state))
+                got(to, &(OsSample){name, arm_thread_state64_get_pc(s), s.__x[4], arm_thread_state64_get_sp(s), waits});
         }
         mach_port_deallocate(mach_task_self(), t[i]);
     }

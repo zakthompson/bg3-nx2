@@ -9,6 +9,8 @@
 // the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
 // With BG3_PROFILE_LONG=<ms>:<function>,... (systems.c, needs BG3_SYSTEMS=1) only those stay that are from a frame in which one of
 // these systems took longer than that, and from the one before it, where it may have begun: for what happens only now and then.
+// GameThread is then also looked at while it waits, and of threads that are outside the game's code the return addresses into it are
+// kept from their own stack (translated functions put them there, too): tools/profile.py --outside.
 // With BG3_AB=<name>:<seconds> each also tells the turn it is from, and tools/profile.py --sides compares both.
 #include "profile.h"
 #include "vk_ab.h"
@@ -56,12 +58,27 @@ static void stack(uint64_t sp, uint32_t name, uint64_t at) {
     to[0] = n | name << 16, to[1] = (uint32_t)(at >> 2);
     g_stacks_n += n + 2;
 }
-static void got(void *unused, const char *name, uint64_t pc, uint64_t x4) { // while no other thread is held
+enum { OUTSIDE = 1 << 11, WAITS = 1 << 12 }; // marks of a stack
+static void stack_outside(const OsSample *s, uint32_t name, uint64_t at) {
+    static uint64_t word[LOOK];
+    if (g_stacks_n + DEPTH + 2 > STACKS) return;
+    uint32_t *to = g_stacks + g_stacks_n, n = 0;
+    const size_t have = s->sp & 7 ? 0 : os_read_other(s->sp, word, sizeof word) / sizeof *word;
+    for (size_t i = 0; i < have && n < DEPTH; i++)
+        if (word[i] - g_code < g_code_size) to[2 + n++] = (uint32_t)((word[i] - g_code) >> 2);
+    to[0] = n | OUTSIDE | (s->waits ? WAITS : 0) | name << 16, to[1] = (uint32_t)(at >> 2);
+    g_stacks_n += n + 2;
+}
+static void got(void *unused, const OsSample *s) { // while no other thread is held
     (void)unused;
+    const uint64_t pc = s->pc, x4 = s->x4;
+    const char *name = s->name;
     const uint64_t program = os_program_start();
     uint64_t which = 'x', at = 0;
     if (pc - g_code < g_code_size) which = 'g', at = pc - g_code;
     else if (pc - program < 64 << 20) which = 'h', at = pc - program;
+    if (g_stacks && g_only && which != 'g') stack_outside(s, (uint32_t)name_of(name), at);
+    if (s->waits) return;
     if (g_pending_n < PENDING) g_pending[g_pending_n++] = which << 56 | name_of(name) << 48 | at >> 4;
     else g_lost++;
     if (g_stacks && which == 'g') stack(x4, (uint32_t)name_of(name), at);
@@ -126,7 +143,7 @@ static void sampler(void *every) {
         const uint64_t slept = os_monotonic_ns();
         os_sleep_ns(pause);
         const uint64_t woke = os_monotonic_ns(), over = woke - slept > pause ? woke - slept - pause : 0;
-        os_sample_threads(got, NULL);
+        os_sample_threads(g_only ? "GameThread" : NULL, got, NULL);
         rounds++, late += over, took += os_monotonic_ns() - woke;
         if (over > latest) latest = over;
         const uint32_t now = __atomic_load_n(&g_ended, __ATOMIC_ACQUIRE);

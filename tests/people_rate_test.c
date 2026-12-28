@@ -207,6 +207,11 @@ int main(void) {
     // Who plays in a scene never rests, for as long as the game names them.
     a->at[0] = 500, a->flags[0x24] = 0x3c;
     assert(TIMES((void)0) <= 7 && TIMES(named(a)) == 60 && TIMES(named(&far[1])) <= 30 + 7 && TIMES((void)0) <= 7);
+    // Or only for a while after it was first named, and again after a pause.
+    for (int i = 0; i < 40; i++) next();
+    g_cast_for = 60, assert(TIMES(named(a)) == 60 && TIMES(named(a)) <= 11);
+    for (int i = 0; i < 40; i++) next();
+    assert(TIMES(named(a)) == 60), g_cast_for = 0;
     static Figure cast[600];
     for (int i = 0; i < 600; i++) named(&cast[i]);
     int known_now = 0;
