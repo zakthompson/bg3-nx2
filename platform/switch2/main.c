@@ -199,8 +199,8 @@ int main(void) {
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)
     setenv("BG3_QUICK_RANGES", "1", 0); // 0.7 ms walking, 0.5 standing (log 146)
     setenv("BG3_PHYSICS_STEP", "2", 0); // 2.2 ms in a battle (logs 261 and 262)
-    // Figures that no view has, and those beyond 40 m, move every sixth frame: 1.3 and 1.9% late pictures in the end battle instead of 3.0 to 5.5% (logs
-    // 321 and 330 to 336). Those who play in a scene only 300 frames after they have begun to: scenes wait for them, and one of them never began (log 318).
+    // Figures that no view has, and those beyond 40 m, move every sixth frame: 0.9% late pictures in the end battle instead of 2.6 to 3.5% (logs 321
+    // and 330 to 342), 2.0 and 2.2% walking in Act 3 instead of 3.5 to 6.6% (logs 320 and 343 to 347). Those who play in a scene only 300 frames after they have begun to: scenes wait for them, and one of them never began (log 318).
     // What touches figures has to pass the scenes of logs 339 to 341, and the number of figures must stay the same.
     setenv("BG3_PEOPLE_RATE", "40:6", 0), setenv("BG3_PEOPLE_CAST", "300", 0);
     // Uploads of groups of repeated things go along with the picture: 1.6 instead of 2.0% late pictures in the end battle, frames over 45 ms 0.96 instead of 1.74% (logs 296 to 299).
