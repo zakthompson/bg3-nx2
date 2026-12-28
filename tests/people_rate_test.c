@@ -211,7 +211,9 @@ int main(void) {
     for (int i = 0; i < 40; i++) next();
     g_cast_for = 60, assert(TIMES(named(a)) == 60 && TIMES(named(a)) <= 11);
     for (int i = 0; i < 40; i++) next();
-    assert(TIMES(named(a)) == 60), g_cast_for = 0;
+    assert(TIMES(named(a)) == 60 && TIMES(named(a)) <= 11);
+    for (int i = 0; i < 40; i++) named(a), next(); // still named, but it didn't move for a while
+    assert(TIMES(named(a)) == 60 && TIMES(named(a)) <= 11), g_cast_for = 0;
     static Figure cast[600];
     for (int i = 0; i < 600; i++) named(&cast[i]);
     int known_now = 0;

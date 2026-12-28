@@ -22,7 +22,7 @@
 // Those who play in a scene never rest: the game puts them somewhere far away before it begins, and waits for something that happens
 // to them there in the first one or two seconds. While they rested, the scene after the crash of the Nautiloid never began (log 318).
 // A check in ecl::TimelineDummyAnimationThrottleSystem, which goes through all of them in every frame, notes who they are.
-// With BG3_PEOPLE_CAST=<frames> only for so long after the game has first named them.
+// With BG3_PEOPLE_CAST=<frames> only for so long after the game has first named them, and after each time they begin to move again.
 // That system does nothing while the game loads. So nobody rests then either, or the scene would begin a second or two late.
 //
 // Cloth: a check at the start of the game's function for one piece. It is left the same way. A piece whose figure rests too gets
@@ -127,6 +127,7 @@ typedef struct {
     uint32_t moves;       // how often it has moved; of cloth: how often its figure had when it moved itself
     uint32_t every, seen; // of a figure: the last answer
     uint32_t slow;        // cloth: its time step was set here
+    uint32_t since;       // when it was new, or came back
     float time[2];        // put aside
 } Known;
 static Known g_known[SETS][WAYS];
@@ -163,11 +164,12 @@ __attribute__((used)) void bg3_rate_plays(const void *flags) {
     __atomic_store_n(&g_cast[set][at].frame, now, __ATOMIC_RELAXED), __atomic_store_n(&g_cast[set][at].of, flags, __ATOMIC_RELEASE);
     __atomic_fetch_add(&g_plays, 1, __ATOMIC_RELAXED);
 }
+enum { NO, NEWLY, LONG_SINCE }; // how it plays in a scene
 static int plays(const void *flags) {
     const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), set = mix(flags) % CAST;
     for (int i = 0; i < WAYS; i++)
-        if (__atomic_load_n(&g_cast[set][i].of, __ATOMIC_ACQUIRE) == flags) return now - __atomic_load_n(&g_cast[set][i].frame, __ATOMIC_RELAXED) <= FRESH && (!g_cast_for || now - __atomic_load_n(&g_cast[set][i].since, __ATOMIC_RELAXED) < g_cast_for);
-    return 0;
+        if (__atomic_load_n(&g_cast[set][i].of, __ATOMIC_ACQUIRE) == flags) return now - __atomic_load_n(&g_cast[set][i].frame, __ATOMIC_RELAXED) > FRESH ? NO : !g_cast_for || now - __atomic_load_n(&g_cast[set][i].since, __ATOMIC_RELAXED) < g_cast_for ? NEWLY : LONG_SINCE;
+    return NO;
 }
 // Every how many frames, for a distance from the camera (squared). Below 0: nobody knows where the camera is.
 static uint32_t every(const Plan *p, float apart, int seen) {
@@ -181,7 +183,7 @@ static int goes_on(Known *k) {
     const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), last = k->frame;
     __atomic_store_n(&k->frame, now, __ATOMIC_RELAXED);
     if (now - last <= 2) return k->waited++, 1; // the frames are counted by another thread
-    k->waited = 0, k->time[0] = k->time[1] = 0;
+    k->waited = 0, k->time[0] = k->time[1] = 0, k->since = now;
     return 0;
 }
 static int its_turn(const Known *k, uint32_t n, uint32_t phase) {
@@ -208,12 +210,15 @@ __attribute__((used)) uint64_t bg3_rate_bones(const Picture *p, uint64_t *x, flo
     memcpy(&other, (const uint8_t *)(uintptr_t)x[7] + 0x15c, 4);
     const int seen = ((const uint8_t *)(uintptr_t)x[13])[0x24] >> 1 & 1; // by any view since it last moved
     const float apart = bg3_people_apart(p->at);
-    const uint32_t n = !__atomic_load_n(&bg3_rate_runs, __ATOMIC_RELAXED) || plays((const void *)(uintptr_t)x[13]) ? 1 : every(&g_bones, apart, seen);
+    const int cast = plays((const void *)(uintptr_t)x[13]);
+    uint32_t n = !__atomic_load_n(&bg3_rate_runs, __ATOMIC_RELAXED) || cast == NEWLY ? 1 : every(&g_bones, apart, seen);
     if (seen && apart >= 0) note_nearest(apart);
     Known *k = known(p, 1);
     if (k) {
+        const int on = goes_on(k);
+        if (cast && __atomic_load_n(&g_frame, __ATOMIC_RELAXED) - k->since < g_cast_for) n = 1;
         __atomic_store_n(&k->every, n, __ATOMIC_RELAXED), __atomic_store_n(&k->seen, (uint32_t)seen, __ATOMIC_RELAXED);
-        if (goes_on(k)) {
+        if (on) {
             k->time[0] += *time, k->time[1] += other;
             if (!its_turn(k, n, mix(p))) return __atomic_fetch_add(&g_rested[0], 1, __ATOMIC_RELAXED), 1;
             *time = k->time[0], other = k->time[1];
