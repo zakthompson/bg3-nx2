@@ -3,6 +3,23 @@
 The goal: a locked 30 fps in handheld mode (33.3 ms per frame), in the end also in Act 3. Nothing is off the table.
 "Measured" is from the console's logs. "Guess" is a guess, and says so.
 
+## Settled: Act 3's slow places (read this before looking into them again)
+
+Walking through the Lower City, 84 to 92% of the late pictures fall into 22 to 26 of 185 seconds, at the same places on every walk (logs 343 and 346).
+
+| Is it ... | Answer | Logs |
+|---|---|---|
+| the size of the picture? | no: as many late pictures at 426x240 (2.6%) as at 640x360 (2.85) | 304, 307 |
+| the loading of the next streets? | no: it happens there, but with all loading threads on one core the frames get 0.4 ms shorter at most | 227, 228 |
+| one of the game's systems? | no: nearly everything on GameThread takes about a third longer. The interface has 2.2 ms (median) in slow updates, the characters 2.0 | 226, 314, 315, 348 |
+| the interface, updated every second frame? | no: it takes messages that exist for one frame only. Only its layout (`145fa9070`) could be left out, about 0.2 ms (calculated) | 348 |
+| the ray casts every 10 seconds? | 0.3 points of late pictures at most, in one street only | 333 |
+| single long frames? | no: only about one late picture in ten has a frame over 45 ms, against half of them in the end battle | 320, 343 to 347 |
+| more processor? | yes: that helps, but isn't allowed for (1100 MHz) | 239 to 241 and the runs at 1200 and 1300 |
+
+So what helps is less work everywhere, such as figures that rest. Tools: `same.py` compares runs over the same stretch of time, `late.py` finds the frames of late pictures (the frame three before the picture). A line `LONG frame` alone
+says little: when the queue to the display runs dry and fills again, there is one of 65 ms without a late picture.
+
 ## Where the time goes (first room of the Nautiloid, handheld, logs 22 and 24)
 
 Graphics chip, 28 to 34 ms per frame:
