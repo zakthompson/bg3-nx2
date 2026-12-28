@@ -256,7 +256,7 @@ static int servers(char names[][128], int most, const bool *stop, char *error, s
 }
 static bool greet(SteamLine *s, const char *name) {
     char url[160];
-    snprintf(url, sizeof url, "https://%s", name);
+    snprintf(url, sizeof url, "https://%.127s", name);
     if (!(s->curl = begin(url, s->stop))) return fail(s, "out of memory");
     curl_easy_setopt(s->curl, CURLOPT_CONNECT_ONLY, 1L);
     curl_easy_setopt(s->curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);

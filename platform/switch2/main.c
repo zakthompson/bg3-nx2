@@ -191,6 +191,7 @@ int main(void) {
     // Without these four Act 3 ran out of memory after ten minutes of walking about (log 351); with them it lasted 40 (log 355). The first block for uploads 24 instead of 88 MiB; the game
     // gets no pipeline cache from us, the driver reads shaders from a store of our own on the card (its usual one is shared by all programs, and full); and what that frees outside goes into the game's region.
     setenv("BG3_STAGING_MB", "24", 0);
+    setenv("BG3_SLIM_TEXTURES", "1024", 0); // about 280 MiB more room in Act 3 at no cost in speed (logs 360 to 363)
     setenv("BG3_DRIVER_SHADERS", "1", 0), setenv("MESA_SHADER_CACHE_DIR", ROOT "/shaders", 0);
     setenv("BG3_HEAP_LEFT_MB", "448", 0);
     // What saves time without changing the picture; measured standing in Act 3 (docs/console-queue.md, logs 57, 62 and 64). 0 turns one off.
