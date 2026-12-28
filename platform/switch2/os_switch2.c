@@ -680,6 +680,7 @@ void switch2_memory_test(const char *file) {
 // ---- The network, for save_sender.c. Once begun it stays: socketExit frees the memory it has lent to the system (2 MiB, so of the game's
 // region) without waiting until the system has let go of it, and who gets that memory next would crash (BG3_NET_TEST=1 measures how long that takes).
 #include <curl/curl.h>
+#include <switch/services/bsd.h>
 bool os_network(int on) {
     static bool ready;
     if (!on || ready) return true;
