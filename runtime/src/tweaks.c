@@ -24,6 +24,9 @@ static const struct {
     // heaps, but on a chip it takes for an integrated one it only counts heaps that are not the chip's own. The console has none
     // such, so it guesses 4096 MiB and takes 640, whatever BG3_VRAM_CAP_MB says. This is the last step of that choice.
     {"BG3_TILE_CACHE_MB", 0x143230840, 0xdc, 0x1a81a001 /* csel w1, w0, w1, ge */, 0x52a00001 /* mov w1, #n, lsl #16 */, 64, 640, 16},
+    // MiB of the first block of memory through which all uploads to the graphics chip go, 88. When nothing fits, the game adds another block, of
+    // this size or as large as is needed.
+    {"BG3_STAGING_MB", 0x1435c6a50, 0x23c, 0x72a0b002 /* movk w2, #0x580, lsl #16 */, 0x52a00002 /* mov w2, #n, lsl #16 */, 8, 88, 16},
 };
 
 void bg3_tweak_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size) {

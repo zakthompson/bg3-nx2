@@ -9,6 +9,7 @@
 // the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
 // With BG3_PROFILE_LONG=<ms>:<function>,... (systems.c, needs BG3_SYSTEMS=1) only those stay that are from a frame in which one of
 // these systems took longer than that, and from the one before it, where it may have begun: for what happens only now and then.
+// <ms>:frame, as the last or only one, stands for the whole frame and needs no BG3_SYSTEMS.
 // GameThread is then also looked at while it waits, and of threads that are outside the game's code the return addresses into it are
 // kept from their own stack (translated functions put them there, too): tools/profile.py --outside.
 // With BG3_AB=<name>:<seconds> each also tells the turn it is from, and tools/profile.py --sides compares both.
@@ -27,6 +28,7 @@ static uint32_t *g_stacks; // each: how many addresses | kind << 8 | 1 << 10 in 
 static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
 enum { STACKS = 8 << 20, DEPTH = 48, LOOK = 1024 };
 extern uint64_t g_bg3_moved;
+static double g_long_frame; // BG3_PROFILE_LONG=<ms>:frame; 0: none
 static uint32_t g_only, g_keep, g_stacks_sure, g_kept; // g_only: BG3_PROFILE_LONG; those before g_stacks_sure stay for good; g_kept: frames
 static uint32_t g_pending_n, g_frames[KINDS], g_samples[KINDS];
 static double g_ms[KINDS], g_side_ms[2]; // the latter only while there is room for stacks
@@ -174,10 +176,14 @@ void bg3_profile_frame(double ms, double submit_ms) {
         if (stacks && atoi(stacks)) g_stacks = malloc(STACKS * sizeof *g_stacks);
         const char *only = getenv("BG3_PROFILE_LONG");
         g_only = only && *only;
+        const char *whole = only ? strstr(only, ":frame") : NULL;
+        while (whole && whole > only && whole[-1] != ',') whole--;
+        if (whole) g_long_frame = strtod(whole, NULL);
         if (os_thread_start(sampler, (void *)(uintptr_t)(us * 1000ull), 0x10000)) return;
         state = 1;
         fprintf(stderr, "[profile] looks at the threads every %d us; the program is at %llx, the game's code at %llx\n", us, (unsigned long long)os_program_start(), (unsigned long long)g_code);
     }
+    if (g_long_frame > 0 && ms > g_long_frame) bg3_profile_keep();
     g_last_ms = ms;
     __atomic_store_n(&g_kind, ms < 38 ? 0u : submit_ms > ms / 4 ? 1u : 2u, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_ended, 1, __ATOMIC_RELEASE);

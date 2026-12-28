@@ -19,6 +19,7 @@ static PFN_vkGetImageMemoryRequirements g_ask_image;
 static PFN_vkAllocateMemory g_alloc;
 static PFN_vkFreeMemory g_free;
 static PFN_vkCreateImage g_image;
+static PFN_vkCreateBuffer g_buffer;
 static PFN_vkBindBufferMemory g_bind_buffer;
 static PFN_vkBindImageMemory g_bind_image;
 static PFN_vkBindBufferMemory2 g_bind_buffer2;
@@ -110,6 +111,15 @@ static VkResult VKAPI_CALL room_image(VkDevice dev, const VkImageCreateInfo *in,
     pthread_mutex_unlock(&g_lock);
     return r;
 }
+static VkResult VKAPI_CALL room_buffer(VkDevice dev, const VkBufferCreateInfo *in, const VkAllocationCallbacks *a, VkBuffer *out) {
+    const VkResult r = g_buffer(dev, in, a, out);
+    if (r != VK_SUCCESS) return r;
+    pthread_mutex_lock(&g_lock);
+    Object *o = object((uint64_t)*out, 1);
+    if (o) o->usage = in->usage;
+    pthread_mutex_unlock(&g_lock);
+    return r;
+}
 static VkResult VKAPI_CALL room_bind_buffer(VkDevice dev, VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
     const VkResult r = g_bind_buffer(dev, b, m, at);
     if (r == VK_SUCCESS) bound_buffer(dev, b, m);
@@ -144,6 +154,7 @@ PFN_vkVoidFunction bg3_vk_room_function(const char *name, PFN_vkVoidFunction hos
     TAKE("vkAllocateMemory", g_alloc, room_alloc);
     TAKE("vkFreeMemory", g_free, room_free);
     TAKE("vkCreateImage", g_image, room_image);
+    TAKE("vkCreateBuffer", g_buffer, room_buffer);
     TAKE("vkBindBufferMemory", g_bind_buffer, room_bind_buffer);
     TAKE("vkBindImageMemory", g_bind_image, room_bind_image);
     if (!strncmp(name, "vkBindBufferMemory2", 19)) return g_bind_buffer2 = (PFN_vkBindBufferMemory2)host, (PFN_vkVoidFunction)room_bind_buffer2;
@@ -154,6 +165,26 @@ PFN_vkVoidFunction bg3_vk_room_function(const char *name, PFN_vkVoidFunction hos
     return host;
 }
 static int larger_block(const void *a, const void *b) { return ((const Block *)a)->size < ((const Block *)b)->size ? 1 : ((const Block *)a)->size > ((const Block *)b)->size ? -1 : 0; }
+typedef struct { uint32_t usage, type, many; int size; uint64_t much; } Kind; // buffers of one use, kind of memory and size (a power of two)
+static int larger_kind(const void *a, const void *b) { return ((const Kind *)a)->much < ((const Kind *)b)->much ? 1 : ((const Kind *)a)->much > ((const Kind *)b)->much ? -1 : 0; }
+static void print_buffers(void) { // with g_lock
+    static Kind kind[512];
+    int n = 0;
+    for (uint32_t i = 0; i < OBJECTS; i++) {
+        const Object *o = &g_object[i];
+        if (o->object <= 1 || !o->memory || o->image) continue;
+        const Block *b = block(o->memory, 0);
+        const Kind is = {o->usage, b ? b->type : 99, 0, o->size ? 63 - __builtin_clzll(o->size) : 0, 0};
+        int k = 0;
+        while (k < n && (kind[k].usage != is.usage || kind[k].type != is.type || kind[k].size != is.size)) k++;
+        if (k == 512) continue;
+        if (k == n) kind[n++] = is;
+        kind[k].many++, kind[k].much += o->size;
+    }
+    qsort(kind, (size_t)n, sizeof *kind, larger_kind);
+    for (int i = 0; i < n && i < SHOWN; i++) fprintf(stderr, "[room]   buffers of use 0x%x in type %u, from %.1f KiB on: %u of %.1f MiB\n", kind[i].usage, kind[i].type,
+                                                     (double)(1ull << kind[i].size) / 1024, kind[i].many, (double)kind[i].much / 1048576);
+}
 void bg3_vk_room_print(void) {
     Block big[SHOWN];
     Object top[SHOWN];
@@ -185,6 +216,7 @@ void bg3_vk_room_print(void) {
         for (; k && top[k - 1].size < o->size; k--) top[k] = top[k - 1];
         top[k] = *o;
     }
+    print_buffers();
     pthread_mutex_unlock(&g_lock);
     qsort(big, (size_t)nb, sizeof *big, larger_block);
     fprintf(stderr, "[room] %u blocks, %llu MiB; bound: images %llu MiB, buffers %llu MiB; nothing in %lld MiB\n", blocks, (unsigned long long)taken >> 20,
