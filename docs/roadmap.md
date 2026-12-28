@@ -67,7 +67,13 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 
 ## 3. Installing and updating (2026-12-28; translating on the console is decided, nothing of it is built)
 
-**Goal:** the player copies our program and the unchanged Linux files of the game to the card, and that's all. No builder on a computer.
+**Goal: no builder on a computer, and two ways that the player can choose from:**
+
+1. **All on the Switch 2:** copy our program, sign in to Steam, the launcher downloads the game and translates it.
+2. **Files from a computer:** download the Linux files there, copy them over; the launcher finds them and only translates. The README has detailed steps for both.
+
+**The first release needs a card with exFAT.** The launcher checks that before anything else and says so. FAT32 (files split at 4 GB) is for a later release.
+
 
 - **What stands in the way is one file:** `bg3.nxi`, the game's code translated for the console (236 MB). It comes from the game's program, so it can't be handed out with ours. Today a computer makes it.
 - **It can be made on the console, once, at the first start.** The translation needs nothing but the game's three program files and no hand work. Measured on the Mac with 3 threads: 63 s, 1.9 GB of memory, then 2 s and 1 GB for linking (with a build of the translator of 2026-12-25). On the console a few minutes are expected, not measured. To be done: the translator is written in Rust and hasn't been built for the console.
@@ -76,7 +82,7 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 - **Getting the Linux files is the harder part for a player:** Steam on Windows or a Mac doesn't install them by itself. Today it takes DepotDownloader (128 GB to download, 155 GB on the card). The same steps go into the README in any case.
 - **The launcher could download the game itself** (wished for if it isn't too much; after the translation). It signs in already. The Linux depot is 57 files in 147,146 pieces of about 1 MB, 127.8 GB to download, 155.0 GB on the card.
   Missing: asking Steam for the depot's key and the list of files, fetching pieces from Steam's content servers, decrypting and unpacking them (LZMA or zstd; neither library is there for the console yet), checking each piece, and going on after a break.
-  Four files are over 4 GB, the largest 15.0 GB, so a card with FAT32 can't hold them as they are. The console mustn't go to sleep meanwhile. How fast the console can load isn't measured: at 10 MB/s it takes 3.6 hours, at 30 MB/s 1.2.
+  Four files are over 4 GB, the largest 15.0 GB, so a card with FAT32 can't hold them (see above). The console mustn't go to sleep meanwhile. How fast the console can load isn't measured: at 10 MB/s it takes 3.6 hours, at 30 MB/s 1.2.
   It would always fetch exactly the version we support, for as long as Steam hands it out. Valve's terms: the open question of section 2 weighs more here.
   First step: a small program on the Mac that fetches one small file of the depot and compares it.
 - **An update** replaces our program. Only if the translator has changed is the translation made again, by itself.
