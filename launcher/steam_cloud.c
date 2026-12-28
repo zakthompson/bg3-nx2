@@ -20,15 +20,18 @@ static bool name_ok(const char *t) {
 bool cloud_list_read(const Bytes *a, CloudList *out) {
     *out = (CloudList){0};
     PbField f;
-    PbField before[16] = {0}; // the beginnings of names, which the files refer to by number
-    size_t n = 0, starts = 0;
+    PbField *before = NULL; // the beginnings of names, which the files refer to by number: one for each save's folder
+    size_t n = 0, starts = 0, at = 0;
     PbIn in = pb_in(a->p, a->len);
     while (pb_next(&in, &f)) {
         if (f.field == 1 && f.type == 0) out->change = f.v;
         else if (f.field == 2 && f.type == 2) n++;
-        else if (f.field == 4 && f.type == 2 && starts < 16) before[starts++] = f;
+        else if (f.field == 4 && f.type == 2) starts++;
     }
-    if (in.bad || n > 100000 || (n && !(out->files = calloc(n, sizeof *out->files)))) goto broken;
+    if (in.bad || n > 100000 || starts > 100000 || (n && !(out->files = calloc(n, sizeof *out->files)))) goto broken;
+    if (starts && !(before = calloc(starts, sizeof *before))) goto broken;
+    in = pb_in(a->p, a->len);
+    while (pb_next(&in, &f)) if (f.field == 4 && f.type == 2) before[at++] = f;
     in = pb_in(a->p, a->len);
     while (pb_next(&in, &f)) {
         if (f.field != 2 || f.type != 2) continue;
@@ -53,8 +56,10 @@ bool cloud_list_read(const Bytes *a, CloudList *out) {
         if (snprintf(c->name, sizeof c->name, "%s%s", start, name) >= (int)sizeof c->name || !name_ok(c->name)) goto broken;
         out->n++;
     }
+    free(before);
     return true;
 broken:
+    free(before);
     cloud_list_free(out);
     return false;
 }

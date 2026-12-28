@@ -46,7 +46,7 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). The QR code shows on the Mac and on the console, and can be read. Signing in, and everything about saves, has not been tried.
+**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). The QR code shows on the Mac and on the console, and can be read. On the Mac a real sign-in, the list of saves and fetching them work (`launcher/README.md`). Sending saves and "Sync now" aren't written.
 
 First look (2026-12-28; web, source code and the files Steam keeps on a Mac):
 

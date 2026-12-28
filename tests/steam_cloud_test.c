@@ -32,6 +32,11 @@ int main(void) {
     cloud_list_free(&l);
     a.len = 0, file(&a, "a.lsv", 2, 0), pb_str(&a, 4, "First/");
     CHECK(!cloud_list_read(&a, &l));
+    a.len = 0; // as Steam really does it: a beginning for each save's folder, so dozens of them
+    for (int i = 0; i < 300; i++) file(&a, "x.lsv", i, 0);
+    for (int i = 0; i < 300; i++) { char t[60]; snprintf(t, sizeof t, "_SAVE_Public/Savegames/Story/Zar'ath-%d__AutoSave/", i); pb_str(&a, 4, t); }
+    CHECK(cloud_list_read(&a, &l) && l.n == 300 && !strcmp(l.files[299].name, "_SAVE_Public/Savegames/Story/Zar'ath-299__AutoSave/x.lsv"));
+    cloud_list_free(&l);
     // names that would leave the folder
     const char *bad[] = {"", "/etc/x", "../x", "a/../../x", "a/..", "a//b", "./a", "a/", "sdmc:/x", "a\\b", "a\nb"};
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) { a.len = 0, file(&a, bad[i], -1, 0); CHECK(!cloud_list_read(&a, &l)); }

@@ -7,7 +7,10 @@ One page before the game: play, and a few options for those who prefer a better 
 - `main_switch2.cpp`: the console's side, a program of its own (`tools/build_launcher_switch2.sh`). "Play" has the homebrew loader start the game, as the homebrew menu does. Tried on 2026-12-28: the page, a choice, the QR code and "Play" work.
 - `steam_wire.c`: Steam's messages, without any network. Tested by `tests/steam_wire_test.c`.
 - `steam_net.c`: the connection to Steam, with libcurl and zlib. `steam_try.c` tries it on a computer without signing in: `clang -std=gnu11 launcher/steam_{wire,net,try}.c -lcurl -lz -o steam_try`. It asks for a sign-in by QR code and got the address for one from Steam (2026-12-28).
-- `steam_login.c`: the sign-in and the file it leaves on the card (`steam.txt`: **whoever has it can use the Steam account**). `steam_cloud.c`: the list of saves, and fetching one, checked against its size and SHA-1; it can only read. Both tested without Steam. **Nobody has signed in yet**, so what comes after the QR code is untried.
+- `steam_login.c`: the sign-in and the file it leaves on the card (`steam.txt`: **whoever has it can use the Steam account**). `steam_cloud.c`: the list of saves, and fetching one, checked against its size and SHA-1; it can only read. Both have tests without Steam.
+- `cloud_try.c`: lists and fetches saves on a computer that has a sign-in already: `clang -std=gnu11 launcher/cloud_try.c launcher/steam_{wire,net,login,cloud}.c -lcurl -lz -o cloud_try`.
+- **Tried with a real account on a Mac (2026-12-28):** signing in with a kept key, the list (104 files, 95 saves, 1.8 GB), and the 12 newest files, which are the same byte for byte as Steam's own copies. Not tried: confirming the code while the launcher's own page shows it, and all of this on the console.
+  Of two confirmations by phone, through a separate tool, the first failed for a reason that isn't known. Steam replaces a code after 20 to 25 s when asked about it; one that isn't asked about could still be confirmed within the minute.
 - Not there yet: fetching and sending saves.
 - `qrcodegen/`: the QR code library of Project Nayuki, version 1.8.0 (MIT).
 
