@@ -38,6 +38,6 @@ int main() {
     setExit();
     plExit();
     romfsExit();
-    if (play && envHasNextLoad()) envSetNextLoad(GAME, GAME);
+    if (play && envHasNextLoad()) envSetNextLoad(GAME, GAME " --play"); // see player_defaults in platform/switch2/main.c
     return 0;
 }

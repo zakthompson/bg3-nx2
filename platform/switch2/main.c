@@ -140,12 +140,27 @@ static void show_end(const char *log, const char *what) {
     close_text();
 }
 void switch2_big_from(size_t least);
-int main(void) {
+// What a player gets who starts from the launcher (launcher/main_switch2.cpp): what all tests since log 158 have had from their entries in
+// starts.txt, the three scenes of the story among them. settings.txt comes first, so the launcher's options win.
+static void player_defaults(void) {
+    static const char *const own[][2] = {
+        {"BG3_FPS_CAP", "30"}, {"BG3_BUFFER", "1"}, // held at 30, with one finished picture in reserve
+        {"BG3_PIECES", "1"},
+        {"BG3_SETTINGS", "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"}, // Act 3 doesn't fit into the memory with larger ones
+        {"BG3_TILE_CACHE_MB", "128"},
+        {"BG3_CLOTH_RATE", "6:2,15:4,25:10"}, {"BG3_PEOPLE_DISTANCE", "30"},
+        {"BG3_SUN_REACH", "40"}, {"BG3_SERVER_US", "150000"},
+        {"BG3_SHOT_EVERY", "0"}, {"BG3_SHOW_FPS", "0"}, // no pictures for the log, no frame counter
+    };
+    for (size_t i = 0; i < sizeof own / sizeof *own; i++) setenv(own[i][0], own[i][1], 0);
+}
+int main(int argc, char **argv) {
+    const bool played = argc > 1 && !strcmp(argv[1], "--play"); // from the launcher: no list of starts
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
     static Start starts[STARTS_MAX];
-    int offered = starts_read(ROOT "/starts.txt", starts);
+    int offered = played ? 0 : starts_read(ROOT "/starts.txt", starts);
     const Start *start = offered ? choose(starts, offered) : NULL;
     if (offered && !start) return 0;
     static char logs[64], text[80];
@@ -162,6 +177,10 @@ int main(void) {
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);
         starts_use(start);
+    }
+    if (played) {
+        fprintf(stderr, "[main] started by the launcher\n");
+        player_defaults();
     }
     // With memory in pieces (platform/os/pieces.h) it may reserve much and give back what it doesn't use.
     if (pieces_wanted()) {

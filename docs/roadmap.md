@@ -29,6 +29,7 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 - Each choice away from the default says what it costs, with a measured figure. **Texture quality isn't offered:** Act 3 fills the memory even with the lowest.
 - **Built so far:** the page, on a Mac and on the console as a program of its own beside the game (`launcher/README.md`; "Play" starts the game as the homebrew menu does, so two starts of one program may not be needed), the options and their file (`launcher/options.c`, `tests/launcher_options_test.c`). The file is `settings.txt`, which the console program reads already. Defaults write nothing, lines of the player's own stay.
   "Hair and cloth" isn't among them yet. A locked size is `BG3_RENDER_SIZE` with one size. The frame counter is on by default as long as we measure.
+- **"Play" is the start for players:** it skips the list of starts and brings the settings that all tests had from their entries (held at 30, the picture buffer, the lowest textures; `player_defaults` in `platform/switch2/main.c`). A start without the launcher and without a list has none of these.
 - Still to be measured: each choice at both ends, in Act 3 and in the end battle.
 
 **Licence:** ff7-recomp-nx is under the GPL 3, this project under MIT. Its launcher can be a model, but its code can't simply be copied here. Borealis itself comes from its own source.
