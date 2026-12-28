@@ -804,7 +804,7 @@ static void worker(void *unused) {
     os_thread_name("model order");
     uint8_t *in = malloc(BLOCK / 2), *out = malloc(BLOCK / 2);
     uint32_t changed = 0, sweep = 0;
-    uint64_t busy = 0, told = 0, last_done = 0, last_check = 0;
+    uint64_t busy = 0, told = 0, last_done = 0, last_check = 0, looks = 0;
     enum { LOOK, ORDER, SHADOW, CHECK, AGAIN, KINDS };
     uint64_t part[KINDS] = {0}; // of busy
     while (in && out) {
@@ -844,12 +844,13 @@ static void worker(void *unused) {
         }
         pthread_mutex_unlock(&g_lock);
         const uint64_t looked = os_monotonic_ns();
+        looks++;
         busy += looked - now, part[LOOK] += looked - now;
         const uint64_t done = (uint64_t)ready << 40 | (uint64_t)shadows << 20 | left;
         if (done != last_done && now - told > 5000000000ull) {
             fprintf(stderr, "[index] %u models in a better order (%u left as they are, %u waiting, %u changed): %.2f million vertices instead of %.2f to draw each once; %u for shadows, %.2f instead of %.2f; %llu KiB, %llu ms of work; %u of %u were known\n",
                     ready, left, waiting, changed, (double)after / 1e6, (double)before / 1e6, shadows, (double)shadow_after / 1e6, (double)shadow_before / 1e6, (unsigned long long)bytes >> 10, (unsigned long long)(busy / 1000000), bg3_order_cache_known, bg3_order_cache_asked);
-            fprintf(stderr, "[index] of the work: looking for the next %llu ms, orders %llu, for shadows %llu, checked before use %llu, looked at again %llu\n", (unsigned long long)(part[LOOK] / 1000000),
+            fprintf(stderr, "[index] of the work: looking for the next %llu ms in %llu looks, orders %llu, for shadows %llu, checked before use %llu, looked at again %llu\n", (unsigned long long)(part[LOOK] / 1000000), (unsigned long long)looks,
                     (unsigned long long)(part[ORDER] / 1000000), (unsigned long long)(part[SHADOW] / 1000000), (unsigned long long)(part[CHECK] / 1000000), (unsigned long long)(part[AGAIN] / 1000000));
             told = now, last_done = done;
         }
@@ -869,7 +870,7 @@ static void worker(void *unused) {
                 os_sleep_ns(took + 200000); // half of the time is for the game
             }
         }
-        if (!did && again && now - last_check > AGAIN_NS) {
+        if (!did && again && now - last_check >= AGAIN_NS) {
             sweep = again_serial, last_check = now;
             if (again->shadow.state == READY) changed += (uint32_t)check_shadow(again, again_serial, in);
             if (again->state == READY) check_order(again, again_serial, in, &changed); // else it only has a shadow model
@@ -878,7 +879,8 @@ static void worker(void *unused) {
         } else if (!again) sweep = 0;
         tell_stats();
         if (!did) bg3_order_cache_flush();
-        os_sleep_ns(did ? looked - now + 1000000 : 100000000);
+        // A look that finds nothing is the usual case, and all of them together took more time than the work (19 of 27 s in log 320, ten a second).
+        os_sleep_ns(did ? looked - now + 1000000 : AGAIN_NS);
     }
     free(in), free(out);
 }
