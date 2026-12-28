@@ -37,7 +37,7 @@ static bool send_all(void) {
     if (ok) ok = sync_run(line, &(SyncPlace){g_root, g_copies, g_state, true, client, .only_send = true}, 0, &g_stop, told, NULL, &d) && !d.later;
     steam_close(line);
     os_network(0);
-    fprintf(stderr, "[cloud] %s after %.1f s: %d sent, %d failed, %d the same, %d changed on both sides %s%s\n", ok ? "done" : "not done", (double)(os_monotonic_ns() - begin) / 1e9, d.sent, d.failed, d.same, d.ask, error, d.why);
+    fprintf(stderr, "[cloud] %s after %.1f s: %d sent, %d failed, %d the same, %d changed on both sides, %d without room in the cloud %s%s\n", ok ? "done" : "not done", (double)(os_monotonic_ns() - begin) / 1e9, d.sent, d.failed, d.same, d.ask, d.full, error, d.why);
     return ok;
 }
 static void sender(void *unused) {

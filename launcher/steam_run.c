@@ -45,6 +45,8 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
         else if (t->what == SYNC_SEND && !at->send) d->send++;
     }
     if (ok && dirty) ok = sync_write(at->state, &then);
+    uint64_t files = UINT64_MAX, bytes = UINT64_MAX; // room in the cloud
+    bool asked = false;
     int moved = 0, in_a_row = 0; // three failures in a row: the line is gone or the card is full
     for (int fetch = 0; ok && fetch < 2; fetch++) {
         const SyncWhat what = fetch ? SYNC_FETCH : SYNC_SEND;
@@ -56,6 +58,9 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
             const SyncStep *t = &p.s[i];
             if (t->what != what) continue;
             if (n >= of || in_a_row >= 3 || steam_stopped(stop)) { d->later++; continue; }
+            const uint64_t old = !fetch && t->there ? t->there->size : 0, more = !fetch && t->here->size > old ? t->here->size - old : 0;
+            if (!fetch && !asked) asked = true, cloud_room(s, BG3_APP, &files, &bytes); // if Steam doesn't say, it is tried
+            if (!fetch && (more > bytes || (!t->there && !files))) { d->full++; continue; }
             told(user, fetch ? SYNC_FETCHING : SYNC_SENDING, t->name, ++n, of);
             moved++;
             SyncFile now;
@@ -68,7 +73,7 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
                 const Sent r = send_one(s, at, t);
                 if (r == CHANGED) { d->ask++, in_a_row = 0; continue; } // the next sync looks at it anew
                 good = r == SENT;
-                if (good) now = *t->here;
+                if (good) now = *t->here, bytes -= bytes == UINT64_MAX ? 0 : more, files -= files == UINT64_MAX || t->there ? 0 : 1;
             }
             if (good) {
                 if (fetch) d->fetched++; else d->sent++;

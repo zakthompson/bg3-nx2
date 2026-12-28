@@ -5,6 +5,8 @@
 typedef struct { char name[400]; uint8_t sha[20]; uint64_t time; uint32_t size; bool deleted; } CloudFile; // name: as Steam has it, with "/"
 typedef struct { CloudFile *files; size_t n; uint64_t change; } CloudList; // change: Steam's number of the last change
 bool cloud_list(SteamLine *s, uint32_t app, CloudList *out);
+// What still fits into the game's share of the cloud (2 GB and 1000 files for this game). false: Steam didn't say
+bool cloud_room(SteamLine *s, uint32_t app, uint64_t *files, uint64_t *bytes);
 bool cloud_list_read(const Bytes *answer, CloudList *out); // what an answer says; false: unreadable
 void cloud_list_free(CloudList *l);
 bool cloud_name_ok(const char *name); // relative, and stays inside its folder

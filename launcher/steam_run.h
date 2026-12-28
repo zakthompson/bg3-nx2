@@ -9,7 +9,7 @@ typedef struct {
 } SyncPlace;
 typedef enum { SYNC_COMPARING, SYNC_FETCHING, SYNC_SENDING } SyncStage;
 typedef void SyncTold(void *user, SyncStage stage, const char *name, int at, int of);
-typedef struct { int fetched, sent, same, send, ask, leave, failed, later; const char *why; } SyncDone; // send: not sent, as not wanted. later: not reached because of `most` or `stop`
+typedef struct { int fetched, sent, same, send, ask, leave, failed, later, full; const char *why; } SyncDone; // send: not sent, as not wanted. later: not reached because of `most` or `stop`. full: no room in the cloud, which isn't a failure: trying again wouldn't help
 // First sends (little, and only this console has it), then fetches, the newest first. most: how many files at most (0: all).
 // false: it couldn't begin, or a file failed; `why` says it for the player
 bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, SyncTold *told, void *user, SyncDone *done);

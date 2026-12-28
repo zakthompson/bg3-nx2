@@ -3,6 +3,7 @@
 #include "../launcher/steam_cloud.c"
 #include "../launcher/steam_sync.c"
 #include "../launcher/steam_run.c"
+#include <sys/time.h>
 static int bad;
 #define CHECK(x) do { if (!(x)) printf("steam_run_test: line %d: %s\n", __LINE__, #x), bad++; } while (0)
 #define S "_SAVE_Public/Savegames/Story/"
@@ -13,6 +14,7 @@ static struct { char name[400]; uint8_t sha[20]; uint8_t *b; size_t size, got; b
 static int batches, ended_ok, ended_bad, deletes, calls, blocks_of = 5; // blocks_of: bytes in one block
 static int said_failed; // uploads we ourselves called failed
 static bool lose_blocks, skip_block, lie, stop, stop_in_block, finishing;
+static uint64_t room_files = 1000, room_bytes = 1 << 20; // in all; 0 files: Steam doesn't say
 static const char *sneak; // another computer changes this one as soon as somebody has the list
 static Stored *find(const char *n) { for (size_t i = 0; i < stored; i++) if (!strcmp(cloud[i].name, n)) return &cloud[i]; return NULL; }
 static void store(const char *name, const void *p, size_t n) {
@@ -42,6 +44,11 @@ int steam_call(SteamLine *s, const char *m, const Bytes *ask, Bytes *answer, int
         }
         if (sneak) store(sneak, "LSPK from the PC", 16), sneak = NULL;
         return 1;
+    }
+    if (strstr(m, "ClientGetAppQuotaUsage")) {
+        uint64_t n = 0, sum = 0;
+        for (size_t i = 0; i < stored; i++) if (!cloud[i].deleted) n++, sum += cloud[i].b.len;
+        CHECK(v[1] == BG3_APP); pb_u64(answer, 1, n), pb_u64(answer, 2, sum), pb_u64(answer, 3, room_files), pb_u64(answer, 4, room_bytes); return room_files ? 1 : 2;
     }
     if (strstr(m, "ClientFileDownload")) { pb_str(answer, 7, "host"), pb_str(answer, 8, name); return find(name) ? 1 : 9; }
     if (strstr(m, "BeginAppUploadBatch")) { batches++, pb_u64(answer, 1, 77); return 1; }
@@ -77,6 +84,10 @@ static void put(const char *rel, const char *text) {
     char p[300]; snprintf(p, sizeof p, "%s/Savegames/Story/%s", root, rel);
     for (char *q = p + strlen(top) + 1; (q = strchr(q, '/')); *q++ = '/') *q = 0, mkdir(p, 0777);
     FILE *f = fopen(p, "w"); if (!f) { bad++; return; } fputs(text, f), fclose(f);
+}
+static void dated(const char *rel, time_t when) { // a file of the same size and second counts as unchanged
+    char p[300]; snprintf(p, sizeof p, "%s/Savegames/Story/%s", root, rel);
+    CHECK(!utimes(p, (struct timeval[2]){{when, 0}, {when, 0}}));
 }
 static bool here(const char *rel, const char *text) {
     char p[300], t[100] = ""; snprintf(p, sizeof p, "%s/Savegames/Story/%s", root, rel);
@@ -125,6 +136,26 @@ int main(void) {
     put("g/g.lsv", "LSPK g"), store(S "h/h.lsv", "LSPK h", 6);
     CHECK(sync_run(NULL, &(SyncPlace){root, copies, state, true, 5, true}, 0, &stop, told, &(int){0}, &d) && d.sent == 1 && !d.fetched && !d.later && here("h/h.lsv", NULL) && there(S "g/g.lsv", "LSPK g"));
     CHECK(run(true, 0) && d.fetched == 1 && here("h/h.lsv", "LSPK h"));
+    // no room: nothing is begun, it isn't a failure, and it goes up once there is some
+    uint64_t used = 0, count = 0;
+    for (size_t i = 0; i < stored; i++) if (!cloud[i].deleted) used += cloud[i].b.len, count++;
+    put("big/big.lsv", "LSPK a long one"), put("s/s.lsv", "LSPK s"), batches = 0, room_bytes = used + 14;
+    CHECK(run(true, 0) && d.full == 1 && d.sent == 1 && !d.failed && batches == 1 && there(S "big/big.lsv", NULL) && there(S "s/s.lsv", "LSPK s"));
+    room_bytes = used + 6, put("s/s.lsv", "LSPK t"), dated("s/s.lsv", 1000); // the same size as the one it replaces always fits
+    CHECK(run(true, 0) && d.full == 1 && d.sent == 1 && there(S "s/s.lsv", "LSPK t"));
+    room_bytes = used + 6 + 9, put("t/t.lsv", "LSPK t1"), put("v/v.lsv", "LSPK v1"); // room for one of the two
+    CHECK(run(true, 0) && d.full == 2 && d.sent == 1);
+    room_bytes = used + 6 + 14;
+    CHECK(run(true, 0) && d.full == 1 && d.sent == 1 && there(S "t/t.lsv", "LSPK t1") && there(S "v/v.lsv", "LSPK v1"));
+    room_bytes = used + 6 + 14 + 1, put("s/s.lsv", "LSPK tt"); // one more byte than before
+    CHECK(run(true, 0) && d.full == 1 && d.sent == 1 && there(S "s/s.lsv", "LSPK tt"));
+    room_bytes = 1 << 20, room_files = count + 3;
+    CHECK(run(true, 0) && d.full == 1 && !d.sent);
+    room_files++, put("w/w.lsv", "LSPK w");
+    CHECK(run(true, 0) && d.full == 1 && d.sent == 1);
+    room_files = 0;
+    CHECK(run(true, 0) && !d.full && d.sent == 1 && there(S "big/big.lsv", "LSPK a long one") && there(S "w/w.lsv", "LSPK w"));
+    room_files = 1000;
     for (size_t i = 0; i < stored; i++) bytes_free(&cloud[i].b);
     free(up.b); snprintf(t, sizeof t, "rm -rf '%s'", top); if (system(t)) bad++;
     if (!bad) printf("steam_run_test: ok\n");

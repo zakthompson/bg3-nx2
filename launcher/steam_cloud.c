@@ -71,6 +71,19 @@ bool cloud_list(SteamLine *s, uint32_t app, CloudList *out) {
     return ok;
 }
 
+bool cloud_room(SteamLine *s, uint32_t app, uint64_t *files, uint64_t *bytes) {
+    Bytes ask = {0}, answer = {0};
+    uint64_t v[5] = {0}; // 1: files there, 2: bytes there, 3: files at most, 4: bytes at most
+    pb_u64(&ask, 1, app);
+    bool ok = steam_call(s, "Cloud.ClientGetAppQuotaUsage#1", &ask, &answer, 15) == 1;
+    PbIn in = pb_in(answer.p, answer.len);
+    for (PbField f; ok && pb_next(&in, &f);) if (f.field < 5 && f.type == 0) v[f.field] = f.v;
+    ok = ok && !in.bad && v[3] && v[4];
+    if (ok) *files = v[3] > v[1] ? v[3] - v[1] : 0, *bytes = v[4] > v[2] ? v[4] - v[2] : 0;
+    bytes_free(&ask), bytes_free(&answer);
+    return ok;
+}
+
 static uint32_t turn(uint32_t v, int n) { return v << n | v >> (32 - n); }
 void sha1(const void *data, size_t n, uint8_t out[20]) { // FIPS 180-4; here a checksum, as Steam uses it, not a protection
     uint32_t h[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
