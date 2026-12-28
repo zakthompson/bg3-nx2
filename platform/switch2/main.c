@@ -199,6 +199,8 @@ int main(void) {
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)
     setenv("BG3_QUICK_RANGES", "1", 0); // 0.7 ms walking, 0.5 standing (log 146)
     setenv("BG3_PHYSICS_STEP", "2", 0); // 2.2 ms in a battle (logs 261 and 262)
+    // Figures that no view has, neither the picture nor a shadow, move every sixth frame: 2.5 instead of 3.7% late pictures (logs 290 to 293).
+    setenv("BG3_PEOPLE_RATE", "40:6", 0);
     setenv("BG3_CLOTH_STEPS", "1", 0); // GameThread waits 0.95 instead of 2.0 ms for clothes in a battle (logs 266, 269, 284)
     setenv("BG3_NO_RECORDS", "1", 0); // up to 28 ms when somebody goes down in a battle (log 260)
     setenv("BG3_LUA_LAZY", "1", 0); // 0.7 ms standing, 0.3 +- 0.25 walking (log 147)
