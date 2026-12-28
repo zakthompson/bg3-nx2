@@ -1,18 +1,21 @@
 // The game draws the people of the level as far as the picture reaches, and lets them cast shadows. It even moves the bones of
 // those that no view has: it can spare that, but its people ask to be moved always. In Act 3, standing in the Lower City, about
-// 120 people were moved in every frame while 5 were to be seen. This leaves out what is beyond a distance from the camera.
+// 120 people were moved in every frame while 5 were to be seen. This leaves out of the picture who is beyond a distance from the camera.
 //
-//   BG3_PEOPLE_DISTANCE=<metres>  how far people are drawn and moved; 0 or unset: as far as the game wants.
+//   BG3_PEOPLE_DISTANCE=<metres>  how far people are drawn; 0 or unset: as far as the game wants.
 //                                 With BG3_AB=people:<seconds> in turns with the game's own way.
+//   BG3_PEOPLE_STILL=1            only to measure: those left out aren't moved either. It was like that at first, and then the game
+//                                 stood still for good on the Nautiloid: a scene waits until those who are to play in it have moved,
+//                                 and they wait for it far away. people_rate.c moves whom nobody sees seldom, but always at some time.
 //   BG3_PEOPLE_NEAR=<metres>      only to measure what people cost: with BG3_AB=near:<seconds> every other turn has only those so near.
 //
-// 1. Moving: a check at the start of the game's function for one figure. If the figure is far, the check notes it and leaves the
-//    function as the game itself does with figures that needn't move. The server's own figures aren't touched.
+// 1. Finding: a check at the start of the game's function that moves one figure notes it if it is far. (Only to measure, it leaves
+//    the function as the game itself does with figures that needn't move.) The server's own figures aren't touched.
 // 2. Drawing: for every view (the picture, the sun's shadows, ...) the game fills lists of what is to be seen. A figure is a tree:
 //    a root, and below it body, hair, clothes and what it holds. Some lists have these parts themselves, that of the picture has
 //    pieces that name their part. When the lists are full, a check takes out whatever leads up to a figure noted by 1.
 //
-// So a figure is either drawn and moved, or neither. Walls and the like are in the same lists, but no figure is above them.
+// Walls and the like are in the same lists, but no figure is above them.
 // Figures are people and animals, but also some things that can move. What is larger than TALL stays, as it would be missed.
 // There can be several cameras, such as that of the character sheet; the nearest one of the last frames counts.
 #include "people_distance.h"
@@ -45,6 +48,7 @@ uint64_t bg3_people_bones_on, bg3_people_rest_begin_on, bg3_people_rest_on, bg3_
 volatile float bg3_people_far; // squared; 0: off just now
 uint32_t bg3_people_watch;     // whether to look at the views at all
 static float g_far;
+static int g_still; // whether they aren't moved either
 static int g_cameras_only; // people_rate.c wants to know where the cameras are
 static struct { float at[CAMERAS][3]; uint32_t n; } g_cameras[3]; // where the views of the last frames were; one of the three is being filled
 static const void *g_noted[3][SLOTS]; // the roots of the figures left out in the last frames, by hash
@@ -164,7 +168,7 @@ static float nearest(const float *at, int flat) {
     return least;
 }
 float bg3_people_apart(const float *at) { return nearest(at, 0); }
-// Whether a figure is to be left out. Only the way along the ground counts (y points up): the camera of the view from above is about
+// Looks whether a figure is to be left out of the picture; returns whether it isn't to be moved either. Only the way along the ground counts (y points up): the camera of the view from above is about
 // 50 m over the ground, and by the straight line everyone would be gone, those who play as well.
 __attribute__((used)) int bg3_people_rests(const Picture *p) {
     const float far = bg3_people_far;
@@ -172,7 +176,7 @@ __attribute__((used)) int bg3_people_rests(const Picture *p) {
     for (int a = 0; a < 3; a++) rests &= p->greatest[a] - p->least[a] < TALL;
     rests = rests && note(p);
     __atomic_fetch_add(&g_figures, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_figures_out, (uint32_t)rests, __ATOMIC_RELAXED);
-    return rests;
+    return rests && g_still;
 }
 
 static void jump(uint8_t *from, const char *to) {
@@ -184,6 +188,7 @@ int bg3_people_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t c
     const char *e = getenv("BG3_PEOPLE_DISTANCE");
     const float metres = e ? strtof(e, NULL) : 0;
     const char *bones = getenv("BG3_PEOPLE_RATE"), *cloth = getenv("BG3_CLOTH_RATE");
+    g_still = getenv("BG3_PEOPLE_STILL") && atoi(getenv("BG3_PEOPLE_STILL"));
     g_cameras_only = (bones && *bones && strcmp(bones, "0")) || (cloth && *cloth && strcmp(cloth, "0"));
     if (!(metres > 0) && !g_cameras_only) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
@@ -206,7 +211,7 @@ int bg3_people_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t c
     bg3_people_watch = 1;
     jump(code + at[0] + BONES_END, bg3_people_bones_hook), jump(code + at[1] + REST_END, bg3_people_rest_hook);
     jump(code + at[1], bg3_people_rest_begin_hook), jump(code + at[2], bg3_people_move_hook);
-    if (metres > 0) fprintf(stderr, "[people] beyond %g m of the camera they are neither drawn nor moved\n", metres);
+    if (metres > 0) fprintf(stderr, "[people] beyond %g m of the camera they aren't drawn%s\n", metres, g_still ? ", nor moved: scenes can wait for them for good" : "");
     return 1;
 }
 void bg3_people_frame(void) {
@@ -227,7 +232,7 @@ void bg3_people_frame(void) {
     const double n = on ? on : 1;
     const uint32_t figures = __atomic_exchange_n(&g_figures, 0, __ATOMIC_RELAXED), still = __atomic_exchange_n(&g_figures_out, 0, __ATOMIC_RELAXED);
     const uint32_t things = __atomic_exchange_n(&g_things, 0, __ATOMIC_RELAXED), out = __atomic_exchange_n(&g_things_out, 0, __ATOMIC_RELAXED);
-    if (on) fprintf(stderr, "[people] per frame: %.1f figures to move, %.1f of them left out for their distance; %.1f things in the lists of all views, %.1f left out with them\n",
+    if (on) fprintf(stderr, "[people] per frame: %.1f figures, %.1f of them not drawn for their distance; %.1f things in the lists of all views, %.1f left out with them\n",
                     figures / n, still / n, things / n, out / n);
     on = 0;
 }

@@ -66,6 +66,12 @@ static int moves(int client, const Picture *p) {
     assert(g_out[0] == 0x99 && stack[10] == g_in[3] && stack[11] == g_in[12] && stack[12] == g_in[13] && stack[13] == g_in[14] && stack[14] == g_in[15] && stack[15] == g_in[5]);
     return 1;
 }
+// Whether a figure is left out of the picture. It has to be moved all the same: scenes wait for those who are to play in them.
+static int left_out(const Picture *p) {
+    const uint32_t before = g_figures_out;
+    assert(moves(1, p));
+    return g_figures_out != before;
+}
 typedef union { Picture p; uint64_t of[0x100 / 8]; } Thing; // a part of a figure, or a piece of one
 static Thing part(float x, float tall, const Thing *above) {
     Thing t = {.p = {.at = {x, 10, 100}, .least = {x, 10, 100}, .greatest = {x + 1, 10 + tall, 101}}};
@@ -125,7 +131,7 @@ int main(void) {
               cut.n = 6, memcpy(of[1], ((const uint64_t *[]){pieces[0].of, pieces[1].of, pieces[2].of, pieces[3].of, stranger.of, pieces[4].of}), 48))
     assert(moves(1, &close.p) && moves(1, &distant.p) && g_figures == 2 && !g_figures_out); // no camera yet
     FILL, bones(&view), rest(&view), assert(parts.n == 7 && cut.n == 6 && g_things == 13 && !g_things_out);
-    assert(moves(1, &close.p) && !moves(1, &distant.p) && moves(1, &large.p) && g_figures == 5 && g_figures_out == 1);
+    assert(!left_out(&close.p) && left_out(&distant.p) && !left_out(&large.p) && g_figures == 5 && g_figures_out == 1);
     assert(moves(0, &distant.p) && moves(1, NULL) && g_figures == 5); // the server's, and one without a picture
     bones(&view), assert(parts.n == 4 && of[0][0] == close.of && of[0][1] == body.of && of[0][2] == wall.of && of[0][3] == stranger.of && cut.n == 6);
     rest(&view), assert(cut.n == 4 && of[1][0] == pieces[0].of && of[1][1] == pieces[2].of && of[1][2] == stranger.of && of[1][3] == pieces[4].of);
@@ -141,14 +147,15 @@ int main(void) {
     view.at[0] = 100;
     // From 50 m above, as in the view from above: the one below the camera stays, the other goes.
     view.at[1] = 60, bg3_people_frame(), bg3_people_frame(), bg3_people_frame(), rest(&view);
-    assert(moves(1, &close.p) && !moves(1, &distant.p));
+    assert(!left_out(&close.p) && left_out(&distant.p));
     view.at[1] = 10, bg3_people_frame(), bg3_people_frame(), bg3_people_frame(), rest(&view);
     for (int i = 0; i < 3; i++) bg3_people_frame(), rest(&view);
     FILL, bones(&view), assert(parts.n == 7); // what was noted is forgotten
-    assert(!moves(1, &distant.p)), bones(&view), assert(parts.n == 4); // and that camera is gone
+    assert(left_out(&distant.p)), bones(&view), assert(parts.n == 4); // and that camera is gone
     bg3_people_frame(), FILL, bones(&view), assert(parts.n == 4); // the last frame's still count
     g_off = 1, bg3_people_frame(), FILL, bones(&view), rest(&view), assert(parts.n == 7 && cut.n == 6 && moves(1, &distant.p));
-    g_off = 0, bg3_people_frame(), rest(&view), assert(!moves(1, &distant.p));
+    g_off = 0, bg3_people_frame(), rest(&view), assert(left_out(&distant.p));
+    g_still = 1, assert(!moves(1, &distant.p) && moves(1, &close.p)), g_still = 0; // only to measure
     static char many[SLOTS * 2][64];
     int room = 0;
     for (int i = 0; i < SLOTS * 2; i++) room += note(many[i]);
