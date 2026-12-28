@@ -71,7 +71,7 @@ static int without_aslr(char **argv, int tries) {
 }
 
 static void crashed(int sig, siginfo_t *si, void *context) {
-    if ((sig == SIGSEGV || sig == SIGBUS) && (touch_fault(si->si_addr) || watch_fault(si, context))) return;
+    if ((sig == SIGSEGV || sig == SIGBUS) && (touch_fault(si->si_addr, __darwin_arm_thread_state64_get_pc(((ucontext_t *)context)->uc_mcontext->__ss), __darwin_arm_thread_state64_get_lr(((ucontext_t *)context)->uc_mcontext->__ss)) || watch_fault(si, context))) return;
     static int busy;
     if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQ_REL)) for (;;) pause();
     const _STRUCT_ARM_THREAD_STATE64 *h = &((ucontext_t *)context)->uc_mcontext->__ss;
@@ -124,6 +124,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < sizeof fatal / sizeof *fatal; i++) sigaction(fatal[i], &sa, NULL);
     signal(SIGUSR1, list);
     signal(SIGUSR2, snapshot);
+    touch_game_function = w64_jit_lookup_host_pc;
     signal(SIGINFO, touch_order);
     signal(SIGWINCH, touch_order);
     struct rlimit files = {760, 760};
