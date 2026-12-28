@@ -1,7 +1,8 @@
 // Clothes and hair that hang freely are simulated piece by piece, each by one job, and GameThread waits until the last one is done. In the end
 // battle about four pieces move per frame; they wait for 0.02 ms, take 0.94 ms on average and the longest 1.9, which is how long GameThread
 // waits (log 272). Half of a piece's time is the simulation, by the library NvCloth. That divides the time that has passed into steps, as many as
-// time times a number the game sets for the cloth. So a piece that is moved every other frame (BG3_CLOTH_RATE) makes twice the steps at once.
+// time times a number the game sets for the cloth: 30 per second, by what was counted. So a piece that is moved in every fourth frame
+// (BG3_CLOTH_RATE) makes four steps at once, and one that is moved in every frame, held at 30, makes one and never changes here.
 //
 //   BG3_CLOTH_STEPS=<n>  a piece makes no more than n steps at a time, longer ones instead. With BG3_AB=steps:<seconds> in turns with the
 //                        library's own way. A large number changes nothing and only counts how many are made.
