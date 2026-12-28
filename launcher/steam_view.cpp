@@ -158,7 +158,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
             say(refused ? "Sign in again" : "Offline", refused ? why + ". Sign out and in again if this stays." : "Not connected: " + why + "\nThe game can be played all the same. It is tried again by itself.", false);
             return refused;
         }
-        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client};
+        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client, false};
         SyncDone d;
         ok = sync_run(line, &place, 0, &stop, told, this, &d);
         if (steam_stopped(&stop)) return true;
