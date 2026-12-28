@@ -2,6 +2,7 @@
 #include "../launcher/steam_wire.c"
 #include "../launcher/steam_cloud.c"
 int steam_call(SteamLine *s, const char *method, const Bytes *ask, Bytes *answer, int seconds) { (void)s, (void)method, (void)ask, (void)answer, (void)seconds; return -1; }
+bool steam_fetch(SteamLine *s, const char *h, const char *p, char l[][512], int c, size_t m, Bytes *o) { (void)s, (void)h, (void)p, (void)l, (void)c, (void)m, (void)o; return false; }
 #define CHECK(x) do { if (!(x)) { printf("steam_cloud_test: line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 static void file(Bytes *to, const char *name, int prefix, int state) {
     Bytes f = {0};
@@ -37,6 +38,49 @@ int main(void) {
     a.len = 0, file(&a, "..a/b..", -1, 0);
     CHECK(cloud_list_read(&a, &l));
     cloud_list_free(&l), bytes_free(&a);
+    { // SHA-1: the examples of the standard, and every length around the end of a block against zlib-independent known sums
+        uint8_t sum[20];
+        sha1("abc", 3, sum);
+        CHECK(!memcmp(sum, "\xa9\x99\x3e\x36\x47\x06\x81\x6a\xba\x3e\x25\x71\x78\x50\xc2\x6c\x9c\xd0\xd8\x9d", 20));
+        sha1("", 0, sum);
+        CHECK(!memcmp(sum, "\xda\x39\xa3\xee\x5e\x6b\x4b\x0d\x32\x55\xbf\xef\x95\x60\x18\x90\xaf\xd8\x07\x09", 20));
+        sha1("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, sum);
+        CHECK(!memcmp(sum, "\x84\x98\x3e\x44\x1c\x3b\xd2\x6e\xba\xae\x4a\xa1\xf9\x51\x29\xe5\xe5\x46\x70\xf1", 20));
+        char *million = malloc(1000000);
+        memset(million, 'a', 1000000), sha1(million, 1000000, sum), free(million);
+        CHECK(!memcmp(sum, "\x34\xaa\x97\x3c\xd4\xc4\xda\xa4\xf6\x1e\xeb\x2b\xdb\xad\x27\x31\x65\x34\x01\x6f", 20));
+    }
+    { // a save as it is, stored in a zip and packed in a zip; then each with something wrong
+        uint8_t save[5000];
+        for (size_t i = 0; i < sizeof save; i++) save[i] = (uint8_t)(i * i >> 5);
+        CloudFile c = {.name = "x.lsv", .size = sizeof save};
+        sha1(save, sizeof save, c.sha);
+        Bytes out = {0};
+        for (int how = -1; how <= 8; how += how < 0 ? 1 : 8) {
+            Bytes z = {0};
+            uint8_t head[30] = "PK\3\4\x14";
+            head[8] = (uint8_t)(how < 0 ? 0 : how), head[26] = 1, head[28] = 2;
+            if (how >= 0) bytes_add(&z, head, 30), bytes_add(&z, "z??", 3);
+            if (how < 8) bytes_add(&z, save, sizeof save);
+            else {
+                uint8_t packed[8000];
+                z_stream d = {.next_in = save, .avail_in = sizeof save, .next_out = packed, .avail_out = sizeof packed};
+                CHECK(deflateInit2(&d, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) == Z_OK && deflate(&d, Z_FINISH) == Z_STREAM_END);
+                bytes_add(&z, packed, sizeof packed - d.avail_out), deflateEnd(&d);
+            }
+            CHECK(cloud_open(&z, &c, &out) && out.len == sizeof save && !memcmp(out.p, save, sizeof save));
+            for (size_t cut = 0; cut < z.len; cut += cut < 40 ? 1 : 61) { // cut off
+                uint8_t *p = malloc(cut ? cut : 1);
+                memcpy(p, z.p, cut);
+                CHECK(!cloud_open(&(Bytes){.p = p, .len = cut}, &c, &out) && !out.len);
+                free(p);
+            }
+            z.p[z.len / 2] ^= 1; // one bit wrong
+            CHECK(!cloud_open(&z, &c, &out) && !out.len);
+            bytes_free(&z);
+        }
+        bytes_free(&out);
+    }
     printf("steam_cloud_test: ok\n");
     return 0;
 }

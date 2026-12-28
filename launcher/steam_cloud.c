@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 void cloud_list_free(CloudList *l) { free(l->files); *l = (CloudList){0}; }
 
@@ -62,5 +63,93 @@ bool cloud_list(SteamLine *s, uint32_t app, CloudList *out) {
     pb_u64(&ask, 1, app), pb_u64(&ask, 2, 0); // everything since change 0
     const bool ok = steam_call(s, "Cloud.GetAppFileChangelist#1", &ask, &answer, 30) == 1 && cloud_list_read(&answer, out);
     bytes_free(&ask), bytes_free(&answer);
+    return ok;
+}
+
+static uint32_t turn(uint32_t v, int n) { return v << n | v >> (32 - n); }
+void sha1(const void *data, size_t n, uint8_t out[20]) { // FIPS 180-4; here a checksum, as Steam uses it, not a protection
+    uint32_t h[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
+    const uint8_t *p = data;
+    const size_t rest = n % 64, whole = n - rest;
+    uint8_t end[128] = {0};
+    if (rest) memcpy(end, p + whole, rest);
+    end[rest] = 0x80;
+    const size_t tail = rest < 56 ? 64 : 128;
+    for (int i = 0; i < 8; i++) end[tail - 1 - i] = (uint8_t)((uint64_t)n * 8 >> (8 * i));
+    for (size_t at = 0; at < whole + tail; at += 64) {
+        const uint8_t *b = at < whole ? p + at : end + (at - whole);
+        uint32_t w[80], a = h[0], c1 = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 16; i++) w[i] = (uint32_t)b[4 * i] << 24 | (uint32_t)b[4 * i + 1] << 16 | (uint32_t)b[4 * i + 2] << 8 | b[4 * i + 3];
+        for (int i = 16; i < 80; i++) w[i] = turn(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        for (int i = 0; i < 80; i++) {
+            const uint32_t f = i < 20 ? (c1 & c) | (~c1 & d) : i < 40 || i >= 60 ? c1 ^ c ^ d : (c1 & c) | (c1 & d) | (c & d);
+            static const uint32_t k[4] = {0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6};
+            const uint32_t t = turn(a, 5) + f + e + k[i / 20] + w[i];
+            e = d, d = c, c = turn(c1, 30), c1 = a, a = t;
+        }
+        h[0] += a, h[1] += c1, h[2] += c, h[3] += d, h[4] += e;
+    }
+    for (int i = 0; i < 20; i++) out[i] = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+static bool as_listed(const void *p, size_t n, const CloudFile *f) {
+    uint8_t sum[20];
+    if (n != f->size) return false;
+    sha1(p, n, sum);
+    return !memcmp(sum, f->sha, 20);
+}
+bool cloud_open(const Bytes *came, const CloudFile *f, Bytes *out) {
+    out->len = 0;
+    if (came->failed) return false;
+    if (as_listed(came->p, came->len, f)) return bytes_add(out, came->p, came->len), !out->failed;
+    // A zip with one file in it. Its own sizes may be missing at the front, but the list says how large it has to become
+    const uint8_t *p = came->p;
+    if (came->len < 30 || memcmp(p, "PK\3\4", 4) || (p[6] & 1)) return false;
+    const int how = p[8] | p[9] << 8;
+    const size_t at = 30 + (size_t)(p[26] | p[27] << 8) + (size_t)(p[28] | p[29] << 8);
+    if (at > came->len) return false;
+    uint8_t *open = malloc(f->size ? f->size : 1);
+    bool ok = open != NULL;
+    if (ok && how == 0) {
+        ok = came->len - at >= f->size;
+        if (ok && f->size) memcpy(open, p + at, f->size);
+    } else if (ok && how == 8) {
+        z_stream z = {.next_in = (Bytef *)(uintptr_t)(p + at), .avail_in = (uInt)(came->len - at)};
+        ok = inflateInit2(&z, -15) == Z_OK;
+        if (ok) {
+            z.next_out = open, z.avail_out = f->size;
+            ok = inflate(&z, Z_FINISH) == Z_STREAM_END && !z.avail_out;
+            inflateEnd(&z);
+        }
+    } else ok = false;
+    ok = ok && as_listed(open, f->size, f);
+    if (ok) bytes_add(out, open, f->size), ok = !out->failed;
+    free(open);
+    return ok;
+}
+bool cloud_get(SteamLine *s, uint32_t app, const CloudFile *f, Bytes *out) {
+    enum { LINES = 16 };
+    Bytes ask = {0}, answer = {0}, came = {0};
+    char host[256] = "", path[1500] = "", (*lines)[512] = calloc(LINES, sizeof *lines);
+    int count = 0;
+    pb_u64(&ask, 1, app), pb_str(&ask, 2, f->name), pb_u64(&ask, 3, 1);
+    bool ok = lines && f->size <= 256u << 20 && steam_call(s, "Cloud.ClientFileDownload#1", &ask, &answer, 30) == 1;
+    PbIn in = pb_in(answer.p, answer.len);
+    for (PbField g; ok && pb_next(&in, &g);) {
+        if (g.field == 7) ok = pb_text(&g, host, sizeof host);
+        else if (g.field == 8) ok = pb_text(&g, path, sizeof path);
+        else if (g.field == 11 && g.type == 0 && g.v) ok = false; // encrypted: we never ask for that
+        else if (g.field == 10 && g.type == 2) {
+            char name[100] = "", value[400] = "";
+            PbIn one = pb_in(g.p, g.n);
+            for (PbField h; ok && pb_next(&one, &h);) ok = h.field == 1 ? pb_text(&h, name, sizeof name) : h.field == 2 ? pb_text(&h, value, sizeof value) : true;
+            ok = ok && !one.bad && *name && !strpbrk(name, ":\r\n") && !strpbrk(value, "\r\n") && count < LINES;
+            if (ok) snprintf(lines[count++], sizeof *lines, "%s: %s", name, value);
+        }
+    }
+    // packed it can be slightly larger than it was
+    ok = ok && !in.bad && steam_fetch(s, host, path, lines, count, (size_t)f->size + f->size / 8 + 4096, &came) && cloud_open(&came, f, out);
+    free(lines);
+    bytes_free(&ask), bytes_free(&answer), bytes_free(&came);
     return ok;
 }

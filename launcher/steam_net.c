@@ -202,11 +202,12 @@ int steam_logon(SteamLine *s, const char *account, uint64_t steamid, const char 
     return result;
 }
 
+typedef struct { Bytes *to; size_t most; } Keep;
 static size_t keep(char *p, size_t one, size_t n, void *to) {
-    Bytes *b = to;
-    if (b->len + one * n > 1 << 20) return 0;
-    bytes_add(b, p, one * n);
-    return b->failed ? 0 : one * n;
+    Keep *k = to;
+    if (one * n > k->most || k->to->len > k->most - one * n) return 0;
+    bytes_add(k->to, p, one * n);
+    return k->to->failed ? 0 : one * n;
 }
 static int progress(void *stop, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { (void)a, (void)b, (void)c, (void)d; return steam_stopped(stop); }
 static CURL *begin(const char *url, const bool *stop) {
@@ -234,7 +235,7 @@ static int servers(char names[][128], int most, const bool *stop, char *error, s
         curl_easy_setopt(c, CURLOPT_TIMEOUT, 20L);
         curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, keep);
-        curl_easy_setopt(c, CURLOPT_WRITEDATA, &b);
+        curl_easy_setopt(c, CURLOPT_WRITEDATA, (&(Keep){&b, 1 << 20}));
         r = curl_easy_perform(c);
         curl_easy_cleanup(c);
     }
@@ -253,6 +254,32 @@ static int servers(char names[][128], int most, const bool *stop, char *error, s
     }
     bytes_free(&b);
     return n;
+}
+bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][512], int count, size_t most, Bytes *out) {
+    char url[2048];
+    if (!*host || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:") != strlen(host) || *path != '/' ||
+        snprintf(url, sizeof url, "https://%s%s", host, path) >= (int)sizeof url) { snprintf(s->error, sizeof s->error, "Steam names no usable address"); return false; }
+    CURL *c = begin(url, s->stop);
+    struct curl_slist *extra = NULL;
+    CURLcode r = CURLE_OUT_OF_MEMORY;
+    bool ok = c != NULL;
+    for (int i = 0; ok && i < count; i++) {
+        struct curl_slist *more = curl_slist_append(extra, lines[i]);
+        if (more) extra = more; else ok = false;
+    }
+    if (ok) {
+        curl_easy_setopt(c, CURLOPT_HTTPHEADER, extra);
+        curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+        curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 100L); // a slow line is fine, one that stands still isn't
+        curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 30L);
+        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, keep);
+        curl_easy_setopt(c, CURLOPT_WRITEDATA, (&(Keep){out, most}));
+        r = curl_easy_perform(c);
+    }
+    if (c) curl_easy_cleanup(c);
+    curl_slist_free_all(extra);
+    if (r) snprintf(s->error, sizeof s->error, "a file couldn't be fetched: %s", curl_easy_strerror(r));
+    return !r;
 }
 static bool greet(SteamLine *s, const char *name) {
     char url[160];

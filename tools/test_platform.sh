@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 out="$BG3NX_FAST/build/tests"
 mkdir -p "$out"
 run() {
-  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch,watch_off}.c -o "$out/$1"
+  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch,watch_off}.c -lz -o "$out/$1"
   result=$("$out/$1" | tail -1) || { echo "$1: failed: $result"; return 1; }
   echo "$1: $result"
 }
