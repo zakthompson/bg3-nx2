@@ -26,12 +26,15 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-First look (2026-12-28, web search only, nothing tried):
+First look (2026-12-28; web, source code and the files Steam keeps on a Mac; **nothing tried yet**):
 
-- **Sign-in by QR code looks possible.** Steam's `IAuthenticationService/BeginAuthSessionViaQR` gives an address for the QR code and, once confirmed, a token that lasts. Valve doesn't document it, but several open libraries use it: [node-steam-session](https://github.com/DoctorMcKay/node-steam-session) (JavaScript),
-  [steam-vent](https://docs.rs/steam-vent/0.4.0/src/steam_vent/auth/mod.rs.html) (Rust), SteamKit (C#). [List of the calls](https://steamapi.xpaw.me/IAuthenticationService).
-- **The cloud has calls for both directions**, `ICloudService`: [Valve's documentation](https://partner.steamgames.com/doc/webapi/ICloudService) means them for a game's own maker (OAuth), and [others are undocumented](https://steamapi.xpaw.me/ICloudService). Whether a player's own token is enough for them, also for uploads, is **open and decides everything**.
-- Open too: what Valve's terms say, the licences of those libraries, and the game's own cross-save (Larian account), which may do for some; reports on whether it works at present differ.
+- **It looks feasible, in both directions, with an ordinary player's sign-in.** [JavaSteam](https://github.com/Longi94/JavaSteam) (**MIT**, active) has both halves: a session begun by QR code (`steam/authentication/QrAuthSession`) and the cloud
+  (`steam/handlers/steamcloud/SteamCloud`): the list of changes since a change number, download, an upload batch (begin, each file in blocks, commit, complete), and the messages "about to start the game" and "sync done". Those answer with *pending remote operations*, such as another machine that hasn't
+  finished uploading: the case in which a save could be lost. Android launchers (GameNative, Pluvia; GPL 3, so not to be copied from) have cloud code in both directions for games they start.
+- The way is Steam's own client protocol: protobuf messages over a WebSocket. It needs a small client of our own in C or C++ (TLS, WebSocket, a dozen messages), written after the MIT code. Valve's documented web interface ([ICloudService](https://partner.steamgames.com/doc/webapi/ICloudService)) wants the game maker's OAuth and is no way for us.
+- **The names fit.** Steam keeps this game's files as plain names, `_SAVE_Public/Savegames/Story/<campaign>/<save>.lsv` and its preview, marked for all platforms, each with size, time and SHA-1. `_PROFILE_Public/` lies in the same cloud and holds settings of the PC (graphics, keys): **it must be left out, both ways.**
+- Size: one player's saves are 1.8 GB. So the list first, then only what differs, newest first; perhaps only chosen campaigns.
+- Open: Valve's terms for such a client (undocumented, though tolerated in long-lived projects as far as can be seen; to be read before a release); whether Steam wants the game to be owned by the account (likely, and right); saves from a PC with mods; the game's own cross-save (Larian account), on whose present state reports differ.
 
 First step when it is its turn: a small program on the Mac that signs in and only **lists and downloads**.
 
