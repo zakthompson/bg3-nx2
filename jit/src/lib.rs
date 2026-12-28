@@ -2,15 +2,18 @@
 //! for multi-module Win64 PE images (zero copyrighted game bytes).
 
 pub mod abi;
+pub mod aot;
 pub mod arena;
 pub mod arm64_asm;
 pub mod arm64_dynarec;
+pub mod bundle;
 pub mod cache;
 pub mod cpu;
 pub mod decoder;
 pub mod div_mul;
 pub mod jump_tables;
 pub mod lanes;
+pub mod link;
 pub mod lower;
 pub mod lower_ext;
 pub mod memory;

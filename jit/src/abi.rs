@@ -27,3 +27,36 @@ pub struct LandingPad {
     pub code: usize,
     pub tag: usize,
 }
+
+/// Stable helper IDs for position-independent relocatable machine code (`cache.rs`).
+#[repr(u16)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum HelperId {
+    LoadU64 = 0,
+    StoreU64 = 1,
+    LoadXmm = 2,
+    StoreXmm = 3,
+    CallGuest = 4,
+    TailGuest = 5,
+    CallNtGuest = 6,
+    TailNtGuest = 7,
+    Cpuid = 8,
+    Xgetbv = 9,
+    Poll = 10,
+    PollNt = 11,
+    LockCmpxchg = 12,
+    LockXadd = 13,
+    LockRmw = 14,
+    LockCmpxchg16b = 15,
+    Idiv = 16,
+    Mul128 = 17,
+    RepString = 18,
+    X87Op = 19,
+    Unsupported = 20,
+    CallNtDirect = 21,
+    Syscall = 22,
+    CodeTableSlots = 23,
+    FinishDirectCall = 24,
+}
+
+pub const HELPER_COUNT: usize = 25;
