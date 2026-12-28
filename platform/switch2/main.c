@@ -199,8 +199,10 @@ int main(void) {
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)
     setenv("BG3_QUICK_RANGES", "1", 0); // 0.7 ms walking, 0.5 standing (log 146)
     setenv("BG3_PHYSICS_STEP", "2", 0); // 2.2 ms in a battle (logs 261 and 262)
-    // Not here: BG3_PEOPLE_RATE=40:6 (figures that no view has move every sixth frame). It gave 2.5 instead of 3.7% late pictures (logs 290 to 293), but
-    // the scene after the Nautiloid's crash waits for good for figures that rest (log 318).
+    // Figures that no view has, and those beyond 40 m, move every sixth frame: 1.3 and 1.9% late pictures in the end battle instead of 3.0 to 5.5% (logs
+    // 321 and 330 to 336). Those who play in a scene only 300 frames after they have begun to: scenes wait for them, and one of them never began (log 318).
+    // What touches figures has to pass the scenes of logs 339 to 341, and the number of figures must stay the same.
+    setenv("BG3_PEOPLE_RATE", "40:6", 0), setenv("BG3_PEOPLE_CAST", "300", 0);
     // Uploads of groups of repeated things go along with the picture: 1.6 instead of 2.0% late pictures in the end battle, frames over 45 ms 0.96 instead of 1.74% (logs 296 to 299).
     setenv("BG3_UPLOADS_ALONG", "1", 0);
     setenv("BG3_CLOTH_STEPS", "1", 0); // GameThread waits 0.95 instead of 2.0 ms for clothes in a battle (logs 266, 269, 284)
