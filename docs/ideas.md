@@ -227,13 +227,13 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Another render size | measured with handheld clocks while walking in Act 3: 853x480 instead of 640x360 costs about 3 ms per frame (6 ms of the graphics chip's time) | 480p with FSR 2 is the aim (Zak); the game has no render size that follows the load by itself, none was found among its names |
 | The render size follows the load | measured with handheld clocks while walking in Act 3: 31.6 fps between 360p and 480p, against 32.2 at fixed 360p and 29.2 at fixed 480p | works (`render_size.c`, logs 158, 159, 161); a change costs one frame about 7 ms. Not the default yet. Docked with 600p is being measured; earlier acts are still to be measured |
 | A cheaper FSR 2: its largest pass reads 35 points for each of the output's 921,600 pixels, 16 of them of the picture before | FSR 2 takes about 4.2 ms at 480p with handheld clocks, this pass 2.2. **5 filtered reads instead of 16: 0.22 ± 0.05 ms standing, 0.35 ± 0.38 walking** (log 194); 0.6 to 0.9 had been estimated, so neither the reads nor the arithmetic are what limits it | on by default (`BG3_QUICK_FSR=1`, `vk_fsr.c`). 5 instead of the other 9 reads isn't worth it |
+| Render the eight pictures for a save's preview smaller | about 0.1 of the 0.58 s that a save takes (calculated: eight times about 26 ms of waiting for the graphics chip, log 383) | open; all eight are needed, with fewer the preview gets dark |
 
 ## Radical
 
 | Idea | Gain | State |
 |---|---|---|
 | Frame generation: draw 20 to 30 pictures and calculate those in between | would help the processor, too; the game is mostly turn-based, so the delay hurts less | open; costs graphics time that isn't there yet |
-| Render the eight pictures for a save's preview smaller | about 0.1 of the 0.58 s that a save takes (calculated: eight times about 26 ms of waiting for the graphics chip, log 383) | open; all eight are needed, with fewer the preview gets dark |
 | Game logic and picture in turns: draw from the state before while the next is worked out | hides peaks of the processor | open |
 
 ## Upscalers, for picture quality (looked into on 2026-12-25; nothing run yet)
