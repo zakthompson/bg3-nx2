@@ -1,0 +1,31 @@
+// Which saves go where when the card and the Steam cloud are brought together. Knows nothing of the connection.
+// Three states are compared: here (the card), there (the cloud) and then (what both had after the last sync).
+// Nothing is ever deleted on either side, and a file that is replaced on the card is kept as a copy.
+#pragma once
+#include "steam_cloud.h"
+typedef struct { char name[400]; uint8_t sha[20]; uint64_t size, time; } SyncFile; // name: as Steam has it; time: of the file on the card
+typedef struct { SyncFile *f; size_t n, room; } SyncList;
+typedef enum {
+    SYNC_SAME,  // both sides have the same
+    SYNC_FETCH, // new or changed there only
+    SYNC_SEND,  // new or changed here only
+    SYNC_ASK,   // changed on both sides: the player has to choose
+    SYNC_LEAVE, // deleted on one side and unchanged on the other: stays as it is
+} SyncWhat;
+typedef struct { const char *name; const SyncFile *here; const CloudFile *there; SyncWhat what; } SyncStep; // points into the lists it was made from
+typedef struct { SyncStep *s; size_t n; } SyncPlan;
+
+bool sync_add(SyncList *l, const char *name, const uint8_t sha[20], uint64_t size, uint64_t time); // replaces one of the same name
+const SyncFile *sync_find(const SyncList *l, const char *name);
+void sync_list_free(SyncList *l);
+// The newest of the cloud first, so that stopping halfway leaves the most useful ones. Only saves; settings stay with their machine
+bool sync_plan(const SyncList *here, const CloudList *there, const SyncList *then, SyncPlan *out);
+void sync_plan_free(SyncPlan *p);
+
+// root: the game's PlayerProfiles/Public. A file whose size and time are those of `then` isn't read again
+bool sync_scan(const char *root, const SyncList *then, SyncList *out);
+// Writes a save beside its place first and only then puts it there. What was there goes to the folder `copies`.
+// `had`: what the scan found there (NULL: nothing). If something else is there by now, nothing is changed. `now` gets the new file
+bool sync_put(const char *root, const char *copies, const CloudFile *f, const Bytes *b, const SyncFile *had, SyncFile *now);
+bool sync_read(const char *path, SyncList *out); // no file: true and an empty list. false: unreadable
+bool sync_write(const char *path, const SyncList *l);

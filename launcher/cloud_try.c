@@ -1,7 +1,10 @@
-// Tries the Steam cloud on a computer with a sign-in that is there already: cloud_try <key file> [<folder> <most files>]
-// Lists the saves; with a folder, fetches the newest into it. Can't change anything in the cloud.
+// Tries the Steam cloud on a computer with a sign-in that is there already. Can't change anything in the cloud.
+//   cloud_try <key file>                       lists the saves
+//   cloud_try <key file> <folder> <most>       fetches the newest files into the folder
+//   cloud_try <key file> <folder> <most> sync  as the launcher does it: <folder>/Public is the card's, with sync.txt and copies beside it
 #include "steam_cloud.h"
 #include "steam_login.h"
+#include "steam_run.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,11 +26,12 @@ static bool save(const char *folder, const char *name, const Bytes *b) { // the 
     const bool ok = !b->len || fwrite(b->p, 1, b->len, f) == b->len;
     return !fclose(f) && ok;
 }
+static void told(void *u, const char *name, int at, int of) { (void)u; printf("%d of %d: %s\n", at, of, name); }
 int main(int argc, char **argv) {
     char error[200] = "";
     SteamKey key;
     CloudList l;
-    if (argc != 2 && argc != 4) return 2;
+    if (argc != 2 && argc != 4 && argc != 5) return 2;
     if (!steam_key_read(argv[1], &key)) { printf("no sign-in in %s\n", argv[1]); return 1; }
     SteamLine *s = steam_open(NULL, error, sizeof error);
     if (!s) { printf("%s\n", error); return 1; }
@@ -35,6 +39,15 @@ int main(int argc, char **argv) {
     steam_key_wipe(&key);
     printf("sign-in: result %d %s\n", result, result == 1 ? "" : steam_error(s));
     if (result != 1) { steam_close(s); return 1; }
+    if (argc == 5) {
+        char root[1000], copies[1000], state[1000];
+        snprintf(root, sizeof root, "%s/Public", argv[2]), snprintf(copies, sizeof copies, "%s/copies", argv[2]), snprintf(state, sizeof state, "%s/sync.txt", argv[2]);
+        SyncDone d;
+        const bool ok = sync_run(s, &(SyncPlace){root, copies, state}, atoi(argv[3]), NULL, told, NULL, &d);
+        printf("%s: %d fetched, %d same, %d only here, %d changed on both sides, %d left, %d failed, %d not yet\n", ok ? "done" : d.why, d.fetched, d.same, d.send, d.ask, d.leave, d.failed, d.later);
+        steam_close(s);
+        return !ok;
+    }
     if (!cloud_list(s, BG3_APP, &l)) { printf("no list: %s\n", steam_error(s)); steam_close(s); return 1; }
     size_t saves = 0, gone = 0;
     uint64_t all = 0;

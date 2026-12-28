@@ -7,6 +7,9 @@
 #define GAME "sdmc:/switch/bg3-nx2/bg3-nx2.nro"
 #define SETTINGS "sdmc:/bg3-nx2/settings.txt"
 #define STEAM_KEY "sdmc:/bg3-nx2/steam.txt"
+#define SAVES "sdmc:/bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public"
+#define COPIES "sdmc:/bg3-nx2/save-copies"
+#define SYNCED "sdmc:/bg3-nx2/sync.txt"
 
 int main() {
     // What borealis asks: files, fonts, language, theme, battery, network and the buttons' events
@@ -23,7 +26,7 @@ int main() {
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, STEAM_KEY, [&play] {
+        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, {STEAM_KEY, SAVES, COPIES, SYNCED}, [&play] {
             play = true;
             brls::Application::quit();
         })));

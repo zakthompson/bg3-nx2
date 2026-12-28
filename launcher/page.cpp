@@ -17,7 +17,7 @@ struct State { // lives as long as the page's cells
 std::string described(const Choice &c) { return *(c.cost ? c.cost : "") ? std::string(c.label) + "  (" + c.cost + ")" : c.label; }
 }
 
-View *bg3_launcher_page(const std::string &settings, const std::string &key, std::function<void()> play) {
+View *bg3_launcher_page(const std::string &settings, const SteamFiles &files, std::function<void()> play) {
     auto state = std::make_shared<State>();
     state->path = settings;
     options_read(settings.c_str(), state->picked);
@@ -32,14 +32,14 @@ View *bg3_launcher_page(const std::string &settings, const std::string &key, std
     list->addView(start);
 
     auto *steam = new DetailCell();
-    auto name = [steam, key] {
+    auto name = [steam, key = files.key] {
         const std::string who = bg3_steam_account(key);
         steam->setDetailText(who.empty() ? "Sign in" : who);
     };
     steam->setText("Steam cloud");
     name();
-    steam->registerClickAction([key, name](View *) {
-        Application::pushActivity(new Activity(bg3_steam_page(key, name)));
+    steam->registerClickAction([files, name](View *) {
+        Application::pushActivity(new Activity(bg3_steam_page(files, name)));
         return true;
     });
     list->addView(steam);

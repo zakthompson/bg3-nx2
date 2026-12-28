@@ -28,7 +28,7 @@ if(NOT TARGET SDL3::SDL3)
   add_library(SDL3::SDL3 ALIAS SDL3-static)
 endif()
 add_subdirectory("${BG3_DEPS}/borealis/library" borealis EXCLUDE_FROM_ALL)
-set(page page.cpp steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c qrcodegen/qrcodegen.c)
+set(page page.cpp steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
 if(NINTENDO_SWITCH2)
   add_executable(launcher-nx2 main_switch2.cpp ${page})
   target_link_libraries(launcher-nx2 PRIVATE borealis SDL3::SDL3 curl z nx) # this curl uses the system's TLS and its certificates

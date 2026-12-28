@@ -8,7 +8,7 @@
 void cloud_list_free(CloudList *l) { free(l->files); *l = (CloudList){0}; }
 
 // Names become paths on the card: only relative ones, that stay inside their folder
-static bool name_ok(const char *t) {
+bool cloud_name_ok(const char *t) {
     if (!*t || *t == '/' || strpbrk(t, "\\:*?\"<>|")) return false;
     for (const char *p = t;; p++) {
         const size_t n = strcspn(p, "/");
@@ -53,7 +53,7 @@ bool cloud_list_read(const Bytes *a, CloudList *out) {
             if (prefix == UINT64_MAX) prefix = 0;
             if (prefix >= starts || !pb_text(&before[prefix], start, sizeof start)) goto broken;
         }
-        if (snprintf(c->name, sizeof c->name, "%s%s", start, name) >= (int)sizeof c->name || !name_ok(c->name)) goto broken;
+        if (snprintf(c->name, sizeof c->name, "%s%s", start, name) >= (int)sizeof c->name || !cloud_name_ok(c->name)) goto broken;
         out->n++;
     }
     free(before);

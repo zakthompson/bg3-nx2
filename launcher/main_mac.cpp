@@ -1,4 +1,4 @@
-// The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. The sign-in to Steam goes beside it, into <settings.txt>.steam. "Play" only says so and ends.
+// The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. The sign-in to Steam goes beside it, into <settings.txt>.steam, and what "Sync now" fetches into the folder <settings.txt>.saves. "Play" only says so and ends.
 // BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, u, d ...>: presses these, one every half second.
 #include "page.hpp"
 #include <chrono>
@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
     if (!brls::Application::init()) return 1;
     brls::Application::createWindow("bg3-nx2 launcher");
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, settings + ".steam", [] {
+    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, {settings + ".steam", settings + ".saves/Public", settings + ".saves/copies", settings + ".saves/sync.txt"}, [] {
         printf("play\n");
         brls::Application::quit();
     })));
