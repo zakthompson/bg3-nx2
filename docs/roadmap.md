@@ -38,7 +38,8 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 
 - Carry on with a campaign from the PC on the Switch 2, and back.
 - **Sign-in with a QR code** in the launcher, confirmed in Steam's app on the phone. No password is typed or stored.
-- **"Sync now"** for those who have played offline and are back home.
+- **Syncing is automatic whenever the console is online:** what is new in the cloud comes before the game starts, new saves go up after playing. Offline, the game starts all the same.
+- **"Sync now"** is only the backup, for example for saves made while offline.
 
 What it has to do, whatever the protocol looks like:
 
@@ -46,7 +47,7 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). The QR code shows on the Mac and on the console, and can be read. A real sign-in and the list of saves work on the Mac and the console, fetching them on the Mac (`launcher/README.md`). Sending saves and "Sync now" aren't written.
+**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). The QR code shows on the Mac and on the console, and can be read. A real sign-in, the list of saves and fetching them with "Sync now" work on the Mac and the console; a save fetched on the console was loaded and played there (`launcher/README.md`). **Missing:** syncing by itself, sending, and the choice when both sides have changed.
 
 First look (2026-12-28; web, source code and the files Steam keeps on a Mac):
 
