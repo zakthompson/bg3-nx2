@@ -45,7 +45,9 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-First look (2026-12-28; web, source code and the files Steam keeps on a Mac; **nothing tried yet**):
+**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). Tried on a Mac without signing in: Steam answers with the address for the QR code. Signing in, and everything about saves, has not been tried.
+
+First look (2026-12-28; web, source code and the files Steam keeps on a Mac):
 
 - **It looks feasible, in both directions, with an ordinary player's sign-in.** [JavaSteam](https://github.com/Longi94/JavaSteam) (**MIT**, active) has both halves: a session begun by QR code (`steam/authentication/QrAuthSession`) and the cloud
   (`steam/handlers/steamcloud/SteamCloud`): the list of changes since a change number, download, an upload batch (begin, each file in blocks, commit, complete), and the messages "about to start the game" and "sync done". Those answer with *pending remote operations*, such as another machine that hasn't
