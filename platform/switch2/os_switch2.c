@@ -318,7 +318,7 @@ static void running(Started *s, int is) {
 }
 extern const char _start[]; // the program's first instruction. __start__ is a fixed number in the linker's script: it stays 0 wherever the program is
 uint64_t os_program_start(void) { return (uint64_t)(uintptr_t)_start; }
-// A thread is held for as long as it takes to read its registers. Nothing may be called in between that could wait for it.
+// Only for memory that nobody else can take away between asking and copying.
 size_t os_read_other(uint64_t from, void *out, size_t size) {
     MemoryInfo m;
     u32 page;
@@ -327,30 +327,85 @@ size_t os_read_other(uint64_t from, void *out, size_t size) {
     memcpy(out, (const void *)(uintptr_t)from, size);
     return size;
 }
-void os_sample_threads(const char *always, void (*got)(void *to, const OsSample *s), void *to) {
-    static uint64_t main_ticks;
-    enum { MOST = 64 };
-    struct { char name[16]; uint64_t pc, x4, sp; int waits; } seen[MOST];
-    int n = 0;
-    mutexLock(&g_threads);
-    for (Started *s = g_running; n < MOST; s = s->older) {
+// The system takes the full pages of a buffer away from us while one of its services fills or reads it, and it does so when the service
+// gets to the request: at any moment while the thread is in the call. A buffer on the stack is such a one, too (log 380: reading between
+// asking and copying crashed). A held thread that is in no such call can't lose a page. Of one that is, only the page with the end of
+// the stack is safe: a buffer lies above it and can't fill it.
+static size_t copy_stack(const ThreadContext *c, uint64_t from, uint64_t *out) {
+    size_t size = OS_STACK_WORDS * sizeof *out;
+    const uint64_t call = (uint64_t)(uintptr_t)svcSendSyncRequest, with = (uint64_t)(uintptr_t)svcSendSyncRequestWithUserBuffer;
+    if (!from || from & 7) return 0;
+    if ((c->pc.x - call < 16 || c->pc.x - with < 16) && size > 0x1000 - (from & 0xfff)) size = 0x1000 - (from & 0xfff);
+    return os_read_other(from, out, size) / sizeof *out;
+}
+void os_sample_threads(const char *always, uint64_t (*at)(const OsSample *s), void (*got)(void *to, const OsSample *s), void *to) {
+    static uint64_t main_ticks, words[OS_STACK_WORDS];
+    mutexLock(&g_threads); // until the end: so no stack goes, either
+    for (Started *s = g_running;; s = s->older) {
         const Handle h = s ? s->t.handle : envGetMainThreadHandle();
         uint64_t *before = s ? &s->sample_ticks : &main_ticks;
         u64 all = 0;
         if (s != t_started && R_SUCCEEDED(svcGetInfo(&all, InfoType_ThreadTickCount, h, (u64)-1)) && (all != *before || (always && s && !strcmp(s->name, always)))) {
-            const int waits = all == *before;
+            OsSample one = {.name = !s ? "main" : s->name[0] ? s->name : "?", .waits = all == *before};
             *before = all;
             ThreadContext c;
             if (R_SUCCEEDED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
                 const Result rc = svcGetThreadContext3(&c, h);
+                if (R_SUCCEEDED(rc)) {
+                    one.pc = c.pc.x, one.x4 = c.cpu_gprs[4].x, one.sp = c.sp;
+                    if (at) one.stack = words, one.words = copy_stack(&c, at(&one), words);
+                }
                 svcSetThreadActivity(h, ThreadActivity_Runnable);
-                if (R_SUCCEEDED(rc)) snprintf(seen[n].name, sizeof seen[n].name, "%s", !s ? "main" : s->name[0] ? s->name : "?"), seen[n].x4 = c.cpu_gprs[4].x, seen[n].sp = c.sp, seen[n].waits = waits, seen[n++].pc = c.pc.x;
+                if (R_SUCCEEDED(rc)) got(to, &one);
             }
         }
         if (!s) break;
     }
     mutexUnlock(&g_threads);
-    for (int i = 0; i < n; i++) got(to, &(OsSample){seen[i].name, seen[i].pc, seen[i].x4, seen[i].sp, seen[i].waits});
+}
+// BG3_STACK_TEST=1: a thread reads a file into its own stack again and again and is sampled all the while, first as above, then as it
+// was before: held only for its registers, and the stack copied afterwards.
+static int g_test_goes;
+static void test_reader(void *path) {
+    uint8_t part[1 << 14];
+    os_thread_name("StackTest");
+    while (__atomic_load_n(&g_test_goes, __ATOMIC_ACQUIRE)) {
+        const int f = open(path, O_RDONLY);
+        if (f < 0) break;
+        while (__atomic_load_n(&g_test_goes, __ATOMIC_ACQUIRE) && read(f, part, sizeof part) > 0) {}
+        close(f);
+    }
+    __atomic_store_n(&g_test_goes, -1, __ATOMIC_RELEASE);
+}
+static uint64_t test_at(const OsSample *s) { return s->sp; }
+static void test_got(void *to, const OsSample *s) {
+    uint64_t *n = to;
+    if (strcmp(s->name, "StackTest")) return;
+    n[0]++, n[1] += s->words == OS_STACK_WORDS, n[2] += s->pc - (uint64_t)(uintptr_t)svcSendSyncRequest < 16;
+}
+void switch2_stack_test(const char *path) {
+    static uint64_t words[OS_STACK_WORDS];
+    g_test_goes = 1;
+    if (os_thread_start(test_reader, (void *)(uintptr_t)path, 0x10000)) return;
+    svcSleepThread(100000000);
+    for (int way = 0; way < 2; way++) {
+        fprintf(stderr, "[stack] %s\n", way ? "as before: copied after the thread runs again" : "copied while the thread is held");
+        os_log_now();
+        uint64_t n[3] = {0};
+        for (const uint64_t t = os_monotonic_ns(); os_monotonic_ns() - t < 20000000000;) {
+            if (!way) { os_sample_threads("StackTest", test_at, test_got, n); continue; }
+            ThreadContext c;
+            Result rc = 1;
+            mutexLock(&g_threads);
+            for (Started *s = g_running; s; s = s->older) if (!strcmp(s->name, "StackTest") && R_SUCCEEDED(svcSetThreadActivity(s->t.handle, ThreadActivity_Paused)))
+                rc = svcGetThreadContext3(&c, s->t.handle), svcSetThreadActivity(s->t.handle, ThreadActivity_Runnable);
+            mutexUnlock(&g_threads);
+            if (R_SUCCEEDED(rc)) n[0]++, n[1] += os_read_other(c.sp, words, sizeof words) == sizeof words, n[2] += c.pc.x - (uint64_t)(uintptr_t)svcSendSyncRequest < 16;
+        }
+        fprintf(stderr, "[stack] %llu samples without a crash, %llu of them with the whole stack, %llu in a call of the system\n", (unsigned long long)n[0], (unsigned long long)n[1], (unsigned long long)n[2]);
+        os_log_now();
+    }
+    __atomic_store_n(&g_test_goes, 0, __ATOMIC_RELEASE);
 }
 // The threads that computed most since the last call, in milliseconds for each of `frames`.
 void switch2_busy_threads(char *text, size_t size, double frames) {

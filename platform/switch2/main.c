@@ -266,6 +266,7 @@ int main(int argc, char **argv) {
         os_exit(0);
     }
     if (getenv("BG3_NET_TEST")) switch2_net_test();
+    if (getenv("BG3_STACK_TEST")) switch2_stack_test("sdmc:/switch/bg3-nx2/bg3-nx2.nro");
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();

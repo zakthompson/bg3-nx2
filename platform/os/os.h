@@ -37,8 +37,10 @@ void os_thread_times(char *text, size_t size);
 uint64_t os_busiest_thread_ns(void); // how long the one that computed most has since the last call; 0: not known
 // Where each thread is that has computed since the last call, for profile.c. `got` is called while no thread is held.
 // The thread `always` (or NULL) is also looked at while it waits.
-typedef struct { const char *name; uint64_t pc, x4, sp; int waits; } OsSample; // x4 holds the game's stack pointer in translated code
-void os_sample_threads(const char *always, void (*got)(void *to, const OsSample *s), void *to);
+// `at` says where to copy from the thread's stack, or 0. It is called while the thread is held, so it must do nothing that could wait.
+typedef struct { const char *name; uint64_t pc, x4, sp; int waits; const uint64_t *stack; size_t words; } OsSample; // x4 holds the game's stack pointer in translated code
+enum { OS_STACK_WORDS = 1024 }; // at the most
+void os_sample_threads(const char *always, uint64_t (*at)(const OsSample *s), void (*got)(void *to, const OsSample *s), void *to);
 size_t os_read_other(uint64_t from, void *out, size_t size); // memory that may be gone: how many bytes could be read
 uint64_t os_program_start(void);
 void os_driver_times(char *text, size_t size); // the same for the graphics driver; without a text it only starts again from zero

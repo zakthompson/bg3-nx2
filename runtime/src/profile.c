@@ -26,7 +26,7 @@ static Count *g_count;
 static uint64_t g_pending[PENDING], g_code, g_code_size, g_lost;
 static uint32_t *g_stacks; // each: how many addresses | kind << 8 | 1 << 10 in the off turns of BG3_AB | name << 16; offset in the code / 4; the addresses - 0x140000000
 static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
-enum { STACKS = 8 << 20, DEPTH = 48, LOOK = 1024 };
+enum { STACKS = 8 << 20, DEPTH = 48 };
 extern uint64_t g_bg3_moved;
 static double g_long_frame; // BG3_PROFILE_LONG=<ms>:frame; 0: none
 static uint32_t g_only, g_keep, g_stacks_sure, g_kept; // g_only: BG3_PROFILE_LONG; those before g_stacks_sure stay for good; g_kept: frames
@@ -48,13 +48,11 @@ static uint64_t name_of(const char *name) { // without the number at its end: wo
     memcpy(g_name[g_names], s, sizeof s);
     return g_names++;
 }
-static void stack(uint64_t sp, uint32_t name, uint64_t at) {
-    static uint64_t word[LOOK];
+static void stack(const OsSample *s, uint32_t name, uint64_t at) {
     if (g_stacks_n + DEPTH + 2 > STACKS) return;
     uint32_t *to = g_stacks + g_stacks_n, n = 0;
-    const size_t have = os_read_other(sp, word, sizeof word) / sizeof *word;
-    for (size_t i = 0; i < have && n < DEPTH; i++) {
-        const uint64_t v = word[i] - g_bg3_moved - 0x140000000;
+    for (size_t i = 0; i < s->words && n < DEPTH; i++) {
+        const uint64_t v = s->stack[i] - g_bg3_moved - 0x140000000;
         if (v - 0x2000000 < 0x5800000) to[2 + n++] = (uint32_t)v; // where the game's code is
     }
     to[0] = n | name << 16, to[1] = (uint32_t)(at >> 2);
@@ -62,18 +60,17 @@ static void stack(uint64_t sp, uint32_t name, uint64_t at) {
 }
 enum { OUTSIDE = 1 << 11, WAITS = 1 << 12 }; // marks of a stack
 static void stack_outside(const OsSample *s, uint32_t name, uint64_t at) {
-    static uint64_t word[LOOK];
     if (g_stacks_n + DEPTH + 2 > STACKS) return;
     uint32_t *to = g_stacks + g_stacks_n, n = 0;
-    const size_t have = s->sp & 7 ? 0 : os_read_other(s->sp, word, sizeof word) / sizeof *word;
-    for (size_t i = 0; i < have && n < DEPTH; i++)
-        if (word[i] - g_code < g_code_size) to[2 + n++] = (uint32_t)((word[i] - g_code) >> 2);
+    for (size_t i = 0; i < s->words && n < DEPTH; i++)
+        if (s->stack[i] - g_code < g_code_size) to[2 + n++] = (uint32_t)((s->stack[i] - g_code) >> 2);
     to[0] = n | OUTSIDE | (s->waits ? WAITS : 0) | name << 16, to[1] = (uint32_t)(at >> 2);
     g_stacks_n += n + 2;
 }
+static uint64_t which_stack(const OsSample *s) { return !g_stacks ? 0 : s->pc - g_code < g_code_size ? s->x4 : g_only ? s->sp : 0; }
 static void got(void *unused, const OsSample *s) { // while no other thread is held
     (void)unused;
-    const uint64_t pc = s->pc, x4 = s->x4;
+    const uint64_t pc = s->pc;
     const char *name = s->name;
     const uint64_t program = os_program_start();
     uint64_t which = 'x', at = 0;
@@ -83,7 +80,7 @@ static void got(void *unused, const OsSample *s) { // while no other thread is h
     if (s->waits) return;
     if (g_pending_n < PENDING) g_pending[g_pending_n++] = which << 56 | name_of(name) << 48 | at >> 4;
     else g_lost++;
-    if (g_stacks && which == 'g') stack(x4, (uint32_t)name_of(name), at);
+    if (g_stacks && which == 'g') stack(s, (uint32_t)name_of(name), at);
 }
 void bg3_profile_keep(void) { __atomic_store_n(&g_keep, 1, __ATOMIC_RELEASE); } // from any thread, before the frame ends
 // The stacks of the frame that has ended are those from g_stacks_from on.
@@ -145,7 +142,7 @@ static void sampler(void *every) {
         const uint64_t slept = os_monotonic_ns();
         os_sleep_ns(pause);
         const uint64_t woke = os_monotonic_ns(), over = woke - slept > pause ? woke - slept - pause : 0;
-        os_sample_threads(g_only ? "GameThread" : NULL, got, NULL);
+        os_sample_threads(g_only ? "GameThread" : NULL, which_stack, got, NULL);
         rounds++, late += over, took += os_monotonic_ns() - woke;
         if (over > latest) latest = over;
         const uint32_t now = __atomic_load_n(&g_ended, __ATOMIC_ACQUIRE);

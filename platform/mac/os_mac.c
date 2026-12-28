@@ -125,7 +125,7 @@ size_t os_read_other(uint64_t from, void *out, size_t size) {
     mach_vm_size_t n = 0;
     return mach_vm_read_overwrite(mach_task_self(), from, size, (mach_vm_address_t)(uintptr_t)out, &n) ? 0 : (size_t)n;
 }
-void os_sample_threads(const char *always, void (*got)(void *to, const OsSample *s), void *to) {
+void os_sample_threads(const char *always, uint64_t (*at)(const OsSample *s), void (*got)(void *to, const OsSample *s), void *to) {
     thread_act_array_t t;
     mach_msg_type_number_t n;
     const thread_act_t self = mach_thread_self();
@@ -139,8 +139,13 @@ void os_sample_threads(const char *always, void (*got)(void *to, const OsSample 
             const pthread_t p = pthread_from_mach_thread_np(t[i]);
             if (p) pthread_getname_np(p, name, sizeof name);
             const int waits = b.run_state != TH_STATE_RUNNING;
-            if ((!waits || !strcmp(name, always)) && !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state))
-                got(to, &(OsSample){name, arm_thread_state64_get_pc(s), s.__x[4], arm_thread_state64_get_sp(s), waits});
+            if ((!waits || !strcmp(name, always)) && !thread_get_state(t[i], ARM_THREAD_STATE64, (thread_state_t)&s, &state)) {
+                static uint64_t words[OS_STACK_WORDS];
+                OsSample one = {.name = name, .pc = arm_thread_state64_get_pc(s), .x4 = s.__x[4], .sp = arm_thread_state64_get_sp(s), .waits = waits, .stack = words};
+                const uint64_t from = at ? at(&one) : 0;
+                one.words = !from || from & 7 ? 0 : os_read_other(from, words, sizeof words) / sizeof *words;
+                got(to, &one);
+            }
         }
         mach_port_deallocate(mach_task_self(), t[i]);
     }
