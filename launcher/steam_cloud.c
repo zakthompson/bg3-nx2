@@ -132,8 +132,18 @@ bool cloud_open(const Bytes *came, const CloudFile *f, Bytes *out) {
     free(open);
     return ok;
 }
+enum { LINES = 16 };
+// A line of a request, as Steam wants it sent along to the file server
+static bool header(const PbField *f, char line[512]) {
+    char name[100] = "", value[400] = "";
+    PbIn in = pb_in(f->p, f->n);
+    bool ok = f->type == 2;
+    for (PbField h; ok && pb_next(&in, &h);) ok = h.field == 1 ? pb_text(&h, name, sizeof name) : h.field == 2 ? pb_text(&h, value, sizeof value) : true;
+    ok = ok && !in.bad && *name && !strpbrk(name, ":\r\n") && !strpbrk(value, "\r\n");
+    if (ok) snprintf(line, 512, "%s: %s", name, value);
+    return ok;
+}
 bool cloud_get(SteamLine *s, uint32_t app, const CloudFile *f, Bytes *out) {
-    enum { LINES = 16 };
     Bytes ask = {0}, answer = {0}, came = {0};
     char host[256] = "", path[1500] = "", (*lines)[512] = calloc(LINES, sizeof *lines);
     int count = 0;
@@ -145,16 +155,80 @@ bool cloud_get(SteamLine *s, uint32_t app, const CloudFile *f, Bytes *out) {
         else if (g.field == 8) ok = pb_text(&g, path, sizeof path);
         else if (g.field == 11 && g.type == 0 && g.v) ok = false; // encrypted: we never ask for that
         else if (g.field == 10 && g.type == 2) {
-            char name[100] = "", value[400] = "";
-            PbIn one = pb_in(g.p, g.n);
-            for (PbField h; ok && pb_next(&one, &h);) ok = h.field == 1 ? pb_text(&h, name, sizeof name) : h.field == 2 ? pb_text(&h, value, sizeof value) : true;
-            ok = ok && !one.bad && *name && !strpbrk(name, ":\r\n") && !strpbrk(value, "\r\n") && count < LINES;
-            if (ok) snprintf(lines[count++], sizeof *lines, "%s: %s", name, value);
+            ok = count < LINES && header(&g, lines[count++]);
         }
     }
     // packed it can be slightly larger than it was
     ok = ok && !in.bad && steam_fetch(s, host, path, lines, count, (size_t)f->size + f->size / 8 + 4096, &came) && cloud_open(&came, f, out);
     free(lines);
     bytes_free(&ask), bytes_free(&answer), bytes_free(&came);
+    return ok;
+}
+
+// One piece of a file, to where Steam wants it
+static bool put_block(SteamLine *s, const PbField *f, const Bytes *b, size_t *covered) {
+    char host[256] = "", path[1500] = "", (*lines)[512] = calloc(LINES, sizeof *lines);
+    uint64_t method = 0, at = 0, n = 0;
+    int count = 0;
+    PbField body = {0};
+    PbIn in = pb_in(f->p, f->n);
+    bool ok = lines && f->type == 2;
+    for (PbField g; ok && pb_next(&in, &g);) {
+        if (g.field == 1) ok = pb_text(&g, host, sizeof host);
+        else if (g.field == 2) ok = pb_text(&g, path, sizeof path);
+        else if (g.field == 4 && g.type == 0) method = g.v;
+        else if (g.field == 5) ok = count < LINES && header(&g, lines[count++]);
+        else if (g.field == 6 && g.type == 0) at = g.v;
+        else if (g.field == 7 && g.type == 0) n = g.v;
+        else if (g.field == 8 && g.type == 2) body = g;
+    }
+    ok = ok && !in.bad && (method == 3 || method == 4) && at <= b->len && n <= b->len - at;
+    if (ok) ok = steam_send(s, host, path, lines, count, method == 3 ? "POST" : "PUT", body.n ? body.p : b->p + at, body.n ? body.n : (size_t)n);
+    if (ok && !body.n) *covered += (size_t)n;
+    free(lines);
+    return ok;
+}
+bool cloud_put(SteamLine *s, uint32_t app, uint64_t client, const char *name, uint64_t time, const Bytes *b) {
+    if (!cloud_name_ok(name) || b->failed || !b->len || b->len > 256u << 20) return false;
+    Bytes ask = {0}, answer = {0};
+    uint8_t sum[20];
+    uint64_t batch = 0;
+    sha1(b->p, b->len, sum);
+    pb_u64(&ask, 1, app), pb_str(&ask, 2, "Switch 2"), pb_str(&ask, 3, name);
+    if (client) pb_u64(&ask, 5, client);
+    if (steam_call(s, "Cloud.BeginAppUploadBatch#1", &ask, &answer, 30) == 1) {
+        PbIn in = pb_in(answer.p, answer.len);
+        for (PbField f; pb_next(&in, &f);) if (f.field == 1 && f.type == 0) batch = f.v;
+        if (in.bad) batch = 0;
+    }
+    bytes_free(&ask), bytes_free(&answer);
+    if (!batch) return false;
+    pb_u64(&ask, 1, app), pb_u64(&ask, 2, b->len), pb_u64(&ask, 3, b->len), pb_bytes(&ask, 4, sum, 20), pb_u64(&ask, 5, time), pb_str(&ask, 6, name);
+    pb_u64(&ask, 7, UINT32_MAX), pb_u64(&ask, 10, 0), pb_u64(&ask, 11, 0), pb_u64(&ask, 13, batch); // for all systems, as Steam lists this game's saves; not encrypted
+    const bool begun = steam_call(s, "Cloud.ClientBeginFileUpload#1", &ask, &answer, 30) == 1;
+    bool ok = begun;
+    size_t covered = 0, blocks = 0;
+    PbIn in = pb_in(answer.p, answer.len);
+    for (PbField f; ok && pb_next(&in, &f);) {
+        if (f.field == 1 && f.type == 0 && f.v) ok = false;
+        else if (f.field == 2) blocks++, ok = put_block(s, &f, b, &covered);
+    }
+    ok = ok && !in.bad && (!blocks || covered == b->len); // no blocks: Steam has these contents already
+    bytes_free(&ask), bytes_free(&answer);
+    steam_finish(s, true); // stopped or not, Steam is told how it ended
+    if (begun) {
+        bool taken = false;
+        pb_u64(&ask, 1, ok), pb_u64(&ask, 2, app), pb_bytes(&ask, 3, sum, 20), pb_str(&ask, 4, name);
+        if (steam_call(s, "Cloud.ClientCommitFileUpload#1", &ask, &answer, ok ? 30 : 5) == 1) {
+            in = pb_in(answer.p, answer.len);
+            for (PbField f; pb_next(&in, &f);) if (f.field == 1 && f.type == 0) taken = f.v != 0;
+        }
+        ok = ok && taken && !in.bad;
+        bytes_free(&ask), bytes_free(&answer);
+    }
+    pb_u64(&ask, 1, app), pb_u64(&ask, 2, batch), pb_u64(&ask, 3, ok ? 1 : 2);
+    ok = steam_call(s, "Cloud.CompleteAppUploadBatchBlocking#1", &ask, &answer, ok ? 30 : 5) == 1 && ok;
+    steam_finish(s, false);
+    bytes_free(&ask), bytes_free(&answer);
     return ok;
 }

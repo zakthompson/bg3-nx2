@@ -1,7 +1,8 @@
-// The page behind "Steam cloud": a QR code to sign in with, then "Sync now".
+// Steam in the launcher: one worker for as long as the launcher runs, which syncs by itself whenever it can, and the page behind "Steam cloud".
 #pragma once
 #include <borealis.hpp>
 #include <functional>
+#include <memory>
 #include <string>
 struct SteamFiles {
     std::string key;    // the sign-in
@@ -9,6 +10,10 @@ struct SteamFiles {
     std::string copies; // saves that a sync has replaced
     std::string synced; // what both sides had after the last sync
 };
-std::string bg3_steam_account(const std::string &key); // who is signed in, "" for nobody
-// `changed` is called on the interface's thread after a sign-in or a sign-out
-brls::View *bg3_steam_page(const SteamFiles &files, std::function<void()> changed);
+class Steam; // everything here is for the interface's thread
+std::shared_ptr<Steam> bg3_steam_start(const SteamFiles &files); // begins to sync if somebody is signed in
+void bg3_steam_end(const std::shared_ptr<Steam> &steam);         // stops and waits for it, some seconds at most
+std::string bg3_steam_status(const std::shared_ptr<Steam> &steam); // a few words for the first page
+bool bg3_steam_busy(const std::shared_ptr<Steam> &steam);
+void bg3_steam_first_page(const std::shared_ptr<Steam> &steam, std::function<void()> changed); // called whenever one of the two above changes
+brls::View *bg3_steam_page(const std::shared_ptr<Steam> &steam);

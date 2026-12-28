@@ -8,6 +8,7 @@ extern "C" {
 }
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <thread>
 
 using namespace brls;
@@ -48,169 +49,221 @@ class QrCode : public Box {
     int size = 0;
 };
 
-struct Shared { // the page's side is only touched on the interface's thread, and gone (nullptr) once the page is
-    bool stop = false; // steam_stop, steam_stopped
-    bool wanted = false; // "Sync now" was pressed; the same way
-    SteamFiles files;
-    QrCode *qr = nullptr;
-    Label *text = nullptr;
-    std::function<void()> changed; // someone has signed in or out
-    std::function<void(bool)> ready; // "Sync now" can be pressed, or can't
-};
-using Ref = std::shared_ptr<Shared>;
-
-void say(const Ref &s, std::string text, std::string code = "") {
-    brls::sync([s, text, code] {
-        if (!s->text) return;
-        s->text->setText(text);
-        s->qr->setCode(code);
-    });
-}
-void nap(const Ref &s, SteamLine *line, float seconds) {
-    for (int i = 0; i < (int)(seconds * 10) && !steam_stopped(&s->stop); i++) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        if (i % 10 == 0 && !steam_idle(line)) return;
-    }
-}
-void ready(const Ref &s, bool yes) {
-    brls::sync([s, yes] { if (s->text) s->ready(yes); });
-}
 std::string count(int n, const char *one, const char *many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
-// "Sync now", as often as it is pressed
-void syncing(const Ref &s, SteamLine *line, const std::string &who) {
-    const SyncPlace place = {s->files.saves.c_str(), s->files.copies.c_str(), s->files.synced.c_str()};
-    while (!steam_stopped(&s->stop)) {
-        ready(s, true);
-        while (!__atomic_exchange_n(&s->wanted, false, __ATOMIC_ACQ_REL)) {
-            nap(s, line, 1);
-            if (steam_stopped(&s->stop)) return;
-            if (!steam_idle(line)) return ready(s, false), say(s, "Signed in as " + who + ", but the connection to Steam has ended. Go back and open this page again.");
-        }
-        ready(s, false);
-        say(s, "Comparing the saves...");
-        SyncDone d;
-        const bool ok = sync_run(line, &place, 0, &s->stop, [](void *user, const char *name, int at, int of) {
-            std::string save = name;
-            if (const size_t end = save.rfind('/'); end != std::string::npos) save = save.substr(0, end), save = save.substr(save.rfind('/') + 1); // the folder tells more than the file
-            say(*(const Ref *)user, "Fetching " + std::to_string(at) + " of " + std::to_string(of) + ", the newest first\n" + save + "\nGoing back stops it; what is here by then stays.");
-        }, (void *)&s, &d);
-        std::string t = ok ? "Done. " : std::string(d.why) + "\n";
-        t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.same) + " already the same.";
-        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. Sync again to go on.";
-        if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud. Nothing was done with them; choosing isn't built yet.";
-        if (d.send) t += "\n" + count(d.send, "save is", "saves are") + " only here or newer here. Sending to the cloud isn't built yet.";
-        say(s, t);
-    }
-}
-// Everything that waits for Steam, on a thread of its own
-void work(Ref s) {
-    char error[200] = "";
-    SteamKey key;
-    const bool known = steam_key_read(s->files.key.c_str(), &key);
-    say(s, "Connecting to Steam...");
-    SteamLine *line = steam_open(&s->stop, error, sizeof error);
-    if (!line) return say(s, error);
-    int state = known ? 1 : 0;
-    for (int codes = 0; !state && codes < 20 && !steam_stopped(&s->stop); codes++) { // a code lasts a while, then Steam wants a new one
-        SteamSignIn in;
-        if (!steam_signin_begin(line, &in)) { state = -1; break; }
-        do {
-            say(s, "Scan this with the Steam app on your phone and confirm there.", in.url);
-            nap(s, line, in.every);
-            state = steam_signin_poll(line, &in, &key);
-        } while (!state && !steam_stopped(&s->stop));
-        if (state == -1 && !*steam_error(line)) state = 0; // the line is well, so it was the code
-    }
-    if (state == 1) {
-        if (!known && !steam_key_write(s->files.key.c_str(), &key)) say(s, "The sign-in couldn't be saved to the card.");
-        else {
-            const std::string who = key.account;
-            if (!known) brls::sync([s] { if (s->text) s->changed(); });
-            say(s, "Signed in as " + who + ". Looking into the cloud...");
-            const int result = steam_logon(line, key.account, key.steamid, key.token);
-            CloudList list;
-            if (result != 1) say(s, std::string(steam_error(line)) + ". Sign out and in again if this stays.");
-            else if (!cloud_list(line, BG3_APP, &list)) say(s, "Signed in as " + who + ", but the list of saves didn't come.");
-            else {
-                int saves = 0;
-                for (size_t i = 0; i < list.n; i++) saves += !list.files[i].deleted && std::string(list.files[i].name).ends_with(".lsv");
-                say(s, "Signed in as " + who + ".\n" + std::to_string(saves) + " saves in the Steam cloud. \"Sync now\" fetches what is new there. Nothing in the cloud is changed.");
-                cloud_list_free(&list);
-                steam_key_wipe(&key);
-                syncing(s, line, who);
-            }
-        }
-    } else if (!steam_stopped(&s->stop)) say(s, *steam_error(line) ? steam_error(line) : "Steam gave no code to sign in with.");
-    steam_key_wipe(&key);
-    steam_close(line);
+struct Shown { // what the worker has to say; the interface's thread gets whole copies of it
+    std::string status, text, code; // for the first page; for the page behind it; for the QR code
+    bool busy = false, known = false; // known: somebody is signed in
+};
+bool flag(const bool *b) { return __atomic_load_n(b, __ATOMIC_ACQUIRE); }
+void set(bool *b, bool v) { __atomic_store_n(b, v, __ATOMIC_RELEASE); }
 }
 
+class Steam : public std::enable_shared_from_this<Steam> {
+  public:
+    explicit Steam(const SteamFiles &f) : files(f) {
+        SteamKey key;
+        shown.known = steam_key_read(files.key.c_str(), &key);
+        shown.status = shown.known ? key.account : "Sign in";
+        steam_key_wipe(&key);
+        shown.busy = want_sync = shown.known;
+    }
+    void start() { thread = std::thread([this] { work(); }); }
+    void end() {
+        set(&quit, true), steam_stop(&stop);
+        if (thread.joinable()) thread.join();
+        changed = nullptr, page_changed = nullptr;
+    }
+    // Only for the interface's thread
+    Shown shown;
+    std::function<void()> changed, page_changed;
+    void sync() { shown.busy = true, set(&want_sync, true); }
+    void code(bool wanted) { // the QR code is only asked for while its page is open
+        set(&want_code, wanted);
+        if (!wanted && !shown.known) steam_stop(&stop);
+    }
+    void sign_out() { set(&want_out, true), steam_stop(&stop); }
+
+  private:
+    SteamFiles files;
+    std::thread thread;
+    bool quit = false, stop = false, want_sync = false, want_code = false, want_out = false; // __atomic, see steam_net.h
+    // Only for the worker
+    SteamLine *line = nullptr;
+    Shown now;
+
+    void show() {
+        brls::sync([weak = weak_from_this(), copy = now] {
+            const auto self = weak.lock();
+            if (!self || flag(&self->quit)) return;
+            self->shown = copy;
+            if (self->changed) self->changed();
+            if (self->page_changed) self->page_changed();
+        });
+    }
+    void say(const std::string &status, const std::string &text, bool busy, const std::string &code = "") {
+        now.status = status, now.text = text, now.busy = busy, now.code = code;
+        show();
+    }
+    void drop() { steam_close(line), line = nullptr; }
+    bool connect(std::string *why) {
+        char error[200] = "";
+        if (line && steam_idle(line)) return true;
+        drop();
+        line = steam_open(&stop, error, sizeof error);
+        *why = error;
+        return line != nullptr;
+    }
+    static void told(void *user, SyncStage stage, const char *name, int at, int of) {
+        auto *self = (Steam *)user;
+        if (stage == SYNC_COMPARING) return self->say("Comparing saves...", "Comparing the saves...", true);
+        std::string save = name;
+        if (const size_t end = save.rfind('/'); end != std::string::npos) save = save.substr(0, end), save = save.substr(save.rfind('/') + 1); // the folder tells more than the file
+        const std::string where = std::to_string(at) + " of " + std::to_string(of), what = stage == SYNC_SENDING ? "Sending " : "Fetching ";
+        self->say(what + where, what + where + (stage == SYNC_SENDING ? "\n" : ", the newest first\n") + save, true);
+    }
+    // One sync. false: there was no connection, so it is worth trying again
+    bool sync_once() {
+        SteamKey key;
+        std::string why;
+        if (!steam_key_read(files.key.c_str(), &key)) return true;
+        const std::string who = key.account;
+        const uint64_t client = key.client;
+        now.known = true;
+        say("Connecting...", "Connecting to Steam...", true);
+        const bool fresh = !line || !steam_idle(line);
+        bool ok = connect(&why);
+        const int result = !ok ? -1 : fresh ? steam_logon(line, key.account, key.steamid, key.token) : 1;
+        steam_key_wipe(&key);
+        if (steam_stopped(&stop)) return true;
+        if (result != 1) {
+            const bool refused = result != -1;
+            if (ok) why = steam_error(line);
+            drop();
+            say(refused ? "Sign in again" : "Offline", refused ? why + ". Sign out and in again if this stays." : "Not connected: " + why + "\nThe game can be played all the same. It is tried again by itself.", false);
+            return refused;
+        }
+        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client};
+        SyncDone d;
+        ok = sync_run(line, &place, 0, &stop, told, this, &d);
+        if (steam_stopped(&stop)) return true;
+        std::string t = "Signed in as " + who + ".\n" + (ok ? "" : std::string(d.why) + "\n");
+        t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " already the same.";
+        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing.";
+        if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud. Nothing was done with them; choosing isn't built yet.";
+        say(!ok ? "Not everything synced" : d.ask ? count(d.ask, "save", "saves") + " changed on both sides" : "Up to date", t, false);
+        return true;
+    }
+    void sign_in() {
+        std::string why;
+        SteamKey key;
+        now.known = false;
+        say("Sign in", "Connecting to Steam...", false);
+        if (!connect(&why)) return say("Sign in", why, false), rest(5);
+        int state = 0;
+        while (!state && !steam_stopped(&stop)) { // a code lasts a while, then Steam wants a new one
+            SteamSignIn in;
+            if (!steam_signin_begin(line, &in)) { state = -1; break; }
+            do {
+                say("Sign in", "Scan this with the Steam app on your phone and confirm there.", false, in.url);
+                rest(in.every);
+                if (steam_stopped(&stop)) return;
+                state = steam_signin_poll(line, &in, &key);
+            } while (!state);
+            if (state == -1 && !*steam_error(line)) state = 0; // the line is well, so it was the code
+        }
+        if (state == 1) {
+            if (steam_key_write(files.key.c_str(), &key)) set(&want_sync, true), now.known = true;
+            else say("Sign in", "The sign-in couldn't be saved to the card.", false), rest(5);
+        } else if (!steam_stopped(&stop)) say("Sign in", *steam_error(line) ? steam_error(line) : "Steam gave no code to sign in with.", false), rest(5);
+        steam_key_wipe(&key);
+        drop(); // a session of its own for the account
+    }
+    void rest(float seconds) {
+        for (int i = 0; i < (int)(seconds * 10) && !steam_stopped(&stop); i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (line && i % 10 == 9 && !steam_idle(line)) return;
+        }
+    }
+    static time_t seconds() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
+    void work() {
+        time_t again = 0; // when to try once more, 0: no need
+        for (;;) {
+            set(&stop, false); // whoever sets it has said before what for, and that is looked at below
+            if (flag(&quit)) break;
+            if (__atomic_exchange_n(&want_out, false, __ATOMIC_ACQ_REL)) {
+                drop();
+                const bool gone = steam_key_forget(files.key.c_str());
+                now.known = !gone, again = 0, set(&want_sync, false);
+                say("Sign in", gone ? "Signed out. The device can also be taken off the list in Steam's settings, under security." : "The sign-in couldn't be deleted from the card.", false);
+                rest(4); // to be read, before the next code takes its place
+            } else if (now.known || flag(&want_sync)) {
+                if (__atomic_exchange_n(&want_sync, false, __ATOMIC_ACQ_REL) || (again && seconds() >= again)) again = sync_once() ? 0 : seconds() + 30;
+                else rest(0.2f);
+                if (line && !steam_idle(line)) drop();
+            } else if (flag(&want_code)) sign_in();
+            else rest(0.2f);
+        }
+        drop();
+    }
+};
+
+namespace {
 class SteamBox : public Box {
   public:
-    SteamBox(const SteamFiles &files, std::function<void()> changed) : Box(Axis::COLUMN) {
+    explicit SteamBox(const std::shared_ptr<Steam> &s) : Box(Axis::COLUMN), steam(s) {
         setJustifyContent(JustifyContent::CENTER);
         setAlignItems(AlignItems::CENTER);
         setFocusable(true); // so that the buttons below reach this page
         setHideHighlight(true);
-        shared->files = files;
-        shared->qr = new QrCode();
-        shared->qr->setDimensions(380, 380);
-        addView(shared->qr);
-        shared->text = new Label();
-        shared->text->setHorizontalAlign(HorizontalAlign::CENTER);
-        shared->text->setMarginTop(20);
-        shared->text->setWidth(1000);
-        addView(shared->text);
+        qr->setDimensions(380, 380);
+        addView(qr);
+        text->setHorizontalAlign(HorizontalAlign::CENTER);
+        text->setMarginTop(20);
+        text->setWidth(1000);
+        addView(text);
         registerAction("Sync now", BUTTON_A, [this](View *) {
-            __atomic_store_n(&shared->wanted, true, __ATOMIC_RELEASE);
-            setActionAvailable(BUTTON_A, false);
+            if (steam->shown.known && !steam->shown.busy) steam->sync(), update();
             return true;
         });
-        setActionAvailable(BUTTON_A, false);
-        shared->ready = [this](bool yes) {
-            setActionAvailable(BUTTON_A, yes);
-            Application::getGlobalHintsUpdateEvent()->fire();
-        };
         registerAction("Sign out", BUTTON_X, [this](View *) {
-            if (bg3_steam_account(shared->files.key).empty()) return true;
-            halt();
-            const bool gone = steam_key_forget(shared->files.key.c_str());
-            shared->ready(false);
-            shared->qr->setCode("");
-            shared->text->setText(gone ? "Signed out. The device can also be taken off the list in Steam's settings, under security." : "The sign-in couldn't be deleted from the card.");
-            shared->changed();
+            if (steam->shown.known) steam->sign_out();
             return true;
         });
-        setActionAvailable(BUTTON_X, !bg3_steam_account(files.key).empty());
-        shared->changed = [this, changed] {
-            setActionAvailable(BUTTON_X, !bg3_steam_account(shared->files.key).empty());
-            changed();
-        };
-        thread = std::thread(work, shared);
+        steam->page_changed = [this] { update(); };
+        steam->code(true);
+        update();
     }
     ~SteamBox() override {
-        halt();
-        shared->text = nullptr, shared->qr = nullptr, shared->changed = nullptr, shared->ready = nullptr; // what the thread still had to say finds nobody
+        steam->page_changed = nullptr;
+        steam->code(false);
     }
 
   private:
-    void halt() {
-        steam_stop(&shared->stop);
-        if (thread.joinable()) thread.join(); // about half a second at most, except while a name is being looked up
+    void update() {
+        const Shown &n = steam->shown;
+        text->setText(n.text.empty() ? "Connecting to Steam..." : n.text);
+        qr->setCode(n.code);
+        setActionAvailable(BUTTON_A, n.known && !n.busy);
+        setActionAvailable(BUTTON_X, n.known);
+        Application::getGlobalHintsUpdateEvent()->fire();
     }
-    Ref shared = std::make_shared<Shared>();
-    std::thread thread;
+    std::shared_ptr<Steam> steam;
+    QrCode *qr = new QrCode();
+    Label *text = new Label();
 };
 }
 
-std::string bg3_steam_account(const std::string &path) {
-    SteamKey key;
-    std::string who = steam_key_read(path.c_str(), &key) ? key.account : "";
-    steam_key_wipe(&key);
-    return who;
+std::shared_ptr<Steam> bg3_steam_start(const SteamFiles &files) {
+    auto s = std::make_shared<Steam>(files);
+    s->start();
+    return s;
 }
-View *bg3_steam_page(const SteamFiles &files, std::function<void()> changed) {
-    auto *frame = new AppletFrame(new SteamBox(files, changed));
+void bg3_steam_end(const std::shared_ptr<Steam> &s) { s->end(); }
+std::string bg3_steam_status(const std::shared_ptr<Steam> &s) { return s->shown.status; }
+bool bg3_steam_busy(const std::shared_ptr<Steam> &s) { return s->shown.busy; }
+void bg3_steam_first_page(const std::shared_ptr<Steam> &s, std::function<void()> changed) { s->changed = std::move(changed); }
+View *bg3_steam_page(const std::shared_ptr<Steam> &s) {
+    auto *frame = new AppletFrame(new SteamBox(s));
     frame->setTitle("Steam cloud");
     return frame;
 }

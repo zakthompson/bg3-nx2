@@ -46,7 +46,7 @@ bool steam_key_write(const char *path, const SteamKey *key) {
     int fd = open(part, O_WRONLY | O_CREAT | O_EXCL, 0600); // for nobody else, where the card knows such a thing
     FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (!f) { if (fd >= 0) close(fd); return false; }
-    bool ok = fprintf(f, "%s\n%" PRIu64 "\n%s\n", key->account, key->steamid, key->token) > 0;
+    bool ok = fprintf(f, "%s\n%" PRIu64 "\n%s\n%" PRIu64 "\n", key->account, key->steamid, key->token, key->client) > 0;
     ok = !fflush(f) && !fsync(fd) && ok;
     ok = !fclose(f) && ok;
     if (ok && rename(part, path)) ok = !unlink(path) && !rename(part, path); // the console's rename doesn't replace
@@ -54,13 +54,14 @@ bool steam_key_write(const char *path, const SteamKey *key) {
     return ok;
 }
 bool steam_key_read(const char *path, SteamKey *key) {
-    char number[32] = "";
+    char number[32] = "", client[32] = "";
     uint64_t owner = 0;
     steam_key_wipe(key);
     FILE *f = fopen(path, "r");
     if (!f) return false;
     setvbuf(f, NULL, _IONBF, 0); // no copy of the token stays in a buffer
     bool ok = fgets(key->account, sizeof key->account, f) && fgets(number, sizeof number, f) && fgets(key->token, sizeof key->token, f);
+    if (ok && fgets(client, sizeof client, f) && strchr(client, '\n')) key->client = strtoull(client, NULL, 10);
     fclose(f);
     char *texts[] = {key->account, number, key->token};
     for (int i = 0; ok && i < 3; i++) {
@@ -125,6 +126,7 @@ int steam_signin_poll(SteamLine *s, SteamSignIn *in, SteamKey *key) {
     pb_u64(&ask, 1, in->client), pb_bytes(&ask, 2, in->request, in->request_len);
     const int result = steam_call(s, "Authentication.PollAuthSessionStatus#1", &ask, &answer, 20);
     const int state = result == 1 ? poll_read(&answer, in, key) : -1;
+    if (state == 1) key->client = in->client;
     bytes_free(&ask), bytes_free(&answer);
     return state;
 }

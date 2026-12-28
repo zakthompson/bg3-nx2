@@ -15,4 +15,8 @@ int steam_call(SteamLine *s, const char *method, const Bytes *ask, Bytes *answer
 int steam_logon(SteamLine *s, const char *account, uint64_t steamid, const char *token);
 // Fetches https://<host><path> with the given extra lines of the request ("Name: value"), at most `most` bytes
 bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][512], int count, size_t most, Bytes *out);
+// Sends n bytes to https://<host><path>; method: "PUT" or "POST"
+bool steam_send(SteamLine *s, const char *host, const char *path, char lines[][512], int count, const char *method, const void *p, size_t n);
+// For the few words that close something properly: until switched back, `stop` isn't looked at
+void steam_finish(SteamLine *s, bool on);
 bool steam_idle(SteamLine *s); // now and then while nothing is asked: keeps the line alive. false: it is gone

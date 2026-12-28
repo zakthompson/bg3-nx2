@@ -4,4 +4,4 @@
 #include <borealis.hpp>
 #include <functional>
 #include <string>
-brls::View *bg3_launcher_page(const std::string &settings, const SteamFiles &steam, std::function<void()> play);
+brls::View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam> &steam, std::function<void()> play);

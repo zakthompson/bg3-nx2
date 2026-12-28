@@ -27,5 +27,7 @@ bool sync_scan(const char *root, const SyncList *then, SyncList *out);
 // Writes a save beside its place first and only then puts it there. What was there goes to the folder `copies`.
 // `had`: what the scan found there (NULL: nothing). If something else is there by now, nothing is changed. `now` gets the new file
 bool sync_put(const char *root, const char *copies, const CloudFile *f, const Bytes *b, const SyncFile *had, SyncFile *now);
+// The contents of a save on the card, if they still are those of the scan and look like a save
+bool sync_load(const char *root, const SyncFile *f, Bytes *out);
 bool sync_read(const char *path, SyncList *out); // no file: true and an empty list. false: unreadable
 bool sync_write(const char *path, const SyncList *l);

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <zlib.h>
 #ifdef __SWITCH__
@@ -23,7 +24,7 @@ struct SteamLine {
     int beat; // seconds between two signs of life, 0: not signed in
     time_t last_beat;
     bool gone;
-    const bool *stop;
+    const bool *stop, *put_by;
     char error[200];
     // What is being waited for: the answer to call `job`, or one kind of packet
     uint32_t want;
@@ -40,6 +41,10 @@ __attribute__((format(printf, 2, 3))) static bool fail(SteamLine *s, const char 
     return false;
 }
 const char *steam_error(const SteamLine *s) { return s->error; }
+void steam_finish(SteamLine *s, bool on) {
+    if (on && s->stop) s->put_by = s->stop, s->stop = NULL;
+    else if (!on && s->put_by) s->stop = s->put_by, s->put_by = NULL;
+}
 
 static bool send_all(SteamLine *s, const Bytes *b) {
     if (b->failed) return fail(s, "out of memory");
@@ -255,7 +260,9 @@ static int servers(char names[][128], int most, const bool *stop, char *error, s
     bytes_free(&b);
     return n;
 }
-bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][512], int count, size_t most, Bytes *out) {
+// One request to a file server. method NULL: fetches into `out`; else sends p, and the answer is dropped
+static bool transfer(SteamLine *s, const char *host, const char *path, char lines[][512], int count, const char *method, const void *p, size_t n, size_t most, Bytes *out) {
+    Bytes none = {0};
     char url[2048];
     if (!*host || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:") != strlen(host) || *path != '/' ||
         snprintf(url, sizeof url, "https://%s%s", host, path) >= (int)sizeof url) { snprintf(s->error, sizeof s->error, "Steam names no usable address"); return false; }
@@ -266,6 +273,17 @@ bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][
     for (int i = 0; ok && i < count; i++) {
         struct curl_slist *more = curl_slist_append(extra, lines[i]);
         if (more) extra = more; else ok = false;
+    }
+    if (ok && method) { // what curl would add by itself could spoil a signed request
+        bool typed = false;
+        for (int i = 0; i < count; i++) typed |= !strncasecmp(lines[i], "Content-Type:", 13);
+        struct curl_slist *more = curl_slist_append(extra, "Expect:");
+        if (more) extra = more, more = typed ? extra : curl_slist_append(extra, "Content-Type:");
+        ok = more != NULL;
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, n ? p : "");
+        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)n);
+        curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
+        out = &none, most = 1 << 20;
     }
     if (ok) {
         curl_easy_setopt(c, CURLOPT_HTTPHEADER, extra);
@@ -278,8 +296,15 @@ bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][
     }
     if (c) curl_easy_cleanup(c);
     curl_slist_free_all(extra);
-    if (r) snprintf(s->error, sizeof s->error, "a file couldn't be fetched: %s", curl_easy_strerror(r));
+    bytes_free(&none);
+    if (r) snprintf(s->error, sizeof s->error, "a file couldn't be %s: %s", method ? "sent" : "fetched", curl_easy_strerror(r));
     return !r;
+}
+bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][512], int count, size_t most, Bytes *out) {
+    return transfer(s, host, path, lines, count, NULL, NULL, 0, most, out);
+}
+bool steam_send(SteamLine *s, const char *host, const char *path, char lines[][512], int count, const char *method, const void *p, size_t n) {
+    return transfer(s, host, path, lines, count, method, p, n, 0, NULL);
 }
 static bool greet(SteamLine *s, const char *name) {
     char url[160];

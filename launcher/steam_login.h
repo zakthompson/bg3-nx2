@@ -3,7 +3,7 @@
 #include "steam_net.h"
 // The key to the account: whoever has it can use the account like a signed-in Steam. It is kept in one file on the card, never logged,
 // and sent to Steam only.
-typedef struct { char account[80]; uint64_t steamid; char token[2048]; } SteamKey;
+typedef struct { char account[80]; uint64_t steamid; char token[2048]; uint64_t client; } SteamKey; // client: the number of this sign-in, 0 if not known
 bool steam_key_read(const char *path, SteamKey *key); // false: none, or a broken one
 bool steam_key_write(const char *path, const SteamKey *key);
 bool steam_key_forget(const char *path);              // true if it's gone

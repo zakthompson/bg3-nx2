@@ -12,6 +12,8 @@ static int bad;
 #define S "_SAVE_Public/Savegames/Story/"
 // steam_cloud.c names these, but nothing here calls them
 int steam_call(SteamLine *s, const char *m, const Bytes *a, Bytes *b, int n) { (void)s, (void)m, (void)a, (void)b, (void)n; return -1; }
+bool steam_send(SteamLine *s, const char *h, const char *p, char l[][512], int c, const char *m, const void *b, size_t n) { (void)s, (void)h, (void)p, (void)l, (void)c, (void)m, (void)b, (void)n; return false; }
+void steam_finish(SteamLine *s, bool on) { (void)s, (void)on; }
 bool steam_fetch(SteamLine *s, const char *h, const char *p, char l[][512], int n, size_t most, Bytes *o) { (void)s, (void)h, (void)p, (void)l, (void)n, (void)most, (void)o; return false; }
 static char top[] = "/tmp/bg3-sync-XXXXXX", root[64], copies[64], state[64];
 static void put(const char *rel, const char *text) {

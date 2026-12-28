@@ -17,7 +17,7 @@ struct State { // lives as long as the page's cells
 std::string described(const Choice &c) { return *(c.cost ? c.cost : "") ? std::string(c.label) + "  (" + c.cost + ")" : c.label; }
 }
 
-View *bg3_launcher_page(const std::string &settings, const SteamFiles &files, std::function<void()> play) {
+View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam> &cloud, std::function<void()> play) {
     auto state = std::make_shared<State>();
     state->path = settings;
     options_read(settings.c_str(), state->picked);
@@ -28,18 +28,31 @@ View *bg3_launcher_page(const std::string &settings, const SteamFiles &files, st
     auto *start = new DetailCell();
     start->setText("Play");
     start->setDetailText("Baldur's Gate 3");
-    start->registerClickAction([play](View *) { play(); return true; });
+    // While saves are on their way, the player decides: the newest might be the one still missing
+    auto waiting = std::make_shared<bool>(false);
+    start->registerClickAction([play, cloud, waiting](View *) {
+        if (!bg3_steam_busy(cloud)) { play(); return true; }
+        auto *ask = new Dialog("Your saves are still being synced with the Steam cloud.");
+        ask->addButton("Play now", play);
+        ask->addButton("Play when done", [play, cloud, waiting] {
+            if (!bg3_steam_busy(cloud)) return play();
+            *waiting = true;
+        });
+        ask->open();
+        return true;
+    });
     list->addView(start);
 
     auto *steam = new DetailCell();
-    auto name = [steam, key = files.key] {
-        const std::string who = bg3_steam_account(key);
-        steam->setDetailText(who.empty() ? "Sign in" : who);
-    };
     steam->setText("Steam cloud");
-    name();
-    steam->registerClickAction([files, name](View *) {
-        Application::pushActivity(new Activity(bg3_steam_page(files, name)));
+    steam->setDetailText(bg3_steam_status(cloud));
+    bg3_steam_first_page(cloud, [steam, start, cloud, waiting, play] {
+        steam->setDetailText(bg3_steam_status(cloud));
+        if (*waiting && !bg3_steam_busy(cloud)) return play();
+        start->setDetailText(*waiting ? "Starts when the saves are synced" : "Baldur's Gate 3");
+    });
+    steam->registerClickAction([cloud](View *) {
+        Application::pushActivity(new Activity(bg3_steam_page(cloud)));
         return true;
     });
     list->addView(steam);

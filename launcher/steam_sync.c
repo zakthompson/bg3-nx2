@@ -166,6 +166,22 @@ bool sync_put(const char *root, const char *copies, const CloudFile *f, const By
     return true;
 }
 
+bool sync_load(const char *root, const SyncFile *f, Bytes *out) {
+    char path[PATH];
+    uint8_t part[1 << 14], sum[20];
+    out->len = 0;
+    if (!is_save(f->name) || f->size > LARGEST || snprintf(path, sizeof path, "%s/%s", root, f->name + sizeof THERE - 1) >= PATH) return false;
+    FILE *in = fopen(path, "rb");
+    if (!in) return false;
+    for (size_t n; out->len <= f->size && (n = fread(part, 1, sizeof part, in));) bytes_add(out, part, n);
+    const bool ok = !ferror(in) && !out->failed && out->len == f->size && out->len > 4 && !memcmp(out->p, "LSPK", 4);
+    fclose(in);
+    if (ok) sha1(out->p, out->len, sum);
+    if (ok && !memcmp(sum, f->sha, 20)) return true;
+    out->len = 0;
+    return false;
+}
+
 // One line each: checksum, size, time, name
 bool sync_read(const char *path, SyncList *out) {
     char t[PATH], line[600];

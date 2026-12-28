@@ -2,6 +2,8 @@
 #include "../launcher/steam_wire.c"
 #include "../launcher/steam_cloud.c"
 int steam_call(SteamLine *s, const char *method, const Bytes *ask, Bytes *answer, int seconds) { (void)s, (void)method, (void)ask, (void)answer, (void)seconds; return -1; }
+bool steam_send(SteamLine *s, const char *h, const char *p, char l[][512], int c, const char *m, const void *b, size_t n) { (void)s, (void)h, (void)p, (void)l, (void)c, (void)m, (void)b, (void)n; return false; }
+void steam_finish(SteamLine *s, bool on) { (void)s, (void)on; }
 bool steam_fetch(SteamLine *s, const char *h, const char *p, char l[][512], int c, size_t m, Bytes *o) { (void)s, (void)h, (void)p, (void)l, (void)c, (void)m, (void)o; return false; }
 #define CHECK(x) do { if (!(x)) { printf("steam_cloud_test: line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 static void file(Bytes *to, const char *name, int prefix, int state) {
