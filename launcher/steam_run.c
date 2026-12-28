@@ -1,5 +1,6 @@
 // See steam_run.h.
 #include "steam_run.h"
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 static const CloudFile *in_cloud(const CloudList *l, const char *name) {
