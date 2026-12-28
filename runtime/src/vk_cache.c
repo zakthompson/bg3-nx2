@@ -1,6 +1,10 @@
 // Keeps compiled shaders between runs. The game saves its pipeline cache only when it ends in an orderly way, which on a
 // console it rarely does. So the driver's cache is loaded from a file of our own, and saved whenever it has grown and
 // compiling has stopped for a moment. The driver itself rejects data from another driver or GPU.
+//
+// BG3_DRIVER_SHADERS=1: the game gets no such cache at all, only an empty handle, which Vulkan allows everywhere. For the console, whose driver keeps
+// a store of its own on the card and reads single shaders from it when they are asked for. The cache holds all of them in memory a second time, 120 MiB in
+// one piece when it is saved, and in Act 3 no such piece is left, so that shaders built there were lost.
 #include "../../platform/os/os.h"
 #include "../../platform/os/vulkan.h"
 #include "bg3_cpu.h"
@@ -116,10 +120,30 @@ void vk_cache_save(void) {
     pthread_mutex_unlock(&g_lock);
 }
 
+static int none(void) {
+    static int is = -1;
+    if (is < 0) { const char *e = getenv("BG3_DRIVER_SHADERS"); is = e && *e == '1'; }
+    return is;
+}
+// The two others that take a cache. Unlike when creating pipelines, an empty handle isn't allowed there.
+int32_t vk_cache_data(SeCpu *c, void *host_fn) {
+    if (SYSV_ARG1(c)) return sysv_ret(c, (uint64_t)(int64_t)((PFN_vkGetPipelineCacheData)host_fn)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkPipelineCache)(uintptr_t)SYSV_ARG1(c), (size_t *)(uintptr_t)SYSV_ARG2(c), (void *)(uintptr_t)SYSV_ARG3(c)));
+    *(size_t *)(uintptr_t)SYSV_ARG2(c) = 0;
+    return sysv_ret(c, VK_SUCCESS);
+}
+int32_t vk_cache_merge(SeCpu *c, void *host_fn) {
+    if (!SYSV_ARG1(c) || none()) return sysv_ret(c, VK_SUCCESS); // all of them are empty handles then
+    return sysv_ret(c, (uint64_t)(int64_t)((PFN_vkMergePipelineCaches)host_fn)((VkDevice)(uintptr_t)SYSV_ARG0(c), (VkPipelineCache)(uintptr_t)SYSV_ARG1(c), (uint32_t)SYSV_ARG2(c), (const VkPipelineCache *)(uintptr_t)SYSV_ARG3(c)));
+}
 int32_t vk_cache_create(SeCpu *c, void *host_fn) {
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
     VkPipelineCacheCreateInfo info = *(const VkPipelineCacheCreateInfo *)(uintptr_t)SYSV_ARG1(c);
     VkPipelineCache *out = (VkPipelineCache *)(uintptr_t)SYSV_ARG3(c);
+    if (none()) {
+        *out = VK_NULL_HANDLE;
+        LOG("none for the game: the driver's own store is used");
+        return sysv_ret(c, VK_SUCCESS);
+    }
     PFN_vkCreatePipelineCache create = (PFN_vkCreatePipelineCache)host_fn;
 
     pthread_mutex_lock(&g_lock);

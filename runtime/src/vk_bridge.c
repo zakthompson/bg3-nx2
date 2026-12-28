@@ -82,6 +82,8 @@ static uint32_t g_world_drawn;
 void vk_cache_init(PFN_vkGetPipelineCacheData get);
 int32_t vk_cache_create(SeCpu *c, void *host_fn);
 int32_t vk_cache_destroy(SeCpu *c, void *host_fn);
+int32_t vk_cache_data(SeCpu *c, void *host_fn);
+int32_t vk_cache_merge(SeCpu *c, void *host_fn);
 #endif
 
 /* ============================================================================
@@ -5497,6 +5499,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_create, host_fn);
     } else if (strcmp(name, "vkDestroyPipelineCache") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_destroy, host_fn);
+    } else if (strcmp(name, "vkGetPipelineCacheData") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_cache_data, host_fn);
+    } else if (strcmp(name, "vkMergePipelineCaches") == 0) {
+        va = bg3_register_trampoline_ctx(tname, vk_cache_merge, host_fn);
 #endif
 #ifndef __ANDROID__
     } else if (strcmp(name, "vkAllocateMemory") == 0) {
