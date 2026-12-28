@@ -19,8 +19,10 @@
 // it doesn't begin newly started movements from their start. So the count goes on as if there had been no frames in between.
 // The server has figures of its own, by which it decides what hits and when. They aren't touched.
 //
-// Not a default for the bones: the scene after the crash of the Nautiloid never begins while far figures rest (log 318). It waits
-// for something that happens to its figures in their first one or two seconds; what that is isn't known yet.
+// Those who play in a scene never rest: the game puts them somewhere far away before it begins, and waits for something that happens
+// to them there in the first one or two seconds. While they rested, the scene after the crash of the Nautiloid never began (log 318).
+// A check in ecl::TimelineDummyAnimationThrottleSystem, which goes through all of them in every frame, notes who they are.
+// That system does nothing while the game loads. So nobody rests then either, or the scene would begin a second or two late.
 //
 // Cloth: a check at the start of the game's function for one piece. It is left the same way. A piece whose figure rests too gets
 // its turn after the figure has moved, or it would hang where the figure was before. The game evens out the time step it gives the
@@ -36,9 +38,14 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
-enum { HEADER = 64, STEPS = 4, SETS = 1024, WAYS = 8, OLD = 120, CLOSE = 11 };
+enum { HEADER = 64, STEPS = 4, SETS = 1024, WAYS = 8, OLD = 120, CLOSE = 11, CAST = 256, FRESH = 30 };
 static const uint64_t MOVE = 0x1424a1140;  // (rdi: the system, rsi: the world, rdx: the figure's parts)
 static const uint64_t CLOTH = 0x14247f910; // (rdi: a piece of cloth, rsi: its world, xmm0: how much time has passed)
+static const uint64_t SCENES = 0x142242ba0; // (rsi: the world); at ONE, x6 is what the flags of one who plays in a scene are in
+enum { BEGIN = 0x284, ONE = 0x3dc }; // from BEGIN on it is known that the game runs
+#define FIRST 0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14, [x4, #-16]! */, 0xa9bf3083 /* stp x3, x12, [x4, #-16]! */
+static const uint32_t scenes_there[4] = {FIRST}, begin_there[4] = {0x91072082 /* add x2, x4, #0x1c8 */, 0x9101808d /* add x13, x4, #0x60 */, 0x91054088 /* add x8, x4, #0x150 */, 0x9100c089 /* add x9, x4, #0x30 */};
+static const uint32_t one_there[4] = {0xf9400042 /* ldr x2, [x2] */, 0x394090cd /* ldrb w13, [x6, #36] */, 0x1100fc28 /* add w8, w1, #63 */, 0x6a01003f /* tst w1, w1 */};
 enum { TIME = 0x450, TIME_END = 0x478, LEAVE = 0x574 }; // in MOVE: where the time is added, and where it leaves
 static const uint32_t time_there[10] = {0xfd401420 /* ldr d0, [x1, #40] */, 0x1e22c031 /* fcvt d17, s1 */, 0x6e080622 /* mov v2.d[0], v17.d[0] */,
                                         0x1e602851 /* fadd d17, d2, d0 */, 0x6e080622, 0xfd002020 /* str d0, [x1, #64] */, 0xfd001422 /* str d2, [x1, #40] */,
@@ -49,9 +56,15 @@ static const uint32_t leave_there[8] = {0x9102e084 /* add x4, x4, #0xb8 */, 0xa8
 static const uint32_t cloth_start[7] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf3883 /* stp x3, x14, [x4, #-16]! */,
                                         0xd100e084 /* sub x4, x4, #0x38 */, 0xf94070f6 /* ldr x22, [x7, #224] */, 0xf10002df /* cmp x22, #0 */, 0xaa0603ee /* mov x14, x6 */};
 
-uint64_t bg3_rate_bones_go_on, bg3_rate_bones_leave, bg3_rate_cloth_go_on;
+uint64_t bg3_rate_bones_go_on, bg3_rate_bones_leave, bg3_rate_cloth_go_on, bg3_rate_scenes_go_on, bg3_rate_first_go_on, bg3_rate_begin_go_on;
+uint32_t bg3_rate_ran, bg3_rate_runs; // whether the game was running when that system was last there, and the time before
 uint32_t bg3_rate_bones_on, bg3_rate_cloth_on; // 0: off just now
-extern char bg3_rate_bones_hook[], bg3_rate_cloth_hook[];
+extern char bg3_rate_bones_hook[], bg3_rate_cloth_hook[], bg3_rate_scenes_hook[], bg3_rate_first_hook[], bg3_rate_begin_hook[];
+#ifdef __APPLE__
+#define STORE(r, s) "adrp x16, _" s "@PAGE\n str " r ", [x16, _" s "@PAGEOFF]\n"
+#else
+#define STORE(r, s) "adrp x16, " s "\n str " r ", [x16, :lo12:" s "]\n"
+#endif
 #define ADD_TIME "ldr d0, [x1, #40]\n fcvt d17, s1\n mov v2.d[0], v17.d[0]\n fadd d17, d2, d0\n mov v2.d[0], v17.d[0]\n" \
                  "str d0, [x1, #64]\n str d2, [x1, #40]\n str s1, [x1, #48]\n ldr s0, [x7, #348]\n"
 __asm__(".text\n"
@@ -70,6 +83,24 @@ __asm__(".text\n"
         "1: " ADD_TIME "str s0, [x1, #52]\n"
         LOAD("x16", "bg3_rate_bones_go_on") "br x16\n"
         "2: " LOAD("x16", "bg3_rate_bones_leave") "br x16\n"
+
+        ".p2align 4\n.globl " SYM("bg3_rate_first_hook") "\n" SYM("bg3_rate_first_hook") ":\n"
+        LOAD("w17", "bg3_rate_ran") STORE("w17", "bg3_rate_runs") STORE("wzr", "bg3_rate_ran")
+        "stp x29, x30, [sp, #-16]!\n stp x15, x5, [x4, #-16]!\n stp x13, x14, [x4, #-16]!\n stp x3, x12, [x4, #-16]!\n"
+        LOAD("x16", "bg3_rate_first_go_on") "br x16\n"
+
+        ".p2align 4\n.globl " SYM("bg3_rate_begin_hook") "\n" SYM("bg3_rate_begin_hook") ":\n"
+        "mov w17, #1\n" STORE("w17", "bg3_rate_ran")
+        "add x2, x4, #0x1c8\n add x13, x4, #0x60\n add x8, x4, #0x150\n add x9, x4, #0x30\n"
+        LOAD("x16", "bg3_rate_begin_go_on") "br x16\n"
+
+        ".p2align 4\n.globl " SYM("bg3_rate_scenes_hook") "\n" SYM("bg3_rate_scenes_hook") ":\n"
+        KEEP
+        "mov x0, x6\n"
+        "bl " SYM("bg3_rate_plays") "\n"
+        BRING_BACK
+        LOAD("x16", "bg3_rate_scenes_go_on")
+        "ldr x2, [x2]\n ldrb w13, [x6, #36]\n add w8, w1, #63\n tst w1, w1\n br x16\n"
 
         ".p2align 4\n.globl " SYM("bg3_rate_cloth_hook") "\n" SYM("bg3_rate_cloth_hook") ":\n"
         LOAD("w17", "bg3_rate_cloth_on") "cbz w17, 1f\n"
@@ -101,6 +132,10 @@ static Known g_known[SETS][WAYS];
 static uint32_t g_frame, g_moved[2], g_rested[2];
 static uint32_t g_nearest = 0x7f800000; // of the figures seen in this frame, squared; the bits of a float, which compare like the float
 
+// Who plays in a scene, by what their flags are in, and the frame it was last said in. Only one thread at a time writes.
+static struct { const void *of; uint32_t frame; } g_cast[CAST][WAYS];
+static uint32_t g_plays;
+
 static uint32_t mix(const void *p) { return (uint32_t)(((uint64_t)(uintptr_t)p >> 4) * 0x9e3779b97f4a7c15u >> 40); }
 static Known *known(const void *of, int make) {
     const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
@@ -115,6 +150,22 @@ static Known *known(const void *of, int make) {
         return &set[i];
     }
     return NULL; // no room: it moves in every frame
+}
+__attribute__((used)) void bg3_rate_plays(const void *flags) {
+    const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), set = mix(flags) % CAST;
+    int at = 0;
+    for (int i = 0; i < WAYS; i++) {
+        if (g_cast[set][i].of == flags) { at = i; break; }
+        if (now - g_cast[set][i].frame > now - g_cast[set][at].frame || !g_cast[set][i].of) at = i; // the one not named for longest
+    }
+    __atomic_store_n(&g_cast[set][at].frame, now, __ATOMIC_RELAXED), __atomic_store_n(&g_cast[set][at].of, flags, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&g_plays, 1, __ATOMIC_RELAXED);
+}
+static int plays(const void *flags) {
+    const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), set = mix(flags) % CAST;
+    for (int i = 0; i < WAYS; i++)
+        if (__atomic_load_n(&g_cast[set][i].of, __ATOMIC_ACQUIRE) == flags) return now - __atomic_load_n(&g_cast[set][i].frame, __ATOMIC_RELAXED) <= FRESH;
+    return 0;
 }
 // Every how many frames, for a distance from the camera (squared). Below 0: nobody knows where the camera is.
 static uint32_t every(const Plan *p, float apart, int seen) {
@@ -155,7 +206,7 @@ __attribute__((used)) uint64_t bg3_rate_bones(const Picture *p, uint64_t *x, flo
     memcpy(&other, (const uint8_t *)(uintptr_t)x[7] + 0x15c, 4);
     const int seen = ((const uint8_t *)(uintptr_t)x[13])[0x24] >> 1 & 1; // by any view since it last moved
     const float apart = bg3_people_apart(p->at);
-    const uint32_t n = every(&g_bones, apart, seen);
+    const uint32_t n = !__atomic_load_n(&bg3_rate_runs, __ATOMIC_RELAXED) || plays((const void *)(uintptr_t)x[13]) ? 1 : every(&g_bones, apart, seen);
     if (seen && apart >= 0) note_nearest(apart);
     Known *k = known(p, 1);
     if (k) {
@@ -241,18 +292,24 @@ int bg3_people_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     const int bones = plan("BG3_PEOPLE_RATE", &g_bones), cloth = plan("BG3_CLOTH_RATE", &g_cloth);
     if (!bones && !cloth) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
-    uint64_t move = code_size, piece = code_size;
+    uint64_t move = code_size, piece = code_size, scenes = code_size;
     for (uint32_t i = 0; i < fns; i++) {
         if (f[i].va == MOVE) move = f[i].off;
         if (f[i].va == CLOTH) piece = f[i].off;
+        if (f[i].va == SCENES) scenes = f[i].off;
     }
-    if (!bg3_people_watch || (bones && (move + LEAVE + sizeof leave_there > code_size || memcmp(code + move + TIME, time_there, sizeof time_there) || memcmp(code + move + LEAVE, leave_there, sizeof leave_there))) ||
+    if (!bg3_people_watch || (bones && (move + LEAVE + sizeof leave_there > code_size || memcmp(code + move + TIME, time_there, sizeof time_there) || memcmp(code + move + LEAVE, leave_there, sizeof leave_there) ||
+                                         scenes + ONE + sizeof one_there > code_size || memcmp(code + scenes + ONE, one_there, sizeof one_there) ||
+                                         memcmp(code + scenes, scenes_there, sizeof scenes_there) || memcmp(code + scenes + BEGIN, begin_there, sizeof begin_there))) ||
         (cloth && (piece + sizeof cloth_start > code_size || memcmp(code + piece, cloth_start, sizeof cloth_start)))) {
         fprintf(stderr, "[rate] the game's code isn't what was expected; all figures move in every frame\n");
         return g_bones.n = g_cloth.n = 0;
     }
     if (bones) {
         bg3_rate_bones_go_on = runs_at + move + TIME_END, bg3_rate_bones_leave = runs_at + move + LEAVE, bg3_rate_bones_on = 1;
+        bg3_rate_first_go_on = runs_at + scenes + 16, jump(code + scenes, bg3_rate_first_hook);
+        bg3_rate_begin_go_on = runs_at + scenes + BEGIN + 16, jump(code + scenes + BEGIN, bg3_rate_begin_hook);
+        bg3_rate_scenes_go_on = runs_at + scenes + ONE + sizeof one_there, jump(code + scenes + ONE, bg3_rate_scenes_hook);
         jump(code + move + TIME, bg3_rate_bones_hook), tell("bones", &g_bones);
     }
     if (cloth) {
@@ -279,6 +336,7 @@ void bg3_people_rate_frame(void) {
     for (int i = 0; i < 2; i++) {
         const uint32_t moved = __atomic_exchange_n(&g_moved[i], 0, __ATOMIC_RELAXED), rested = __atomic_exchange_n(&g_rested[i], 0, __ATOMIC_RELAXED);
         if (on[i]) fprintf(stderr, "[rate] per frame: %.1f %s moved, %.1f rested\n", (double)moved / on[i], i ? "pieces of cloth" : "figures", (double)rested / on[i]);
+        if (!i && on[0]) fprintf(stderr, "[rate] per frame: %.1f who play in a scene, they never rest\n", (double)__atomic_exchange_n(&g_plays, 0, __ATOMIC_RELAXED) / 300);
         if (i) on[0] = on[1] = 0;
     }
     if (g_more > 0 && (bones || cloth)) fprintf(stderr, "[rate] the camera is far from everyone; all distances are %.1f m longer\n", (double)g_more);

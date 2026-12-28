@@ -20,7 +20,7 @@ const void *bg3_people_root(const uint64_t *of) { return (const void *)(uintptr_
 static uint64_t g_code, g_in[16], g_out[16];
 static double g_vin[32][2], g_vout[32][2];
 static OsCode g_place;
-enum { AT_MOVE = 0x40, AT_CLOTH = 0x1000, SIZE = 0x4000 };
+enum { AT_MOVE = 0x40, AT_CLOTH = 0x1000, AT_SCENES = 0x2000, SIZE = 0x4000 };
 
 static void call(void) { // g_code with g_in and g_vin
     const uint64_t all[5] = {(uint64_t)(uintptr_t)g_in, (uint64_t)(uintptr_t)g_out, (uint64_t)(uintptr_t)g_vin, (uint64_t)(uintptr_t)g_vout, g_code};
@@ -102,9 +102,30 @@ static void next(void) {
     g_ticks++, bg3_people_rate_frame();
 }
 
+// The game goes through those who play in a scene, and comes to this one.
+static void named(Figure *f) {
+    static const uint64_t under = 0x4321, *const holder = &under;
+    numbers(), g_in[6] = (uint64_t)(uintptr_t)f->flags, g_in[2] = (uint64_t)(uintptr_t)&holder, g_in[1] = 7;
+    g_code = (uint64_t)(uintptr_t)g_place.exec + AT_SCENES + ONE, call();
+    for (int i = 0; i < 16; i++) assert(g_out[i] == (i == 2 ? (uint64_t)(uintptr_t)holder : i == 13 ? f->flags[0x24] : i == 8 ? 7 + 63 : g_in[i]));
+    assert(!memcmp(g_vin, g_vout, sizeof g_vin));
+}
+// That system's first instructions, and those once it knows that the game runs.
+static void system_runs(int running) {
+    static uint64_t stack[0x100];
+    const uint64_t sp = (uint64_t)(uintptr_t)(stack + 0x80);
+    numbers(), g_in[4] = sp, g_code = (uint64_t)(uintptr_t)g_place.exec + AT_SCENES, call();
+    for (int i = 0; i < 16; i++) assert(g_out[i] == (i == 4 ? sp - 48 : g_in[i]));
+    assert(stack[0x7e] == g_in[15] && stack[0x7f] == g_in[5] && stack[0x7c] == g_in[13] && stack[0x7d] == g_in[14] && stack[0x7a] == g_in[3] && stack[0x7b] == g_in[12]);
+    if (!running) return;
+    numbers(), g_in[4] = sp, g_code = (uint64_t)(uintptr_t)g_place.exec + AT_SCENES + BEGIN, call();
+    for (int i = 0; i < 16; i++) assert(g_out[i] == (i == 2 ? sp + 0x1c8 : i == 13 ? sp + 0x60 : i == 8 ? sp + 0x150 : i == 9 ? sp + 0x30 : g_in[i]));
+    assert(!memcmp(g_vin, g_vout, sizeof g_vin));
+}
+
 int main(void) {
-    static uint8_t meta[HEADER + 3 * sizeof(Fn)];
-    const Fn f[3] = {{0x140001000, 0, 0}, {CLOTH, AT_CLOTH, 0}, {MOVE, AT_MOVE, 0}};
+    static uint8_t meta[HEADER + 4 * sizeof(Fn)];
+    const Fn f[4] = {{0x140001000, 0, 0}, {CLOTH, AT_CLOTH, 0}, {MOVE, AT_MOVE, 0}, {SCENES, AT_SCENES, 0}};
     memcpy(meta + HEADER, f, sizeof f);
     assert(!os_code_alloc(&g_place, SIZE));
     uint8_t *const code = g_place.rw;
@@ -113,19 +134,23 @@ int main(void) {
     for (int i = 0; i < SIZE; i += 4) memcpy(code + i, &none, 4);
     memcpy(code + AT_MOVE + TIME, time_there, sizeof time_there), memcpy(code + AT_MOVE + TIME_END, &ret, 4);
     memcpy(code + AT_MOVE + LEAVE, leave_there, sizeof leave_there), memcpy(code + AT_CLOTH, cloth_start, sizeof cloth_start);
+    memcpy(code + AT_SCENES + ONE, one_there, sizeof one_there), memcpy(code + AT_SCENES + ONE + 16, &ret, 4);
+    memcpy(code + AT_SCENES, scenes_there, 16), memcpy(code + AT_SCENES + BEGIN, begin_there, 16), memcpy(code + AT_SCENES + BEGIN + 16, &ret, 4);
+    const uint32_t down[] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, ret};
+    memcpy(code + AT_SCENES + 16, down, sizeof down);
 #define LEAVES (memcpy(code + AT_MOVE + LEAVE + 24, &none, 4)) /* nobody has put x29 and x30 on the stack here */
     static uint8_t before[SIZE];
     memcpy(before, code, SIZE);
-#define SET(bones, cloth) (setenv("BG3_PEOPLE_RATE", bones, 1), setenv("BG3_CLOTH_RATE", cloth, 1), bg3_people_rate_code(meta, 3, code, SIZE, runs))
-    assert(!bg3_people_rate_code(meta, 3, code, SIZE, runs) && !SET("0", "")); // nobody asked for it
+#define SET(bones, cloth) (setenv("BG3_PEOPLE_RATE", bones, 1), setenv("BG3_CLOTH_RATE", cloth, 1), bg3_people_rate_code(meta, 4, code, SIZE, runs))
+    assert(!bg3_people_rate_code(meta, 4, code, SIZE, runs) && !SET("0", "")); // nobody asked for it
     static const char *const wrong[] = {"x", "20", "20:", "20:0", "20:61", "-5:3", "20:3,", "20:3,10:5", "20:3;30:5", "1:1,2:2,3:3,4:4,5:5", "nan:3"};
     for (size_t i = 0; i < sizeof wrong / sizeof *wrong; i++) assert(!SET(wrong[i], "0") && !SET("0", wrong[i]));
-    const uint32_t needs[] = {AT_MOVE + TIME, AT_MOVE + TIME_END - 4, AT_MOVE + LEAVE, AT_MOVE + LEAVE + 28, AT_CLOTH, AT_CLOTH + 24};
-    for (int i = 0; i < 6; i++) { // something else is there
+    const uint32_t needs[] = {AT_MOVE + TIME, AT_MOVE + TIME_END - 4, AT_MOVE + LEAVE, AT_MOVE + LEAVE + 28, AT_CLOTH, AT_CLOTH + 24, AT_SCENES + ONE, AT_SCENES + ONE + 12, AT_SCENES + 12, AT_SCENES + BEGIN};
+    for (int i = 0; i < 10; i++) { // something else is there
         memset(code + needs[i], 0, 4), assert(!SET("1", "1") && !g_bones.n && !g_cloth.n);
         memcpy(code + needs[i], before + needs[i], 4), assert(!memcmp(before, code, SIZE));
     }
-    assert(!bg3_people_rate_code(meta, 2, code, SIZE, runs) && !bg3_people_rate_code(meta, 3, code, AT_CLOTH, runs)); // a function is missing
+    assert(!bg3_people_rate_code(meta, 3, code, SIZE, runs) && !bg3_people_rate_code(meta, 2, code, SIZE, runs) && !bg3_people_rate_code(meta, 4, code, AT_CLOTH, runs)); // a function is missing
     bg3_people_watch = 0, assert(!SET("1", "1")), bg3_people_watch = 1; // nobody looks for the cameras
     assert(!memcmp(before, code, SIZE));
     assert(SET("1", "10:4") && g_bones.n == 2 && g_bones.of[0].far == 20 && g_bones.of[0].every == 3 && g_bones.of[1].far == 30 && g_bones.of[1].every == 10);
@@ -135,6 +160,7 @@ int main(void) {
                              0xa8c1148f /* ldp x15, x5, [x4], #16 */, 0xf8408490 /* ldr x16, [x4], #8 */, 0xa8c17bfd /* ldp x29, x30, [sp], #16 */, ret};
     memcpy(code + AT_CLOTH + 16, hung, sizeof hung);
     assert(!os_code_seal(&g_place));
+    system_runs(1), assert(!bg3_rate_runs), system_runs(1), assert(bg3_rate_runs); // known from the second frame on
 
     static Figure far[200];
     static Moves m[200];
@@ -176,6 +202,16 @@ int main(void) {
     next(), assert(g_more == 15); // nobody is seen: it stays as it was
     a->flags[0x24] = 0x3e, assert(moves(a, b, 0.25f, 1)), next(), assert(g_more == 1); // and this one is 12 m away
     g_someone = 25, next(), assert(!g_more);
+    // While the game loads nobody rests.
+    a->at[0] = 500, a->flags[0x24] = 0x3c, system_runs(0), system_runs(0), assert(TIMES((void)0) == 60), system_runs(1), system_runs(1), assert(TIMES((void)0) <= 7);
+    // Who plays in a scene never rests, for as long as the game names them.
+    a->at[0] = 500, a->flags[0x24] = 0x3c;
+    assert(TIMES((void)0) <= 7 && TIMES(named(a)) == 60 && TIMES(named(&far[1])) <= 30 + 7 && TIMES((void)0) <= 7);
+    static Figure cast[600];
+    for (int i = 0; i < 600; i++) named(&cast[i]);
+    int known_now = 0;
+    for (int i = 0; i < 600; i++) known_now += plays(cast[i].flags);
+    assert(known_now > 590), next(), a->flags[0x24] = 0x3e;
     a->at[0] = 31, g_no_camera = 1, assert(TIMES((void)0) == 60), g_no_camera = 0;
     // Its time passes differently from now on: the game is told so, but not of a gap.
     a->at[0] = 5, b->kind = 2, b->gap = 0, assert(moves(a, b, 0.25f, 1) && b->gap == 2), b->gap = 0, next();
