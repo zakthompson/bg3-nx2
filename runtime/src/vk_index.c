@@ -773,17 +773,46 @@ static int check_shadow(Indices *x, uint32_t serial, uint8_t *in) {
     pthread_mutex_unlock(&g_lock);
     return here && !same;
 }
+// How often one that is in use is read again. None has changed in more than 200 logs of the console since log 44, and each time costs a look at all its vertices.
+static const uint64_t AGAIN_NS = 500000000;
+// What one look at all of them finds to do: the AT_ONCE heaviest of a kind. A look costs more than what is known from the file, so each is good for several.
+enum { AT_ONCE = 8 };
+typedef struct { Indices *x; uint32_t serial; uint64_t weight; } Next;
+typedef struct { Next at[AT_ONCE]; int n; } Few;
+static void keep(Few *f, Indices *x, uint64_t weight) { // heaviest first
+    int i = f->n < AT_ONCE ? f->n++ : AT_ONCE - 1;
+    if (i == AT_ONCE - 1 && f->at[i].x && f->at[i].weight >= weight) return;
+    for (; i && f->at[i - 1].weight < weight; i--) f->at[i] = f->at[i - 1];
+    f->at[i] = (Next){x, x->serial, weight};
+}
+static void check_order(Indices *x, uint32_t serial, uint8_t *in, uint32_t *changed) {
+    uint64_t hash;
+    Job j;
+    if (!job_of(x, serial, &j) || !read_game(&j, in, &hash)) {
+        leave(x, serial, &x->state);
+        return;
+    }
+    pthread_mutex_lock(&g_lock);
+    if (x->serial == serial) {
+        *changed += hash != x->hash;
+        __atomic_store_n(&x->state, hash == x->hash ? READY : LEAVE, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
 static void worker(void *unused) {
     (void)unused;
     os_thread_name("model order");
     uint8_t *in = malloc(BLOCK / 2), *out = malloc(BLOCK / 2);
     uint32_t changed = 0, sweep = 0;
     uint64_t busy = 0, told = 0, last_done = 0, last_check = 0;
+    enum { LOOK, ORDER, SHADOW, CHECK, AGAIN, KINDS };
+    uint64_t part[KINDS] = {0}; // of busy
     while (in && out) {
-        // The next one to do: new ones by how much they are drawn, then those whose copies are waiting, then a look at old ones.
-        Indices *best = NULL, *again = NULL, *shadow = NULL, *made = NULL;
+        // What to do next: new ones by how much they are drawn, those whose copies are waiting, the same for shadows, or a look at an old one.
+        Few few[AGAIN] = {0}; // by kind; LOOK: orders to be checked
+        Indices *again = NULL;
         const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
-        uint32_t serial = 0, again_serial = 0, ready = 0, waiting = 0, left = 0, shadow_serial = 0, made_serial = 0, shadows = 0;
+        uint32_t again_serial = 0, ready = 0, waiting = 0, left = 0, shadows = 0;
         uint64_t before = 0, after = 0, bytes = 0, shadow_before = 0, shadow_after = 0, now = os_monotonic_ns();
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < BUCKETS; i++) {
@@ -792,11 +821,11 @@ static void worker(void *unused) {
                 const uint32_t first = __atomic_load_n(&x->first_frame, __ATOMIC_ACQUIRE);
                 if (x->state == NEW && first && frame > first + 4) {
                     waiting++;
-                    if (!best || best->state == SORTED || x->drawn > best->drawn) best = x, serial = x->serial;
+                    keep(&few[ORDER], x, x->drawn);
                 }
                 if (x->state == SORTED) {
                     waiting++;
-                    if (!best && frame > x->sorted_frame + 30) best = x, serial = x->serial;
+                    if (frame > x->sorted_frame + 30) keep(&few[LOOK], x, 0);
                 }
                 if (x->state == READY) ready++, before += x->before, after += x->after, bytes += (uint64_t)x->count * x->bytes;
                 if ((x->state == READY || x->shadow.state == READY) && x->serial > sweep && (!again || x->serial < again_serial)) again = x, again_serial = x->serial;
@@ -804,48 +833,52 @@ static void worker(void *unused) {
                 const struct Shadow *h = &x->shadow;
                 if (h->state == WANTED && x->state != NEW) {
                     waiting++;
-                    if (!shadow || h->drawn * x->count > shadow->shadow.drawn * shadow->count) shadow = x, shadow_serial = x->serial;
+                    keep(&few[SHADOW], x, h->drawn * x->count);
                 }
                 if (h->state == SORTED) {
                     waiting++;
-                    if (!made && frame > h->sorted_frame + 30) made = x, made_serial = x->serial;
+                    if (frame > h->sorted_frame + 30) keep(&few[CHECK], x, 0);
                 }
                 if (h->state == READY) shadows++, shadow_before += h->before, shadow_after += h->after, bytes += (uint64_t)h->count * x->bytes;
             }
         }
         pthread_mutex_unlock(&g_lock);
+        const uint64_t looked = os_monotonic_ns();
+        busy += looked - now, part[LOOK] += looked - now;
         const uint64_t done = (uint64_t)ready << 40 | (uint64_t)shadows << 20 | left;
         if (done != last_done && now - told > 5000000000ull) {
             fprintf(stderr, "[index] %u models in a better order (%u left as they are, %u waiting, %u changed): %.2f million vertices instead of %.2f to draw each once; %u for shadows, %.2f instead of %.2f; %llu KiB, %llu ms of work; %u of %u were known\n",
                     ready, left, waiting, changed, (double)after / 1e6, (double)before / 1e6, shadows, (double)shadow_after / 1e6, (double)shadow_before / 1e6, (unsigned long long)bytes >> 10, (unsigned long long)(busy / 1000000), bg3_order_cache_known, bg3_order_cache_asked);
+            fprintf(stderr, "[index] of the work: looking for the next %llu ms, orders %llu, for shadows %llu, checked before use %llu, looked at again %llu\n", (unsigned long long)(part[LOOK] / 1000000),
+                    (unsigned long long)(part[ORDER] / 1000000), (unsigned long long)(part[SHADOW] / 1000000), (unsigned long long)(part[CHECK] / 1000000), (unsigned long long)(part[AGAIN] / 1000000));
             told = now, last_done = done;
         }
-        if (best && best->state == NEW) sort_one(best, serial, in, out);
-        else if (!best && shadow) shadow_one(shadow, shadow_serial, in, out);
-        else if (!best && made) changed += (uint32_t)check_shadow(made, made_serial, in);
-        else if (best || (again && now - last_check > 50000000)) {
-            Indices *x = best ? best : again;
-            if (!best) serial = again_serial, sweep = again_serial, last_check = now;
-            uint64_t hash;
-            Job j;
-            if (!best && x->shadow.state == READY) changed += (uint32_t)check_shadow(x, serial, in);
-            if (!best && x->state != READY) {} // only has a shadow model
-            else if (!job_of(x, serial, &j) || !read_game(&j, in, &hash)) leave(x, serial, &x->state);
-            else {
-                pthread_mutex_lock(&g_lock);
-                if (x->serial == serial) {
-                    changed += hash != x->hash;
-                    __atomic_store_n(&x->state, hash == x->hash ? READY : LEAVE, __ATOMIC_RELEASE);
-                }
-                pthread_mutex_unlock(&g_lock);
+        static const int order[] = {ORDER, LOOK, SHADOW, CHECK}; // a model's order comes before its shadow
+        int did = 0;
+        for (int o = 0; o < 4; o++) {
+            for (int i = 0; i < few[order[o]].n; i++) {
+                Indices *x = few[order[o]].at[i].x;
+                const uint32_t serial = few[order[o]].at[i].serial;
+                const uint64_t from = os_monotonic_ns();
+                if (order[o] == ORDER) sort_one(x, serial, in, out);
+                else if (order[o] == LOOK) check_order(x, serial, in, &changed);
+                else if (order[o] == SHADOW) shadow_one(x, serial, in, out);
+                else changed += (uint32_t)check_shadow(x, serial, in);
+                const uint64_t took = os_monotonic_ns() - from;
+                busy += took, part[order[o] == LOOK ? CHECK : order[o]] += took, did++;
+                os_sleep_ns(took + 200000); // half of the time is for the game
             }
+        }
+        if (!did && again && now - last_check > AGAIN_NS) {
+            sweep = again_serial, last_check = now;
+            if (again->shadow.state == READY) changed += (uint32_t)check_shadow(again, again_serial, in);
+            if (again->state == READY) check_order(again, again_serial, in, &changed); // else it only has a shadow model
+            const uint64_t took = os_monotonic_ns() - looked;
+            busy += took, part[AGAIN] += took;
         } else if (!again) sweep = 0;
         tell_stats();
-        if (!best && !shadow && !made) bg3_order_cache_flush();
-        // Half of the time is for the game.
-        const uint64_t took = os_monotonic_ns() - now;
-        busy += took;
-        os_sleep_ns(best || shadow || made ? took + 1000000 : 50000000);
+        if (!did) bg3_order_cache_flush();
+        os_sleep_ns(did ? looked - now + 1000000 : 100000000);
     }
     free(in), free(out);
 }

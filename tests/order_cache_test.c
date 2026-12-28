@@ -66,6 +66,17 @@ int main(void) {
     put(1);
     again();
     assert(check(1));
+    // As many as all places of the game together need, and no more than half of the table.
+    enum { MANY = 40000 };
+    for (uint32_t i = 0; i < MANY; i++) bg3_order_cache_put((OrderKey){i * 7919ull + (1ull << 40), i}, &i, sizeof i, i + 1, i);
+    again();
+    int known = 0;
+    for (uint32_t i = 0; i < MANY; i++) {
+        uint32_t v = 0;
+        if (bg3_order_cache_get((OrderKey){i * 7919ull + (1ull << 40), i}, &v, sizeof v, &n, &b, &a) != ORDER_CACHE_FOUND) continue;
+        assert(v == i && n == sizeof i && b == i + 1 && a == i), known++;
+    }
+    assert(known == SLOTS / 2 - 1 && known > 30000 && check(1)); // the one put above is there, too
     unlink(name);
     puts("ok");
 }

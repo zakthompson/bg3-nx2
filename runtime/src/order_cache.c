@@ -1,5 +1,6 @@
 // A file of records, each a head and its data, only ever added to. At the start the heads are read into a table. A record that was
-// cut short, or that is damaged, ends the file there: what follows is written over it.
+// cut short, or that is damaged, ends the file there: what follows is written over it. Half of the table is used at most, 32,768 records: with
+// 8,192 the file was full after a few places, and the last battle worked out 2,100 of its 3,000 models anew each time (log 294).
 #include "order_cache.h"
 #include <fcntl.h>
 #include <stdio.h>
@@ -7,7 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { MAGIC = 0x3152444f, VERSION = 1, SLOTS = 1 << 14, MOST_BYTES = 512 << 20 }; // "ODR1"
+enum { MAGIC = 0x3152444f, VERSION = 1, SLOTS = 1 << 16, MOST_BYTES = 512 << 20 }; // "ODR1"
 typedef struct { uint32_t magic, version; uint64_t a, b; uint32_t size, before, after, check; } Head;
 typedef struct { uint64_t a, b; uint32_t at, size, before, after, check; } Entry; // `at`: of the data; 0: empty
 static Entry *g_slot;
