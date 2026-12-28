@@ -31,8 +31,8 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     // While saves are on their way, the player decides: the newest might be the one still missing
     auto waiting = std::make_shared<bool>(false);
     start->registerClickAction([play, cloud, waiting](View *) {
-        if (!bg3_steam_busy(cloud)) { play(); return true; }
-        auto *ask = new Dialog("Your saves are still being synced with the Steam cloud.");
+        if (!bg3_steam_busy(cloud) && !*waiting) { play(); return true; }
+        auto *ask = new Dialog(bg3_steam_busy(cloud) ? "Your saves are still being synced with the Steam cloud." : "Some saves aren't synced yet. It is tried again by itself.");
         ask->addButton("Play now", play);
         ask->addButton("Play when done", [play, cloud, waiting] {
             if (!bg3_steam_busy(cloud) && !bg3_steam_missing(cloud)) return play();
@@ -49,13 +49,6 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     bg3_steam_first_page(cloud, [steam, start, cloud, waiting, play] {
         steam->setDetailText(bg3_steam_status(cloud));
         if (*waiting && !bg3_steam_busy(cloud) && !bg3_steam_missing(cloud)) return play();
-        if (*waiting && !bg3_steam_busy(cloud)) {
-            *waiting = false;
-            auto *ask = new Dialog("Not all saves could be synced: " + bg3_steam_status(cloud) + ".");
-            ask->addButton("Play anyway", play);
-            ask->addButton("Keep trying", [waiting] { *waiting = true; });
-            ask->open();
-        }
         start->setDetailText(*waiting ? "Starts when the saves are synced" : "Baldur's Gate 3");
     });
     steam->registerClickAction([cloud](View *) {

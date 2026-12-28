@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
     if (!brls::Application::init()) return 1;
     brls::Application::createWindow("bg3-nx2 launcher");
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-    const auto steam = bg3_steam_start({settings + ".steam", settings + ".saves/Public", settings + ".saves/copies", settings + ".saves/sync.txt"});
+    const auto steam = bg3_steam_start({settings + ".steam", settings + ".saves/Public", settings + ".saves/copies", settings + ".saves/sync.txt", settings + ".log"});
     brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, steam, [] {
         printf("play\n");
         brls::Application::quit();

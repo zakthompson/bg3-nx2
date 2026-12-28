@@ -106,6 +106,18 @@ class Steam : public std::enable_shared_from_this<Steam> {
         now.status = status, now.text = text, now.busy = busy, now.code = code;
         show();
     }
+    // A few lines for when something goes wrong; never a token. Small, and begins anew when it isn't
+    void note(const std::string &text) {
+        if (files.log.empty()) return;
+        FILE *f = fopen(files.log.c_str(), "a");
+        if (f && ftell(f) > 100000) f = freopen(files.log.c_str(), "w", f);
+        if (!f) return;
+        const time_t t = time(nullptr);
+        char when[32] = "";
+        if (const tm *l = localtime(&t)) strftime(when, sizeof when, "%F %T", l);
+        fprintf(f, "%s %s\n", when, text.c_str());
+        fclose(f);
+    }
     void drop() { steam_close(line), line = nullptr; }
     bool connect(std::string *why) {
         char error[200] = "";
@@ -140,6 +152,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
         if (result != 1) {
             const bool refused = result != -1;
             if (ok) why = steam_error(line);
+            note("no connection: " + why);
             drop();
             now.missing = true;
             say(refused ? "Sign in again" : "Offline", refused ? why + ". Sign out and in again if this stays." : "Not connected: " + why + "\nThe game can be played all the same. It is tried again by itself.", false);
@@ -152,7 +165,8 @@ class Steam : public std::enable_shared_from_this<Steam> {
         now.missing = !ok;
         std::string t = "Signed in as " + who + ".\n" + (ok ? "" : std::string(d.why) + "\n");
         t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " already the same.";
-        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. It is tried again by itself.";
+        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. It is tried again by itself." + (*steam_error(line) ? "\n(" + std::string(steam_error(line)) + ")" : "");
+        note("sync: " + std::to_string(d.fetched) + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " the same, " + std::to_string(d.ask) + " on both sides, " + std::to_string(d.failed) + " failed, " + std::to_string(d.later) + " not reached; " + d.why + " " + steam_error(line));
         if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud. Nothing was done with them; choosing isn't built yet.";
         say(!ok ? "Not everything synced" : d.ask ? count(d.ask, "save", "saves") + " changed on both sides" : "Up to date", t, false);
         return ok;

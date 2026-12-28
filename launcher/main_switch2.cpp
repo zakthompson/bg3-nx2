@@ -26,7 +26,7 @@ int main() {
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-        const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED});
+        const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, [&play] {
             play = true;
             brls::Application::quit();

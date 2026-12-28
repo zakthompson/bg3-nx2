@@ -9,6 +9,7 @@ struct SteamFiles {
     std::string saves;  // the game's PlayerProfiles/Public
     std::string copies; // saves that a sync has replaced
     std::string synced; // what both sides had after the last sync
+    std::string log;
 };
 class Steam; // everything here is for the interface's thread
 std::shared_ptr<Steam> bg3_steam_start(const SteamFiles &files); // begins to sync if somebody is signed in
