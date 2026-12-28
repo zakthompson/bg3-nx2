@@ -67,6 +67,9 @@ static void forget(uint64_t h) {
     for (uint32_t k = slot(h), n = 0; n < SLOTS && g_slim[k]; k = (k + 1) % SLOTS, n++)
         if (g_slim[k] == h) {
             __atomic_store_n(&g_slim[k], GONE, __ATOMIC_RELEASE), g_images--;
+            // Nothing follows: then this place and those before it that are gone can be empty again. Otherwise the table fills up with them over the hours, and every other image is looked for in all of it.
+            if (!g_slim[(k + 1) % SLOTS])
+                for (; g_slim[k] == GONE; k = (k + SLOTS - 1) % SLOTS) __atomic_store_n(&g_slim[k], 0, __ATOMIC_RELEASE);
             break;
         }
     pthread_mutex_unlock(&g_lock);
@@ -142,7 +145,8 @@ static VkResult VKAPI_CALL slim_view(VkDevice dev, const VkImageViewCreateInfo *
     const int k = find(in->image);
     if (k < 0) return g_view(dev, in, a, out);
     g_what[k].views++;
-    if (in->subresourceRange.baseMipLevel || (in->subresourceRange.levelCount != VK_REMAINING_MIP_LEVELS && in->subresourceRange.levelCount != g_what[k].levels))
+    static uint32_t told;
+    if ((in->subresourceRange.baseMipLevel || (in->subresourceRange.levelCount != VK_REMAINING_MIP_LEVELS && in->subresourceRange.levelCount != g_what[k].levels)) && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 10)
         fprintf(stderr, "[slim] a view of %ux%u, format %u, %u levels: from %u on %u\n", g_what[k].w, g_what[k].h, g_what[k].format, g_what[k].levels, in->subresourceRange.baseMipLevel, in->subresourceRange.levelCount);
     VkImageViewCreateInfo v = *in;
     if (!range(&v.subresourceRange)) v.subresourceRange.levelCount = 1; // a view of the finest level alone: the next one instead
@@ -236,8 +240,8 @@ static void VKAPI_CALL slim_set(VkCommandBuffer cb, VkEvent e, const VkDependenc
     free(p);
 }
 static void VKAPI_CALL slim_wait(VkCommandBuffer cb, uint32_t n, const VkEvent *e, const VkDependencyInfo *in) {
-    VkDependencyInfo *d = malloc((n ? n : 1) * sizeof *d);
-    VkImageMemoryBarrier2 **p = malloc((n ? n : 1) * sizeof *p);
+    VkDependencyInfo *d = calloc(n ? n : 1, sizeof *d);
+    VkImageMemoryBarrier2 **p = calloc(n ? n : 1, sizeof *p);
     if (!d || !p) abort();
     for (uint32_t i = 0; i < n; i++) d[i] = in[i], p[i] = change(&d[i]);
     g_wait(cb, n, e, d);
