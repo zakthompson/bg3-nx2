@@ -35,7 +35,7 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
         auto *ask = new Dialog("Your saves are still being synced with the Steam cloud.");
         ask->addButton("Play now", play);
         ask->addButton("Play when done", [play, cloud, waiting] {
-            if (!bg3_steam_busy(cloud)) return play();
+            if (!bg3_steam_busy(cloud) && !bg3_steam_missing(cloud)) return play();
             *waiting = true;
         });
         ask->open();
@@ -48,7 +48,14 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     steam->setDetailText(bg3_steam_status(cloud));
     bg3_steam_first_page(cloud, [steam, start, cloud, waiting, play] {
         steam->setDetailText(bg3_steam_status(cloud));
-        if (*waiting && !bg3_steam_busy(cloud)) return play();
+        if (*waiting && !bg3_steam_busy(cloud) && !bg3_steam_missing(cloud)) return play();
+        if (*waiting && !bg3_steam_busy(cloud)) {
+            *waiting = false;
+            auto *ask = new Dialog("Not all saves could be synced: " + bg3_steam_status(cloud) + ".");
+            ask->addButton("Play anyway", play);
+            ask->addButton("Keep trying", [waiting] { *waiting = true; });
+            ask->open();
+        }
         start->setDetailText(*waiting ? "Starts when the saves are synced" : "Baldur's Gate 3");
     });
     steam->registerClickAction([cloud](View *) {

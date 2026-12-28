@@ -49,6 +49,7 @@ static uint64_t number_read(const uint8_t *p, int size) {
     return v;
 }
 void pb_u64(Bytes *b, uint32_t field, uint64_t v) { varint(b, (uint64_t)field << 3), varint(b, v); }
+void pb_fixed32(Bytes *b, uint32_t field, uint32_t v) { varint(b, (uint64_t)field << 3 | 5), number(b, v, 4); }
 void pb_fixed64(Bytes *b, uint32_t field, uint64_t v) { varint(b, (uint64_t)field << 3 | 1), number(b, v, 8); }
 void pb_bytes(Bytes *b, uint32_t field, const void *p, size_t n) { varint(b, (uint64_t)field << 3 | 2), varint(b, n), bytes_add(b, p, n); }
 void pb_str(Bytes *b, uint32_t field, const char *s) { pb_bytes(b, field, s, strlen(s)); }

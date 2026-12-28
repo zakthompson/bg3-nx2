@@ -15,5 +15,6 @@ std::shared_ptr<Steam> bg3_steam_start(const SteamFiles &files); // begins to sy
 void bg3_steam_end(const std::shared_ptr<Steam> &steam);         // stops and waits for it, some seconds at most
 std::string bg3_steam_status(const std::shared_ptr<Steam> &steam); // a few words for the first page
 bool bg3_steam_busy(const std::shared_ptr<Steam> &steam);
-void bg3_steam_first_page(const std::shared_ptr<Steam> &steam, std::function<void()> changed); // called whenever one of the two above changes
+bool bg3_steam_missing(const std::shared_ptr<Steam> &steam); // the last sync didn't get everything through
+void bg3_steam_first_page(const std::shared_ptr<Steam> &steam, std::function<void()> changed); // called whenever one of the three above changes
 brls::View *bg3_steam_page(const std::shared_ptr<Steam> &steam);

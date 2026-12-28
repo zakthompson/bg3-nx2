@@ -11,6 +11,7 @@ void bytes_drop(Bytes *b, size_t n); // the first n away
 void bytes_free(Bytes *b);           // also overwrites them: tokens pass through here
 
 void pb_u64(Bytes *b, uint32_t field, uint64_t v);
+void pb_fixed32(Bytes *b, uint32_t field, uint32_t v);
 void pb_fixed64(Bytes *b, uint32_t field, uint64_t v);
 void pb_bytes(Bytes *b, uint32_t field, const void *p, size_t n);
 void pb_str(Bytes *b, uint32_t field, const char *s);

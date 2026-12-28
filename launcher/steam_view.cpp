@@ -52,7 +52,7 @@ class QrCode : public Box {
 std::string count(int n, const char *one, const char *many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 struct Shown { // what the worker has to say; the interface's thread gets whole copies of it
     std::string status, text, code; // for the first page; for the page behind it; for the QR code
-    bool busy = false, known = false; // known: somebody is signed in
+    bool busy = false, known = false, missing = false; // known: somebody is signed in; missing: the last sync didn't get everything through
 };
 bool flag(const bool *b) { return __atomic_load_n(b, __ATOMIC_ACQUIRE); }
 void set(bool *b, bool v) { __atomic_store_n(b, v, __ATOMIC_RELEASE); }
@@ -121,7 +121,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
         const std::string where = std::to_string(at) + " of " + std::to_string(of), what = stage == SYNC_SENDING ? "Sending " : "Fetching ";
         self->say(what + where, what + where + (stage == SYNC_SENDING ? "\n" : ", the newest first\n") + save, true);
     }
-    // One sync. false: there was no connection, so it is worth trying again
+    // One sync. false: the connection was missing or broke, so it is worth trying again
     bool sync_once() {
         SteamKey key;
         std::string why;
@@ -139,6 +139,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
             const bool refused = result != -1;
             if (ok) why = steam_error(line);
             drop();
+            now.missing = true;
             say(refused ? "Sign in again" : "Offline", refused ? why + ". Sign out and in again if this stays." : "Not connected: " + why + "\nThe game can be played all the same. It is tried again by itself.", false);
             return refused;
         }
@@ -146,12 +147,13 @@ class Steam : public std::enable_shared_from_this<Steam> {
         SyncDone d;
         ok = sync_run(line, &place, 0, &stop, told, this, &d);
         if (steam_stopped(&stop)) return true;
+        now.missing = !ok;
         std::string t = "Signed in as " + who + ".\n" + (ok ? "" : std::string(d.why) + "\n");
         t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " already the same.";
-        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing.";
+        if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. It is tried again by itself.";
         if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud. Nothing was done with them; choosing isn't built yet.";
         say(!ok ? "Not everything synced" : d.ask ? count(d.ask, "save", "saves") + " changed on both sides" : "Up to date", t, false);
-        return true;
+        return ok;
     }
     void sign_in() {
         std::string why;
@@ -261,6 +263,7 @@ std::shared_ptr<Steam> bg3_steam_start(const SteamFiles &files) {
 void bg3_steam_end(const std::shared_ptr<Steam> &s) { s->end(); }
 std::string bg3_steam_status(const std::shared_ptr<Steam> &s) { return s->shown.status; }
 bool bg3_steam_busy(const std::shared_ptr<Steam> &s) { return s->shown.busy; }
+bool bg3_steam_missing(const std::shared_ptr<Steam> &s) { return s->shown.missing; }
 void bg3_steam_first_page(const std::shared_ptr<Steam> &s, std::function<void()> changed) { s->changed = std::move(changed); }
 View *bg3_steam_page(const std::shared_ptr<Steam> &s) {
     auto *frame = new AppletFrame(new SteamBox(s));

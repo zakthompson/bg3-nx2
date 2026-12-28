@@ -191,7 +191,13 @@ int steam_call(SteamLine *s, const char *method, const Bytes *ask, Bytes *answer
 #define PROTOCOL 65581
 int steam_logon(SteamLine *s, const char *account, uint64_t steamid, const char *token) {
     if (s->gone) return -1;
-    Bytes ask = {0}, answer = {0};
+    Bytes ask = {0}, answer = {0}, address = {0};
+    // Steam tells the sessions of an account apart by this number (by its name an address in the home network, disguised). A new session
+    // with the same number ends the older one: another of the player's computers must not be thrown out by us
+    uint32_t own;
+    randomGet(&own, sizeof own);
+    pb_fixed32(&address, 1, own), pb_u64(&ask, 2, own), pb_bytes(&ask, 11, address.p, address.len);
+    ask.failed |= address.failed, bytes_free(&address);
     pb_u64(&ask, 1, PROTOCOL), pb_str(&ask, 6, "english"), pb_u64(&ask, 8, 1), pb_str(&ask, 50, account), pb_u64(&ask, 102, 1), pb_str(&ask, 108, token);
     s->steamid = steamid, s->want = STEAM_LOGON_REPLY, s->have = false, s->answer = &answer;
     int result = ask.failed ? -1 : send_packet(s, STEAM_LOGON, STEAM_NO_JOB, NULL, &ask) ? wait_for(s, 30) : -1;
