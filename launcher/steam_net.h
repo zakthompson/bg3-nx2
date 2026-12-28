@@ -2,7 +2,11 @@
 #pragma once
 #include "steam_wire.h"
 typedef struct SteamLine SteamLine;
-SteamLine *steam_open(char *error, size_t cap); // NULL: error says why
+// NULL: error says why. As soon as *stop is true, everything here returns within about half a second (NULL: never).
+// Another thread sets it, with steam_stop: C and this console's C++ have no atomic type in common
+static inline void steam_stop(bool *stop) { __atomic_store_n(stop, true, __ATOMIC_RELEASE); }
+static inline bool steam_stopped(const bool *stop) { return stop && __atomic_load_n(stop, __ATOMIC_ACQUIRE); }
+SteamLine *steam_open(const bool *stop, char *error, size_t cap);
 void steam_close(SteamLine *s);
 const char *steam_error(const SteamLine *s);     // what went wrong last, for the player; never holds a token
 // Calls a method and waits for its answer. Returns Steam's result (1: fine) or -1 if the line failed. `answer` starts empty.

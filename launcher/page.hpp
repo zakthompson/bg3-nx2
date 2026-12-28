@@ -3,4 +3,5 @@
 #include <borealis.hpp>
 #include <functional>
 #include <string>
-brls::View *bg3_launcher_page(const std::string &settings, std::function<void()> play);
+// key: the file with the sign-in to Steam
+brls::View *bg3_launcher_page(const std::string &settings, const std::string &key, std::function<void()> play);

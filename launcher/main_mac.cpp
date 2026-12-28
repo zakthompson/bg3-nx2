@@ -1,16 +1,19 @@
-// The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. "Play" only says so and ends.
+// The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. The sign-in to Steam goes beside it, into <settings.txt>.steam. "Play" only says so and ends.
 // BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, u, d ...>: presses these, one every half second.
 #include "page.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 
+#include <curl/curl.h>
+
 int main(int argc, char **argv) {
     const std::string settings = std::filesystem::absolute(argc > 1 ? argv[1] : "settings.txt"); // borealis goes to another folder
+    curl_global_init(CURL_GLOBAL_DEFAULT);
     if (!brls::Application::init()) return 1;
     brls::Application::createWindow("bg3-nx2 launcher");
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, [] {
+    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, settings + ".steam", [] {
         printf("play\n");
         brls::Application::quit();
     })));

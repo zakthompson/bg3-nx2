@@ -8,6 +8,11 @@
 #include <string.h>
 #include <time.h>
 #include <zlib.h>
+#ifdef __SWITCH__
+void randomGet(void *to, size_t n); // of libnx; its header has names that clash with ours
+#else
+#define randomGet arc4random_buf
+#endif
 
 #define MOST (32u << 20) // no message is larger
 struct SteamLine {
@@ -18,6 +23,7 @@ struct SteamLine {
     int beat; // seconds between two signs of life, 0: not signed in
     time_t last_beat;
     bool gone;
+    const bool *stop;
     char error[200];
     // What is being waited for: the answer to call `job`, or one kind of packet
     uint32_t want;
@@ -70,7 +76,9 @@ static bool receive(SteamLine *s, int ms) {
 }
 static bool send_frame(SteamLine *s, int op, const void *p, size_t n) {
     Bytes b = {0};
-    ws_frame(&b, op, arc4random(), p, n);
+    uint32_t mask;
+    randomGet(&mask, sizeof mask);
+    ws_frame(&b, op, mask, p, n);
     bool ok = send_all(s, &b);
     bytes_free(&b);
     return ok;
@@ -153,6 +161,7 @@ static bool read_frames(SteamLine *s) {
     return ok;
 }
 static bool beat(SteamLine *s) {
+    if (steam_stopped(s->stop)) return fail(s, "stopped");
     if (!s->beat || now() - s->last_beat < s->beat) return true;
     s->last_beat = now();
     return send_packet(s, STEAM_HEARTBEAT, STEAM_NO_JOB, NULL, NULL);
@@ -199,7 +208,8 @@ static size_t keep(char *p, size_t one, size_t n, void *to) {
     bytes_add(b, p, one * n);
     return b->failed ? 0 : one * n;
 }
-static CURL *begin(const char *url) {
+static int progress(void *stop, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { (void)a, (void)b, (void)c, (void)d; return steam_stopped(stop); }
+static CURL *begin(const char *url, const bool *stop) {
     CURL *c = curl_easy_init();
     if (!c) return NULL;
     curl_easy_setopt(c, CURLOPT_URL, url);
@@ -207,12 +217,17 @@ static CURL *begin(const char *url) {
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L);
+    if (stop) {
+        curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progress);
+        curl_easy_setopt(c, CURLOPT_XFERINFODATA, (void *)(uintptr_t)stop);
+    }
     return c;
 }
 // The names of up to `most` servers that speak WebSocket. A small answer of a known form: "endpoint":"<name:port>" ... "type":"websockets"
-static int servers(char names[][128], int most, char *error, size_t cap) {
+static int servers(char names[][128], int most, const bool *stop, char *error, size_t cap) {
     Bytes b = {0};
-    CURL *c = begin("https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&maxcount=20&cmtype=websockets&format=json");
+    CURL *c = begin("https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&maxcount=20&cmtype=websockets&format=json", stop);
     CURLcode r = CURLE_FAILED_INIT;
     int n = 0;
     if (c) {
@@ -242,14 +257,14 @@ static int servers(char names[][128], int most, char *error, size_t cap) {
 static bool greet(SteamLine *s, const char *name) {
     char url[160];
     snprintf(url, sizeof url, "https://%s", name);
-    if (!(s->curl = begin(url))) return fail(s, "out of memory");
+    if (!(s->curl = begin(url, s->stop))) return fail(s, "out of memory");
     curl_easy_setopt(s->curl, CURLOPT_CONNECT_ONLY, 1L);
     curl_easy_setopt(s->curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     CURLcode c = curl_easy_perform(s->curl);
     if (c) return fail(s, "Steam can't be reached: %s", curl_easy_strerror(c));
     uint8_t key[16];
     char text[25], ask[400];
-    arc4random_buf(key, sizeof key);
+    randomGet(key, sizeof key);
     static const char sign[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     for (int i = 0, o = 0; i < 16; i += 3) {
         const uint32_t v = (uint32_t)key[i] << 16 | (i < 15 ? (uint32_t)key[i + 1] << 8 | key[i + 2] : 0);
@@ -259,7 +274,7 @@ static bool greet(SteamLine *s, const char *name) {
     const int n = snprintf(ask, sizeof ask, "GET /cmsocket/ HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", name, text);
     if (!send_all(s, &(Bytes){.p = (uint8_t *)ask, .len = (size_t)n})) return false;
     for (const time_t end = now() + 15;;) {
-        if (!receive(s, 500)) return false;
+        if (!beat(s) || !receive(s, 500)) return false;
         for (size_t i = 0; i + 4 <= s->in.len; i++)
             if (!memcmp(s->in.p + i, "\r\n\r\n", 4)) {
                 if (s->in.len < 12 || memcmp(s->in.p, "HTTP/1.1 101", 12)) return fail(s, "a Steam server refused the connection");
@@ -273,12 +288,13 @@ static bool greet(SteamLine *s, const char *name) {
         if (s->in.len > 16384 || now() > end) return fail(s, "a Steam server doesn't answer");
     }
 }
-SteamLine *steam_open(char *error, size_t cap) {
+SteamLine *steam_open(const bool *stop, char *error, size_t cap) {
     char names[4][128];
-    const int n = servers(names, 4, error, cap);
+    const int n = servers(names, 4, stop, error, cap);
     for (int i = 0; i < n; i++) { // the next one if one is being serviced
         SteamLine *s = calloc(1, sizeof *s);
         if (!s) break;
+        s->stop = stop;
         if (greet(s, names[i])) return s;
         snprintf(error, cap, "%s", s->error);
         steam_close(s);

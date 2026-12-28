@@ -4,7 +4,7 @@
 #include <string.h>
 int main(void) {
     char error[200] = "";
-    SteamLine *s = steam_open(error, sizeof error);
+    SteamLine *s = steam_open(NULL, error, sizeof error);
     if (!s) { printf("%s\n", error); return 1; }
     printf("connected\n");
     Bytes device = {0}, ask = {0}, answer = {0};

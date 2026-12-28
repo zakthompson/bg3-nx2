@@ -1,10 +1,12 @@
 // The launcher on the console, a program of its own for now: "Play" has the homebrew loader start the game after it.
 #include "page.hpp"
 #include <cstdio>
+#include <curl/curl.h>
 #include <switch.h>
 
 #define GAME "sdmc:/switch/bg3-nx2/bg3-nx2.nro"
 #define SETTINGS "sdmc:/bg3-nx2/settings.txt"
+#define STEAM_KEY "sdmc:/bg3-nx2/steam.txt"
 
 int main() {
     // What borealis asks: files, fonts, language, theme, battery, network and the buttons' events
@@ -15,16 +17,20 @@ int main() {
     psmInitialize();
     nifmInitialize(NifmServiceType_User);
     hidsysInitialize();
+    socketInitializeDefault();
+    curl_global_init(CURL_GLOBAL_DEFAULT);
     bool play = false;
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
-        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, [&play] {
+        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, STEAM_KEY, [&play] {
             play = true;
             brls::Application::quit();
         })));
         while (brls::Application::mainLoop()) {}
     }
+    curl_global_cleanup();
+    socketExit();
     hidsysExit();
     nifmExit();
     psmExit();
