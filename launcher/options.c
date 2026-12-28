@@ -5,14 +5,14 @@
 #include <string.h>
 #include <unistd.h>
 
-// What each costs is still to be measured (docs/roadmap.md); until then it says so in words only.
+// What each costs was measured on a walk through Act 3 (README.md, "What the options cost").
 const Option bg3_options[] = {
     {"Render resolution", {{"Dynamic", NULL, "360p to 480p, by the load"},
                            {"360p", "BG3_RENDER_SIZE=2:28", "Softer picture"},
-                           {"480p", "BG3_RENDER_SIZE=0:28", "Sharper, less even in busy places"},
-                           {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, least even"}}},
-    {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, slower outdoors"}}},
-    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in cities and large battles"}}},
+                           {"480p", "BG3_RENDER_SIZE=0:28", "Sharper, a little less even in cities"},
+                           {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, about 27 frames in cities instead of 30"}}},
+    {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
+    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},
 };

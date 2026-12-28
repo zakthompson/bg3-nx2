@@ -32,3 +32,20 @@ It needs two libraries beside each other in `~/.local/share/bg3-nx2/deps` (or `B
 |---|---|---|---|
 | `borealis` | https://github.com/zakthompson/borealis | `6bd27895d190bf9ae1f34b9fc9da367c195f4edf` | Apache 2.0 |
 | `sdl3-brls` | https://github.com/XITRIX/SDL | `cca2894a6791954a1bbe5a5b502c6b6322535c58` | zlib |
+
+## What the options cost
+
+Measured on 2026-12-28 on the console at handheld clocks: the same walk through the Lower City in Act 3, seconds 270 to 383, held at 30 frames, one run each and two with the defaults (logs 384 to 390). A picture is late if it stands longer than 39 ms.
+
+| Choice | Late pictures | Frames per second |
+|---|---|---|
+| Everything at its default | 1.1 and 2.1% | 29.9 and 29.7 |
+| 360p | 2.4% | 29.7 |
+| 480p | 3.5% | 29.6 |
+| 600p | 23.7% | 27.0 |
+| Sun shadows: far | 6.5% | 29.1 |
+| Distant characters: always move | 1.8% | 29.8 |
+
+- 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.
+- 360p is no better than "Dynamic" here: what is late then isn't late because of the resolution.
+- That distant characters always move can't be told from the defaults on this walk. In the end battle it can: 0.9% late with fewer updates, 2.6 to 3.5 without (`docs/console-queue.md`).
