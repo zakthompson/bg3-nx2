@@ -13,6 +13,7 @@ One page before the game: play, and a few options for those who prefer a better 
 - `steam_sync.c`: the rules, without a connection (`tests/steam_sync_test.c`): compares the card, the cloud and what both had after the last sync. Deletes nothing on either side, keeps a copy of what it replaces, leaves alone what has changed on both sides.
 - `steam_run.c`: a sync with these rules: sends first, then fetches. A save counts as sent only when a new list from Steam shows it with its checksum (`tests/steam_run_test.c`, against a made-up Steam). Tried with a real account: new saves, replacing one, and that nothing else changed.
 - `steam_view.cpp`: the worker that does this by itself when the launcher starts, and again every 30 s while there is no connection.
+- Every session needs a number of its own at the sign-in: without one, a second sign-in ended the first session of the same account (tried with two side by side). Not tried yet: beside Steam itself on a PC.
 - The previews of saves aren't in the cloud, so the game shows a black field for a fetched one.
   Of two confirmations by phone, through a separate tool, the first failed for a reason that isn't known. Steam replaces a code after 20 to 25 s when asked about it; one that isn't asked about could still be confirmed within the minute.
 - Not there yet: fetching and sending saves.
