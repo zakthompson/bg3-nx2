@@ -8,6 +8,18 @@ static const CloudFile *in_cloud(const CloudList *l, const char *name) {
 }
 static bool as_seen(const CloudFile *a, const CloudFile *b) { return a && b ? !memcmp(a->sha, b->sha, 20) : !a && !b; }
 
+static SyncClash clash_of(const SyncStep *t) {
+    SyncClash c = {.here_size = t->here->size, .here_time = t->here->time, .there_size = t->there->size, .there_time = t->there->time};
+    strcpy(c.name, t->name), memcpy(c.here, t->here->sha, 20), memcpy(c.there, t->there->sha, 20);
+    return c;
+}
+static void choose(const SyncPlace *at, SyncStep *t) {
+    for (int i = 0; i < at->choices; i++) {
+        const SyncClash *c = &at->choice[i].of;
+        if (!strcmp(c->name, t->name) && !memcmp(c->here, t->here->sha, 20) && !memcmp(c->there, t->there->sha, 20)) t->what = at->choice[i].send ? SYNC_SEND : SYNC_FETCH, t->chosen = true;
+    }
+}
+
 typedef enum { SENT, CHANGED, FAILED } Sent;
 // Sends one save if the cloud still is as it was when the plan was made, and looks whether it has arrived
 static Sent send_one(SteamLine *s, const SyncPlace *at, const SyncStep *t) {
@@ -17,6 +29,11 @@ static Sent send_one(SteamLine *s, const SyncPlace *at, const SyncStep *t) {
     const bool still = as_seen(in_cloud(&l, t->name), t->there);
     cloud_list_free(&l);
     if (!still) return CHANGED;
+    if (t->chosen) { // the cloud's version is given up, so it is kept here
+        const bool kept = cloud_get(s, BG3_APP, t->there, &b) && sync_keep(at->copies, t->name, t->there->sha, &b);
+        bytes_free(&b);
+        if (!kept) return FAILED;
+    }
     const bool ok = sync_load(at->root, t->here, &b) && cloud_put(s, BG3_APP, at->client, t->name, t->here->time ? t->here->time : (uint64_t)time(NULL), &b);
     bytes_free(&b);
     if (!ok || !cloud_list(s, BG3_APP, &l)) return FAILED;
@@ -38,9 +55,10 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
     else if (!sync_plan(&here, &there, &then, &p)) d->why = "Out of memory.";
     bool ok = !*d->why, dirty = false;
     for (size_t i = 0; ok && i < p.n; i++) {
-        const SyncStep *t = &p.s[i];
+        SyncStep *t = &p.s[i];
+        if (t->what == SYNC_ASK && !at->only_send) choose(at, t);
         if (t->what == SYNC_SAME) d->same++, dirty = true, ok = sync_add(&then, t->name, t->here->sha, t->here->size, t->here->time);
-        else if (t->what == SYNC_ASK) d->ask++;
+        else if (t->what == SYNC_ASK) { if (d->clashes < SYNC_CLASHES) d->clash[d->clashes++] = clash_of(t); d->ask++; }
         else if (t->what == SYNC_LEAVE) d->leave++;
         else if (t->what == SYNC_SEND && !at->send) d->send++;
     }

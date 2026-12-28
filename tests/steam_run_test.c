@@ -8,7 +8,7 @@ static int bad;
 #define CHECK(x) do { if (!(x)) printf("steam_run_test: line %d: %s\n", __LINE__, #x), bad++; } while (0)
 #define S "_SAVE_Public/Savegames/Story/"
 typedef struct { char name[400]; Bytes b; bool deleted; } Stored;
-static Stored cloud[20];
+static Stored cloud[40];
 static size_t stored;
 static struct { char name[400]; uint8_t sha[20]; uint8_t *b; size_t size, got; bool open; } up; // the upload that is going on
 static int batches, ended_ok, ended_bad, deletes, calls, blocks_of = 5; // blocks_of: bytes in one block
@@ -93,10 +93,16 @@ static bool here(const char *rel, const char *text) {
     char p[300], t[100] = ""; snprintf(p, sizeof p, "%s/Savegames/Story/%s", root, rel);
     FILE *f = fopen(p, "r"); if (!f) return !text; const size_t n = fread(t, 1, sizeof t - 1, f); fclose(f); return text && n == strlen(text) && !strcmp(t, text);
 }
+static bool kept(const char *save, const char *text) { // is this version among the copies?
+    uint8_t sum[20]; char p[400], t[100] = ""; sha1(text, strlen(text), sum);
+    snprintf(p, sizeof p, "%s/%s %02x%02x%02x%02x/%s.lsv", copies, save, sum[0], sum[1], sum[2], sum[3], save);
+    FILE *f = fopen(p, "r"); if (!f) return false; const size_t n = fread(t, 1, sizeof t - 1, f); fclose(f); return n == strlen(text) && !strcmp(t, text);
+}
 static bool there(const char *name, const char *text) { const Stored *t = find(name); return t ? text && t->b.len == strlen(text) && !memcmp(t->b.p, text, t->b.len) : !text; }
 static void told(void *u, SyncStage g, const char *n, int at, int of) { (void)n; CHECK(g == SYNC_COMPARING || (at >= 1 && at <= of)); if (g == SYNC_FETCHING) CHECK(!*(int *)u || of); }
 static SyncDone d;
-static bool run(bool send, int most) { int u = 0; return sync_run(NULL, &(SyncPlace){root, copies, state, send, 5, false}, most, &stop, told, &u, &d); }
+static SyncChoice choice[2]; static int choices;
+static bool run(bool send, int most) { int u = 0; return sync_run(NULL, &(SyncPlace){root, copies, state, send, 5, false, choice, choices}, most, &stop, told, &u, &d); }
 int main(void) {
     if (!mkdtemp(top)) return 1;
     snprintf(root, sizeof root, "%s/Public", top), snprintf(copies, sizeof copies, "%s/copies", top), snprintf(state, sizeof state, "%s/sync.txt", top);
@@ -134,7 +140,7 @@ int main(void) {
     CHECK(run(true, 1) && d.sent == 1 && d.later == 2); CHECK(run(true, 0) && d.sent == 1 && d.fetched == 1 && !d.later);
     // from within the game: sends, and leaves alone what is new in the cloud
     put("g/g.lsv", "LSPK g"), store(S "h/h.lsv", "LSPK h", 6);
-    CHECK(sync_run(NULL, &(SyncPlace){root, copies, state, true, 5, true}, 0, &stop, told, &(int){0}, &d) && d.sent == 1 && !d.fetched && !d.later && here("h/h.lsv", NULL) && there(S "g/g.lsv", "LSPK g"));
+    CHECK(sync_run(NULL, &(SyncPlace){root, copies, state, true, 5, true, choice, choices}, 0, &stop, told, &(int){0}, &d) && d.sent == 1 && !d.fetched && !d.later && here("h/h.lsv", NULL) && there(S "g/g.lsv", "LSPK g"));
     CHECK(run(true, 0) && d.fetched == 1 && here("h/h.lsv", "LSPK h"));
     // no room: nothing is begun, it isn't a failure, and it goes up once there is some
     uint64_t used = 0, count = 0;
@@ -156,6 +162,32 @@ int main(void) {
     room_files = 0;
     CHECK(run(true, 0) && !d.full && d.sent == 1 && there(S "big/big.lsv", "LSPK a long one") && there(S "w/w.lsv", "LSPK w"));
     room_files = 1000;
+    // changed on both sides, and the player chooses
+    put("a/a.lsv", "LSPK a here"), store(S "a/a.lsv", "LSPK a cloud", 12), put("b/b.lsv", "LSPK b here"), store(S "b/b.lsv", "LSPK b cloud", 12);
+    CHECK(run(true, 0) && d.ask == 2 && d.clashes == 2 && !d.sent && !d.fetched);
+    const int a = strcmp(d.clash[0].name, S "a/a.lsv") ? 1 : 0;
+    CHECK(!strcmp(d.clash[a].name, S "a/a.lsv") && !strcmp(d.clash[!a].name, S "b/b.lsv") && d.clash[a].here_size == 11 && d.clash[a].there_size == 12 && d.clash[a].here_time > 1000000 && d.clash[a].there_time >= 100 && d.clash[a].there_time < 200);
+    choice[0] = (SyncChoice){d.clash[a], true}, choices = 1; // one of them: ours goes up, the cloud's is kept
+    CHECK(sync_run(NULL, &(SyncPlace){root, copies, state, true, 5, true, choice, choices}, 0, &stop, told, &(int){0}, &d) && d.ask == 2 && !d.sent); // not while the game runs
+    CHECK(run(false, 0) && d.ask == 1 && d.send == 1 && there(S "a/a.lsv", "LSPK a cloud") && !kept("a", "LSPK a cloud"));
+    CHECK(run(true, 0) && d.sent == 1 && d.ask == 1 && !d.fetched && there(S "a/a.lsv", "LSPK a here") && here("a/a.lsv", "LSPK a here") && kept("a", "LSPK a cloud"));
+    CHECK(here("b/b.lsv", "LSPK b here") && there(S "b/b.lsv", "LSPK b cloud"));
+    choice[1] = (SyncChoice){d.clash[0], false}, choices = 2; // the other: the cloud's comes, ours is kept
+    put("b/b.lsv", "LSPK b later"); // but it has changed again since: the choice is void
+    CHECK(run(true, 0) && d.ask == 1 && !d.sent && !d.fetched && here("b/b.lsv", "LSPK b later") && d.clashes == 1);
+    choice[1].of = d.clash[0], store(S "b/b.lsv", "LSPK b other", 12);
+    CHECK(run(true, 0) && d.ask == 1 && !d.fetched && here("b/b.lsv", "LSPK b later"));
+    choice[1].of = d.clash[0];
+    CHECK(run(true, 0) && !d.ask && d.fetched == 1 && here("b/b.lsv", "LSPK b other") && kept("b", "LSPK b later") && there(S "b/b.lsv", "LSPK b other"));
+    CHECK(run(true, 0) && !d.ask && !d.sent && !d.fetched);
+    // the cloud's version can't be kept: then it isn't replaced
+    put("a/a.lsv", "LSPK a new"), store(S "a/a.lsv", "LSPK a newer", 12); CHECK(run(true, 0) && d.clashes == 1);
+    choice[0] = (SyncChoice){d.clash[0], true}; uint8_t sum[20]; sha1("LSPK a newer", 12, sum);
+    snprintf(t, sizeof t, "%s/a %02x%02x%02x%02x", copies, sum[0], sum[1], sum[2], sum[3]); FILE *w = fopen(t, "w"); if (w) fclose(w); // a file where the folder should be
+    CHECK(!run(true, 0) && d.failed == 1 && !d.sent && there(S "a/a.lsv", "LSPK a newer")); unlink(t);
+    CHECK(run(true, 0) && d.sent == 1 && there(S "a/a.lsv", "LSPK a new") && kept("a", "LSPK a newer"));
+    for (int i = 0; i < 9; i++) { char n[60]; snprintf(n, sizeof n, "m%d/m.lsv", i), put(n, "LSPK m here"); snprintf(n, sizeof n, S "m%d/m.lsv", i), store(n, "LSPK m cloud", 12); }
+    CHECK(run(true, 0) && d.ask == 9 && d.clashes == 8); // more than are asked about at once
     for (size_t i = 0; i < stored; i++) bytes_free(&cloud[i].b);
     free(up.b); snprintf(t, sizeof t, "rm -rf '%s'", top); if (system(t)) bad++;
     if (!bad) printf("steam_run_test: ok\n");

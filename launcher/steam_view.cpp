@@ -9,7 +9,9 @@ extern "C" {
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 using namespace brls;
 
@@ -52,8 +54,23 @@ class QrCode : public Box {
 std::string count(int n, const char *one, const char *many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 struct Shown { // what the worker has to say; the interface's thread gets whole copies of it
     std::string status, text, code; // for the first page; for the page behind it; for the QR code
+    std::vector<SyncClash> clashes; // saves for which the player has to choose
     bool busy = false, known = false, missing = false; // known: somebody is signed in; missing: the last sync didn't get everything through
 };
+// "Astarion-328126211158__QuickSave_10/QuickSave_10.lsv" is "QuickSave_10" of "Astarion"
+std::string save_name(const std::string &path) {
+    const size_t end = path.rfind('/'), from = end == std::string::npos ? end : path.rfind('/', end - 1);
+    const std::string folder = end == std::string::npos ? path : path.substr(from == std::string::npos ? 0 : from + 1, end - (from == std::string::npos ? 0 : from + 1));
+    const size_t two = folder.find("__"), dash = folder.rfind('-', two);
+    return two == std::string::npos || dash == std::string::npos ? folder : folder.substr(0, dash) + ", " + folder.substr(two + 2);
+}
+std::string version(uint64_t when, uint64_t size) {
+    const time_t t = (time_t)when;
+    char s[64] = "at an unknown time", mb[32];
+    if (const tm *l = when ? localtime(&t) : nullptr) strftime(s, sizeof s, "%e %B %Y, %H:%M", l);
+    snprintf(mb, sizeof mb, " (%.1f MB)", (double)size / 1e6);
+    return std::string(s) + mb;
+}
 bool flag(const bool *b) { return __atomic_load_n(b, __ATOMIC_ACQUIRE); }
 void set(bool *b, bool v) { __atomic_store_n(b, v, __ATOMIC_RELEASE); }
 }
@@ -78,6 +95,10 @@ class Steam : public std::enable_shared_from_this<Steam> {
     std::function<void()> changed, page_changed;
     bool awake = false;
     void sync() { shown.busy = true, set(&want_sync, true); }
+    void choose(const SyncClash &c, bool send) { // for the next sync. An old choice does no harm, as it is for two certain versions
+        const std::lock_guard<std::mutex> l(lock);
+        choices.push_back({c, send});
+    }
     void code(bool wanted) { // the QR code is only asked for while its page is open
         set(&want_code, wanted);
         if (!wanted && !shown.known) steam_stop(&stop);
@@ -87,6 +108,8 @@ class Steam : public std::enable_shared_from_this<Steam> {
   private:
     SteamFiles files;
     std::thread thread;
+    std::mutex lock;
+    std::vector<SyncChoice> choices; // under the lock
     bool quit = false, stop = false, want_sync = false, want_code = false, want_out = false; // __atomic, see steam_net.h
     // Only for the worker
     SteamLine *line = nullptr;
@@ -158,17 +181,20 @@ class Steam : public std::enable_shared_from_this<Steam> {
             say(refused ? "Sign in again" : "Offline", refused ? why + ". Sign out and in again if this stays." : "Not connected: " + why + "\nThe game can be played all the same. It is tried again by itself.", false);
             return refused;
         }
-        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client, false};
+        std::vector<SyncChoice> chosen;
+        { const std::lock_guard<std::mutex> l(lock); chosen = choices; }
+        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client, false, chosen.data(), (int)chosen.size()};
         SyncDone d;
         ok = sync_run(line, &place, 0, &stop, told, this, &d);
         if (steam_stopped(&stop)) return true;
         now.missing = !ok;
+        now.clashes.assign(d.clash, d.clash + d.clashes);
         std::string t = "Signed in as " + who + ".\n" + (ok ? "" : std::string(d.why) + "\n");
         t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " already the same.";
         if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. It is tried again by itself." + (*steam_error(line) ? "\n(" + std::string(steam_error(line)) + ")" : "");
         note("sync: " + std::to_string(d.fetched) + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " the same, " + std::to_string(d.ask) + " on both sides, " + std::to_string(d.failed) + " failed, " + std::to_string(d.later) + " not reached, " + std::to_string(d.full) + " without room; " + d.why + " " + steam_error(line));
         if (d.full) t += "\nThe Steam cloud is full for this game: " + count(d.full, "save stays", "saves stay") + " only on this console. Deleting old saves in the game on a PC makes room.";
-        if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud. Nothing was done with them; choosing isn't built yet.";
+        if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud." + (d.clashes ? " Press Y to choose which to keep." : "");
         say(!ok ? "Not everything synced" : d.ask ? count(d.ask, "save", "saves") + " changed on both sides" : d.full ? "Cloud full" : "Up to date", t, false);
         return ok;
     }
@@ -212,6 +238,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
             if (__atomic_exchange_n(&want_out, false, __ATOMIC_ACQ_REL)) {
                 drop();
                 const bool gone = steam_key_forget(files.key.c_str());
+                now.clashes.clear();
                 now.known = !gone, again = 0, set(&want_sync, false);
                 say("Sign in", gone ? "Signed out. The device can also be taken off the list in Steam's settings, under security." : "The sign-in couldn't be deleted from the card.", false);
                 rest(4); // to be read, before the next code takes its place
@@ -244,6 +271,10 @@ class SteamBox : public Box {
             if (steam->shown.known && !steam->shown.busy) steam->sync(), update();
             return true;
         });
+        registerAction("Choose", BUTTON_Y, [this](View *) {
+            if (steam->shown.known && !steam->shown.busy && !steam->shown.clashes.empty()) ask(steam, steam->shown.clashes, 0, false);
+            return true;
+        });
         registerAction("Sign out", BUTTON_X, [this](View *) {
             if (steam->shown.known) steam->sign_out();
             return true;
@@ -258,12 +289,29 @@ class SteamBox : public Box {
     }
 
   private:
+    // One question after the other; the sync comes after the last one
+    static void ask(const std::shared_ptr<Steam> &steam, const std::vector<SyncClash> &all, size_t at, bool chosen) {
+        if (at >= all.size()) {
+            if (chosen) steam->sync();
+            if (steam->page_changed) steam->page_changed();
+            return;
+        }
+        const SyncClash c = all[at];
+        auto *d = new Dialog(save_name(c.name) + "\nhas changed on both sides. Which one is to stay?\n\nThis console: " + version(c.here_time, c.here_size) + "\nSteam cloud: " + version(c.there_time, c.there_size) +
+                             "\n\nThe other one is kept as a copy on the card.");
+        d->addButton("This console's", [=] { steam->choose(c, true), ask(steam, all, at + 1, true); });
+        d->addButton("The cloud's", [=] { steam->choose(c, false), ask(steam, all, at + 1, true); });
+        d->addButton("Later", [=] { ask(steam, all, at + 1, chosen); });
+        d->setCancelable(false);
+        d->open();
+    }
     void update() {
         const Shown &n = steam->shown;
         text->setText(n.text.empty() ? "Connecting to Steam..." : n.text);
         qr->setCode(n.code);
         setActionAvailable(BUTTON_A, n.known && !n.busy);
         setActionAvailable(BUTTON_X, n.known);
+        setActionAvailable(BUTTON_Y, n.known && !n.busy && !n.clashes.empty());
         Application::getGlobalHintsUpdateEvent()->fire();
     }
     std::shared_ptr<Steam> steam;

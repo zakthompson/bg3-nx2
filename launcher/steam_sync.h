@@ -12,7 +12,7 @@ typedef enum {
     SYNC_ASK,   // changed on both sides: the player has to choose
     SYNC_LEAVE, // deleted on one side and unchanged on the other: stays as it is
 } SyncWhat;
-typedef struct { const char *name; const SyncFile *here; const CloudFile *there; SyncWhat what; } SyncStep; // points into the lists it was made from
+typedef struct { const char *name; const SyncFile *here; const CloudFile *there; SyncWhat what; bool chosen; } SyncStep; // points into the lists it was made from. chosen: by the player, instead of SYNC_ASK
 typedef struct { SyncStep *s; size_t n; } SyncPlan;
 
 bool sync_add(SyncList *l, const char *name, const uint8_t sha[20], uint64_t size, uint64_t time); // replaces one of the same name
@@ -27,6 +27,8 @@ bool sync_scan(const char *root, const SyncList *then, SyncList *out);
 // Writes a save beside its place first and only then puts it there. What was there goes to the folder `copies`.
 // `had`: what the scan found there (NULL: nothing). If something else is there by now, nothing is changed. `now` gets the new file
 bool sync_put(const char *root, const char *copies, const CloudFile *f, const Bytes *b, const SyncFile *had, SyncFile *now);
+// Keeps a version of a save in the folder `copies`, as sync_put does with what it replaces. true: it is there, whole
+bool sync_keep(const char *copies, const char *name, const uint8_t sha[20], const Bytes *b);
 // The contents of a save on the card, if they still are those of the scan and look like a save
 bool sync_load(const char *root, const SyncFile *f, Bytes *out);
 bool sync_read(const char *path, SyncList *out); // no file: true and an empty list. false: unreadable

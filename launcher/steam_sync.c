@@ -57,14 +57,14 @@ bool sync_plan(const SyncList *here, const CloudList *there, const SyncList *the
         const CloudFile *t = &there->files[i];
         if (t->deleted || !is_save(t->name)) continue;
         const SyncFile *h = sync_find(here, t->name);
-        out->s[out->n++] = (SyncStep){t->name, h, t, decide(h, t, sync_find(then, t->name))};
+        out->s[out->n++] = (SyncStep){t->name, h, t, decide(h, t, sync_find(then, t->name)), false};
     }
     const size_t both = out->n;
     for (size_t i = 0; i < here->n; i++) {
         const SyncFile *h = &here->f[i];
         bool known = false;
         for (size_t k = 0; k < both && !known; k++) known = out->s[k].here == h;
-        if (!known) out->s[out->n++] = (SyncStep){h->name, h, NULL, decide(h, NULL, sync_find(then, h->name))};
+        if (!known) out->s[out->n++] = (SyncStep){h->name, h, NULL, decide(h, NULL, sync_find(then, h->name)), false};
     }
     qsort(out->s, out->n, sizeof *out->s, newest);
     return true;
@@ -132,6 +132,29 @@ static bool folders(const char *path) { // all those above the file
     }
     return true;
 }
+// Where a version is kept: the save's own folder with the beginning of the checksum behind it
+static bool copy_path(char out[PATH], const char *copies, const char *path, const uint8_t sha[20]) {
+    const char *file = strrchr(path, '/') + 1, *folder = file - 1;
+    while (folder > path && folder[-1] != '/') folder--;
+    char tag[9];
+    for (int i = 0; i < 4; i++) snprintf(tag + 2 * i, 3, "%02x", sha[i]);
+    return snprintf(out, PATH, "%s/%.*s %s/%s", copies, (int)(file - 1 - folder), folder, tag, file) < PATH && folders(out);
+}
+bool sync_keep(const char *copies, const char *name, const uint8_t sha[20], const Bytes *b) {
+    char copy[PATH], part[PATH + 8];
+    uint8_t sum[20];
+    uint64_t size;
+    struct stat st;
+    if (!is_save(name) || b->failed || !copy_path(copy, copies, name, sha)) return false;
+    if (!stat(copy, &st)) return read_sum(copy, sum, &size) && !memcmp(sum, sha, 20);
+    snprintf(part, sizeof part, "%s.part", copy);
+    FILE *o = fopen(part, "wb");
+    if (!o) return false;
+    bool ok = !b->len || fwrite(b->p, 1, b->len, o) == b->len;
+    ok = !fclose(o) && ok && read_sum(part, sum, &size) && !memcmp(sum, sha, 20) && !rename(part, copy);
+    if (!ok) unlink(part);
+    return ok;
+}
 bool sync_put(const char *root, const char *copies, const CloudFile *f, const Bytes *b, const SyncFile *had, SyncFile *now) {
     char path[PATH], part[PATH + 8], copy[PATH];
     uint8_t sum[20];
@@ -149,12 +172,7 @@ bool sync_put(const char *root, const char *copies, const CloudFile *f, const By
     bool ok = !b->len || fwrite(b->p, 1, b->len, o) == b->len;
     ok = !fclose(o) && ok && read_sum(part, sum, &size) && !memcmp(sum, f->sha, 20); // read back: cards fail
     if (ok && there) {
-        const char *file = strrchr(path, '/') + 1;
-        const char *folder = file - 1;
-        while (folder > path && folder[-1] != '/') folder--;
-        char tag[9];
-        for (int i = 0; i < 4; i++) snprintf(tag + 2 * i, 3, "%02x", had->sha[i]);
-        ok = snprintf(copy, sizeof copy, "%s/%.*s %s/%s", copies, (int)(file - 1 - folder), folder, tag, file) < PATH && folders(copy);
+        ok = copy_path(copy, copies, path, had->sha);
         if (ok && !stat(copy, &st)) ok = read_sum(copy, sum, &size) && !memcmp(sum, had->sha, 20) && !unlink(path); // the same was kept once before
         else ok = ok && !rename(path, copy);
         if (ok && rename(part, path)) { ok = false; if (rename(copy, path)) return false; }

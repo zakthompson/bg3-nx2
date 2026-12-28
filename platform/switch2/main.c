@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
     setenv("BG3_QUICK_BOXES", "1", 0);                                    // 1.2 ms
     setenv("BG3_QUICK_LOADS", "1", 0);                                    // 1.1 ms (log 85 against 84)
     setenv("BG3_QUICK_CLOTH", "1", 0), setenv("BG3_UI_EMPTY", "1", 0);    // 0.8 and 0.6 ms (logs 83 and 84)
-    setenv("BG3_SAVE_PICTURE", "1", 0);                                   // see save_picture.c (log 377)
+    setenv("BG3_SAVE_PICTURE", "1", 0), setenv("BG3_SAVE_METHOD", "0", 0); // the preview of a save: save_picture.c, tweaks.c (log 377)
     // Three of the game's systems every third frame unless there is news for them: 0.9 ms walking (log 112).
     setenv("BG3_SLOW_SYSTEMS", "3", 0);
     setenv("BG3_CLOTH_BESIDE", "2", 0); // 0.8 ms walking (log 143)

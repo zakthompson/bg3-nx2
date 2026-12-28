@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
         char root[1000], copies[1000], state[1000];
         snprintf(root, sizeof root, "%s/Public", argv[2]), snprintf(copies, sizeof copies, "%s/copies", argv[2]), snprintf(state, sizeof state, "%s/sync.txt", argv[2]);
         SyncDone d;
-        const bool ok = sync_run(s, &(SyncPlace){root, copies, state, !strcmp(argv[4], "both"), client, false}, atoi(argv[3]), NULL, told, NULL, &d);
+        const bool ok = sync_run(s, &(SyncPlace){root, copies, state, !strcmp(argv[4], "both"), client, .only_send = false}, atoi(argv[3]), NULL, told, NULL, &d);
         printf("%s: %d fetched, %d sent, %d same, %d only here, %d changed on both sides, %d left, %d failed, %d not yet, %d without room\n", ok ? "done" : d.why, d.fetched, d.sent, d.same, d.send, d.ask, d.leave, d.failed, d.later, d.full);
         steam_close(s);
         return !ok;

@@ -4,6 +4,9 @@
 //
 //   BG3_SAVE_PICTURE=1  copies the picture into ordinary memory first, in one go, and lets the game pack the copy
 //
+// Before that the game renders the scene eight times in a row for this picture (0x36682f0, "mov eax, 8"), 35 ms each on the console. That
+// has to stay: with three the picture is nearly black, with two darker still (tried on the Mac).
+//
 // The hook sits at the beginning of 0x14321da80(where to, what kind of picture, pixels, their size, bytes per row, ...), which packs one
 // picture. The game's registers: rdx = x2, rcx = x1, rsi = x6, its stack = x4. The function takes its return address from the game's
 // stack itself, so that is left as it is; only x30 leads back here first.
