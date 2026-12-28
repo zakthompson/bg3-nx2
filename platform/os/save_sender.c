@@ -11,7 +11,7 @@
 #endif
 enum { QUIET = 5, AGAIN = 60, FIRST = 60 }; // seconds: after the last save; after a failure; after the start, for what was made without a connection
 
-static char g_key[256], g_root[512], g_copies[300], g_state[256];
+static char g_key[256], g_root[512], g_copies[300], g_gone[300], g_state[256];
 static uint64_t g_due;           // when to send, 0: nothing to send
 static int g_state_of_it;        // 0: not started, 1: waits, 2: sends
 static bool g_stop, g_finishing;
@@ -19,6 +19,11 @@ static uint64_t load(uint64_t *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE);
 static uint64_t in(int seconds) { return os_monotonic_ns() + (uint64_t)seconds * SENDER_SECOND; }
 
 void save_sender_written(void) { __atomic_store_n(&g_due, in(QUIET), __ATOMIC_RELEASE); }
+void save_sender_deleted(const char *path) {
+    if (strncmp(path, g_root, strlen(g_root)) || !sync_gone_add(g_gone, path)) return;
+    fprintf(stderr, "[cloud] the game has deleted %s\n", strrchr(path, '/') + 1);
+    save_sender_written(); // sent along with the save it had to make room for
+}
 static void told(void *user, SyncStage stage, const char *name, int at, int of) {
     (void)user;
     if (stage == SYNC_SENDING) fprintf(stderr, "[cloud] sending %d of %d: %s\n", at, of, name);
@@ -34,10 +39,10 @@ static bool send_all(void) {
     ok = line && steam_logon(line, key.account, key.steamid, key.token) == 1;
     steam_key_wipe(&key);
     if (line && !ok) snprintf(error, sizeof error, "%s", steam_error(line));
-    if (ok) ok = sync_run(line, &(SyncPlace){g_root, g_copies, g_state, true, client, .only_send = true}, 0, &g_stop, told, NULL, &d) && !d.later;
+    if (ok) ok = sync_run(line, &(SyncPlace){g_root, g_copies, g_state, true, client, .only_send = true, .gone = g_gone}, 0, &g_stop, told, NULL, &d) && !d.later;
     steam_close(line);
     os_network(0);
-    fprintf(stderr, "[cloud] %s after %.1f s: %d sent, %d failed, %d the same, %d changed on both sides, %d without room in the cloud %s%s\n", ok ? "done" : "not done", (double)(os_monotonic_ns() - begin) / 1e9, d.sent, d.failed, d.same, d.ask, d.full, error, d.why);
+    fprintf(stderr, "[cloud] %s after %.1f s: %d sent, %d deleted there, %d failed, %d the same, %d changed on both sides, %d without room in the cloud %s%s\n", ok ? "done" : "not done", (double)(os_monotonic_ns() - begin) / 1e9, d.sent, d.deleted, d.failed, d.same, d.ask, d.full, error, d.why);
     return ok;
 }
 static void sender(void *unused) {
@@ -57,7 +62,7 @@ static void sender(void *unused) {
 }
 void save_sender_start(const char *key, const char *user, const char *state) {
     if (!key || !*key || access(key, F_OK)) return;
-    snprintf(g_key, sizeof g_key, "%s", key), snprintf(g_state, sizeof g_state, "%s", state), snprintf(g_copies, sizeof g_copies, "%s.copies", state);
+    snprintf(g_key, sizeof g_key, "%s", key), snprintf(g_state, sizeof g_state, "%s", state), snprintf(g_copies, sizeof g_copies, "%s.copies", state), snprintf(g_gone, sizeof g_gone, "%s.gone", state);
     snprintf(g_root, sizeof g_root, "%s/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public", user);
     g_due = in(FIRST);
     if (!os_thread_start(sender, NULL, 256 << 10)) g_state_of_it = 1, fprintf(stderr, "[cloud] saves go to the Steam cloud\n");

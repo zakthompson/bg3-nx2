@@ -1,4 +1,4 @@
-// The saves in the Steam cloud. Only cloud_put changes anything there: it adds or replaces one file. Nothing in here deletes.
+// The saves in the Steam cloud. Only two change anything there: cloud_put adds or replaces one file, cloud_delete deletes one.
 #pragma once
 #include "steam_net.h"
 #define BG3_APP 1086940
@@ -18,3 +18,5 @@ bool cloud_open(const Bytes *came, const CloudFile *f, Bytes *out);
 // Sends one file, as a batch of its own, so that another computer never sees half of it. `client`: of the SteamKey. true: Steam has
 // taken it; whether it is there is for a new list to say
 bool cloud_put(SteamLine *s, uint32_t app, uint64_t client, const char *name, uint64_t time, const Bytes *b);
+// Deletes one file. When that is allowed is for the caller to know (steam_sync.h). true: Steam has said yes
+bool cloud_delete(SteamLine *s, uint32_t app, uint64_t client, const char *name);

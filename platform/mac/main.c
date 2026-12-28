@@ -107,7 +107,7 @@ static void crashed(int sig, siginfo_t *si, void *context) {
 }
 
 bool os_network(int on) { (void)on; return true; }
-extern void (*lx_save_written)(void), (*bg3_before_exit)(void);
+extern void (*lx_save_written)(void), (*lx_save_deleted)(const char *path), (*bg3_before_exit)(void);
 static void finish_saves(void) { save_sender_finish(40); }
 int main(int argc, char **argv) {
     if (argc < 4) {
@@ -152,7 +152,7 @@ int main(int argc, char **argv) {
     // BG3_CLOUD=<file with the sign-in>, BG3_CLOUD_STATE=<sync.txt>: saves go to the real Steam cloud, as on the console
     if (getenv("BG3_CLOUD") && getenv("BG3_CLOUD_STATE")) {
         save_sender_start(getenv("BG3_CLOUD"), user, getenv("BG3_CLOUD_STATE"));
-        lx_save_written = save_sender_written, bg3_before_exit = finish_saves;
+        lx_save_written = save_sender_written, lx_save_deleted = save_sender_deleted, bg3_before_exit = finish_saves;
     }
     return bg3_elf_run_main(game, user, n, args);
 }

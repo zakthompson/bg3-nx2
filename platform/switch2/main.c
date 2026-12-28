@@ -143,7 +143,7 @@ static void show_end(const char *log, const char *what) {
 void switch2_big_from(size_t least);
 // What a player gets who starts from the launcher (launcher/main_switch2.cpp): what all tests since log 158 have had from their entries in
 // starts.txt, the three scenes of the story among them. settings.txt comes first, so the launcher's options win.
-extern void (*lx_save_written)(void), (*bg3_before_exit)(void);
+extern void (*lx_save_written)(void), (*lx_save_deleted)(const char *path), (*bg3_before_exit)(void);
 static void finish_saves(void) { save_sender_finish(40); } // a save of 15 MB takes about 6 s
 static void player_defaults(void) {
     static const char *const own[][2] = {
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
     bg3_first_settings(user);
     if (getenv("BG3_CLOUD") && !(own && *own)) { // the launcher syncs the usual folder only
         save_sender_start(getenv("BG3_CLOUD"), user, ROOT "/sync.txt");
-        lx_save_written = save_sender_written, bg3_before_exit = finish_saves;
+        lx_save_written = save_sender_written, lx_save_deleted = save_sender_deleted, bg3_before_exit = finish_saves;
     }
     static char exe[] = ROOT "/game/bin/bg3";
     static char no_reporter[] = "--no-crash-reporter"; // a second process, which there can't be

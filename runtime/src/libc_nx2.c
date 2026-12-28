@@ -80,8 +80,16 @@ static int32_t s_xstat(SeCpu *c) { return stat_path(c, ARG(const char *, 1), ARG
 static int32_t s_fxstat(SeCpu *c) { return ret(c, lx_fstat((int)SYSV_ARG1(c), ARG(struct lx_stat *, 2))); }
 static int32_t s_mkdir(SeCpu *c) { return ret(c, mkdir(ARG(const char *, 0), (mode_t)SYSV_ARG1(c))); }
 static int32_t s_rmdir(SeCpu *c) { return ret(c, rmdir(ARG(const char *, 0))); }
-static int32_t s_unlink(SeCpu *c) { return ret(c, unlink(ARG(const char *, 0))); }
-static int32_t s_remove(SeCpu *c) { return ret(c, remove(ARG(const char *, 0))); }
+void (*lx_save_deleted)(const char *path);
+static int32_t deleted(SeCpu *c, int r) {
+    const char *path = ARG(const char *, 0);
+    const int e = errno;
+    if (!r && lx_save_deleted && strlen(path) > 4 && !strcmp(path + strlen(path) - 4, ".lsv")) lx_save_deleted(path);
+    errno = e;
+    return ret(c, r);
+}
+static int32_t s_unlink(SeCpu *c) { return deleted(c, unlink(ARG(const char *, 0))); }
+static int32_t s_remove(SeCpu *c) { return deleted(c, remove(ARG(const char *, 0))); }
 extern void (*lx_save_written)(void);
 static int32_t s_rename(SeCpu *c) {
     const char *to = ARG(const char *, 1);

@@ -182,7 +182,8 @@ class Steam : public std::enable_shared_from_this<Steam> {
         }
         std::vector<SyncChoice> chosen;
         { const std::lock_guard<std::mutex> l(lock); chosen = choices; }
-        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client, false, chosen.data(), (int)chosen.size()};
+        const std::string gone = files.synced + ".gone"; // as the game names it: save_sender.c
+        const SyncPlace place = {files.saves.c_str(), files.copies.c_str(), files.synced.c_str(), true, client, false, chosen.data(), (int)chosen.size(), gone.c_str()};
         SyncDone d;
         ok = sync_run(line, &place, 0, &stop, told, this, &d);
         if (steam_stopped(&stop)) return true;
@@ -190,8 +191,9 @@ class Steam : public std::enable_shared_from_this<Steam> {
         now.clashes.assign(d.clash, d.clash + d.clashes);
         std::string t = "Signed in as " + who + ".\n" + (ok ? "" : std::string(d.why) + "\n");
         t += count(d.fetched, "save", "saves") + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " already the same.";
+        if (d.deleted) t += "\n" + count(d.deleted, "old quick save or autosave", "old quick saves and autosaves") + " that the game had deleted here went from the cloud, too.";
         if (d.failed) t += "\n" + count(d.failed + d.later, "is", "are") + " still missing. It is tried again by itself." + (*steam_error(line) ? "\n(" + std::string(steam_error(line)) + ")" : "");
-        note("sync: " + std::to_string(d.fetched) + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.same) + " the same, " + std::to_string(d.ask) + " on both sides, " + std::to_string(d.failed) + " failed, " + std::to_string(d.later) + " not reached, " + std::to_string(d.full) + " without room; " + d.why + " " + steam_error(line));
+        note("sync: " + std::to_string(d.fetched) + " fetched, " + std::to_string(d.sent) + " sent, " + std::to_string(d.deleted) + " deleted there, " + std::to_string(d.same) + " the same, " + std::to_string(d.ask) + " on both sides, " + std::to_string(d.failed) + " failed, " + std::to_string(d.later) + " not reached, " + std::to_string(d.full) + " without room; " + d.why + " " + steam_error(line));
         if (d.full) t += "\nThe Steam cloud is full for this game: " + count(d.full, "save stays", "saves stay") + " only on this console. Deleting old saves in the game on a PC makes room.";
         if (d.ask) t += "\n" + count(d.ask, "save has", "saves have") + " changed both here and in the cloud." + (d.clashes ? " Press Y to choose which to keep." : "");
         say(!ok ? "Not everything synced" : d.ask ? count(d.ask, "save", "saves") + " changed on both sides" : d.full ? "Cloud full" : "Up to date", t, false);

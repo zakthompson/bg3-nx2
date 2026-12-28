@@ -11,11 +11,12 @@ typedef struct {
     bool only_send;                    // while the game runs nothing may change under it
     const SyncChoice *choice;
     int choices;
+    const char *gone; // see sync_gone; NULL: nothing is deleted in the cloud
 } SyncPlace;
 typedef enum { SYNC_COMPARING, SYNC_FETCHING, SYNC_SENDING } SyncStage;
 typedef void SyncTold(void *user, SyncStage stage, const char *name, int at, int of);
 enum { SYNC_CLASHES = 8 };
-typedef struct { SyncClash clash[SYNC_CLASHES]; int clashes; /* the first of those in `ask` */ int fetched, sent, same, send, ask, leave, failed, later, full; const char *why; } SyncDone; // send: not sent, as not wanted. later: not reached because of `most` or `stop`. full: no room in the cloud, which isn't a failure: trying again wouldn't help
+typedef struct { SyncClash clash[SYNC_CLASHES]; int clashes; /* the first of those in `ask` */ int fetched, sent, deleted, same, send, ask, leave, failed, later, full; const char *why; } SyncDone; // send: not sent, as not wanted. later: not reached because of `most` or `stop`. full: no room in the cloud, which isn't a failure: trying again wouldn't help
 // First sends (little, and only this console has it), then fetches, the newest first. most: how many files at most (0: all).
 // false: it couldn't begin, or a file failed; `why` says it for the player
 bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, SyncTold *told, void *user, SyncDone *done);

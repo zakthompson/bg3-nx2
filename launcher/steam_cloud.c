@@ -245,3 +245,26 @@ bool cloud_put(SteamLine *s, uint32_t app, uint64_t client, const char *name, ui
     bytes_free(&ask), bytes_free(&answer);
     return ok;
 }
+bool cloud_delete(SteamLine *s, uint32_t app, uint64_t client, const char *name) {
+    if (!cloud_name_ok(name)) return false;
+    Bytes ask = {0}, answer = {0};
+    uint64_t batch = 0;
+    pb_u64(&ask, 1, app), pb_str(&ask, 2, "Switch 2"), pb_str(&ask, 4, name);
+    if (client) pb_u64(&ask, 5, client);
+    if (steam_call(s, "Cloud.BeginAppUploadBatch#1", &ask, &answer, 30) == 1) {
+        PbIn in = pb_in(answer.p, answer.len);
+        for (PbField f; pb_next(&in, &f);) if (f.field == 1 && f.type == 0) batch = f.v;
+        if (in.bad) batch = 0;
+    }
+    bytes_free(&ask), bytes_free(&answer);
+    if (!batch) return false;
+    steam_finish(s, true); // as with sending: Steam is told how it ended
+    pb_u64(&ask, 1, app), pb_str(&ask, 2, name), pb_u64(&ask, 3, 1), pb_u64(&ask, 4, batch); // 3: deleted on purpose
+    bool ok = steam_call(s, "Cloud.ClientDeleteFile#1", &ask, &answer, 30) == 1;
+    bytes_free(&ask), bytes_free(&answer);
+    pb_u64(&ask, 1, app), pb_u64(&ask, 2, batch), pb_u64(&ask, 3, ok ? 1 : 2);
+    ok = steam_call(s, "Cloud.CompleteAppUploadBatchBlocking#1", &ask, &answer, ok ? 30 : 5) == 1 && ok;
+    steam_finish(s, false);
+    bytes_free(&ask), bytes_free(&answer);
+    return ok;
+}

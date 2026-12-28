@@ -201,6 +201,41 @@ bool sync_load(const char *root, const SyncFile *f, Bytes *out) {
 }
 
 // One line each: checksum, size, time, name
+bool sync_comes_and_goes(const char *name) {
+    if (!is_save(name)) return false;
+    const char *file = strrchr(name, '/') + 1, *folder = file - 1;
+    while (folder > name && folder[-1] != '/') folder--;
+    const size_t n = strlen(file) - 4, f = (size_t)(file - 1 - folder);
+    if (n <= 10 && strncmp(file, "AutoSave_", 9)) return false;
+    if (n <= 9 || (strncmp(file, "QuickSave_", 10) && strncmp(file, "AutoSave_", 9))) return false;
+    for (const char *d = strchr(file, '_') + 1; d < file + n; d++) if (*d < '0' || *d > '9') return false;
+    return f > n + 2 && !strncmp(folder + f - n, file, n) && !strncmp(folder + f - n - 2, "__", 2); // <campaign>__QuickSave_7/QuickSave_7.lsv
+}
+bool sync_gone_add(const char *gone, const char *path) {
+    static const char at[] = "/PlayerProfiles/Public/";
+    const char *p = strstr(path, at);
+    char line[500];
+    if (!p || snprintf(line, sizeof line, THERE "%s", p + sizeof at - 1) >= (int)sizeof line || !is_save(line)) return false;
+    if (sync_gone(gone, line)) return true;
+    FILE *f = fopen(gone, "a");
+    return f && (fprintf(f, "%s\n", line) > 0) + !fclose(f) == 2;
+}
+bool sync_gone(const char *gone, const char *name) {
+    char line[500];
+    bool found = false;
+    FILE *f = gone ? fopen(gone, "r") : NULL;
+    while (f && !found && fgets(line, sizeof line, f)) {
+        const size_t n = strlen(line);
+        found = n && line[n - 1] == '\n' && n - 1 == strlen(name) && !strncmp(line, name, n - 1); // a line without its end was cut off
+    }
+    if (f) fclose(f);
+    return found;
+}
+bool sync_is_here(const char *root, const char *name) {
+    char path[PATH];
+    struct stat st;
+    return !is_save(name) || snprintf(path, sizeof path, "%s/%s", root, name + sizeof THERE - 1) >= PATH || !stat(path, &st) || errno != ENOENT; // in doubt: yes
+}
 bool sync_read(const char *path, SyncList *out) {
     char t[PATH], line[600];
     *out = (SyncList){0};

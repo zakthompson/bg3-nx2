@@ -43,6 +43,15 @@ static Sent send_one(SteamLine *s, const SyncPlace *at, const SyncStep *t) {
     return there ? SENT : FAILED;
 }
 
+// Deletes one save in the cloud if it still is what the plan was made for
+static bool delete_one(SteamLine *s, const SyncPlace *at, const SyncStep *t) {
+    CloudList l;
+    if (sync_is_here(at->root, t->name) || !cloud_list(s, BG3_APP, &l)) return false;
+    const bool still = as_seen(in_cloud(&l, t->name), t->there);
+    cloud_list_free(&l);
+    return still && cloud_delete(s, BG3_APP, at->client, t->name);
+}
+
 bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, SyncTold *told, void *user, SyncDone *d) {
     SyncList here = {0}, then = {0};
     CloudList there = {0};
@@ -59,10 +68,18 @@ bool sync_run(SteamLine *s, const SyncPlace *at, int most, const bool *stop, Syn
         if (t->what == SYNC_ASK && !at->only_send) choose(at, t);
         if (t->what == SYNC_SAME) d->same++, dirty = true, ok = sync_add(&then, t->name, t->here->sha, t->here->size, t->here->time);
         else if (t->what == SYNC_ASK) { if (d->clashes < SYNC_CLASHES) d->clash[d->clashes++] = clash_of(t); d->ask++; }
+        else if (t->what == SYNC_LEAVE && at->send && t->there && !t->here && sync_comes_and_goes(t->name) && sync_gone(at->gone, t->name)) t->what = SYNC_DELETE;
         else if (t->what == SYNC_LEAVE) d->leave++;
         else if (t->what == SYNC_SEND && !at->send) d->send++;
     }
     if (ok && dirty) ok = sync_write(at->state, &then);
+    bool all = true;
+    for (size_t i = 0; ok && i < p.n; i++) { // first, as it makes room. One that fails is no loss: it is tried again with the next sync
+        if (p.s[i].what != SYNC_DELETE) continue;
+        if (!steam_stopped(stop) && delete_one(s, at, &p.s[i])) d->deleted++;
+        else d->leave++, all = false;
+    }
+    if (ok && all && at->send && !at->only_send && at->gone && !steam_stopped(stop)) remove(at->gone); // nothing in it is needed any more; not while the game may add to it
     uint64_t files = UINT64_MAX, bytes = UINT64_MAX; // room in the cloud
     bool asked = false;
     int moved = 0, in_a_row = 0; // three failures in a row: the line is gone or the card is full

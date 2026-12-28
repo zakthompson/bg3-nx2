@@ -1,6 +1,7 @@
 // Which saves go where when the card and the Steam cloud are brought together. Knows nothing of the connection.
 // Three states are compared: here (the card), there (the cloud) and then (what both had after the last sync).
-// Nothing is ever deleted on either side, and a file that is replaced on the card is kept as a copy.
+// Nothing is ever deleted on the card, and a file that is replaced there is kept as a copy. In the cloud one kind of save is deleted:
+// a quick save or autosave that the game itself has deleted here (it keeps only so many), if the cloud still has the version both sides had.
 #pragma once
 #include "steam_cloud.h"
 typedef struct { char name[400]; uint8_t sha[20]; uint64_t size, time; } SyncFile; // name: as Steam has it; time: of the file on the card
@@ -11,6 +12,7 @@ typedef enum {
     SYNC_SEND,  // new or changed here only
     SYNC_ASK,   // changed on both sides: the player has to choose
     SYNC_LEAVE, // deleted on one side and unchanged on the other: stays as it is
+    SYNC_DELETE, // the same, but the game itself deleted it here, and it is one that comes and goes: goes in the cloud, too
 } SyncWhat;
 typedef struct { const char *name; const SyncFile *here; const CloudFile *there; SyncWhat what; bool chosen; } SyncStep; // points into the lists it was made from. chosen: by the player, instead of SYNC_ASK
 typedef struct { SyncStep *s; size_t n; } SyncPlan;
@@ -31,5 +33,11 @@ bool sync_put(const char *root, const char *copies, const CloudFile *f, const By
 bool sync_keep(const char *copies, const char *name, const uint8_t sha[20], const Bytes *b);
 // The contents of a save on the card, if they still are those of the scan and look like a save
 bool sync_load(const char *root, const SyncFile *f, Bytes *out);
+// The saves the game has deleted, one name per line in the file `gone`. path: as the game names the file; what isn't a save of the
+// player is left out. true: noted
+bool sync_gone_add(const char *gone, const char *path);
+bool sync_gone(const char *gone, const char *name);
+bool sync_comes_and_goes(const char *name); // QuickSave_<n> or AutoSave_<n>, as the game names them; never one with a name of the player's, nor Honour Mode's
+bool sync_is_here(const char *root, const char *name); // is there a file of this name on the card?
 bool sync_read(const char *path, SyncList *out); // no file: true and an empty list. false: unreadable
 bool sync_write(const char *path, const SyncList *l);
