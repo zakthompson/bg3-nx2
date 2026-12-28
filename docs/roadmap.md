@@ -10,7 +10,24 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 - It also holds the sign-in to Steam and the button "Sync now" (below).
 - It takes the place of the start list (`starts.txt`), which stays for tests.
 
-To settle when it is designed: which other options are worth it (each one has to do something visible, and be tested at both ends); how the launcher gives back its memory and the graphics device before the game starts, as the game needs nearly all of the memory.
+**Proposal (2026-12-28, nothing built):**
+
+- **Two starts of one program.** Started from the homebrew menu it shows the launcher; "Play" has the system start the same program again with an argument, in a new process. So the launcher's memory and its graphics device are gone before the game asks for nearly all there is. (ff7-recomp-nx does it this way.)
+- The launcher writes the choices to a small file of names and values, which the second start reads before the defaults in `main.c` are set, as the lines of `starts.txt` are now. A value it doesn't know is ignored.
+- **The page**, from top to bottom:
+
+| Entry | Choices | What it sets |
+|---|---|---|
+| Play | | |
+| Render resolution | **Dynamic (360p to 480p)**, 360p, 480p, 600p | `BG3_RENDER_SIZE`, `FSR2Mode` |
+| Sun shadows | **Near**, far | `BG3_SUN_CASCADES` 2 or 4 |
+| Distant characters | **Move less often**, always move | `BG3_PEOPLE_RATE`, `BG3_PEOPLE_DISTANCE` |
+| Hair and cloth | **Move less often in the distance**, always move | `BG3_CLOTH_RATE`, `BG3_CLOTH_STEPS` |
+| Frame counter | **Off**, on | `BG3_SHOW_FPS` |
+| Steam cloud | Sign in, sync now, sign out | below |
+
+- Each choice away from the default says what it costs, with a measured figure. **Texture quality isn't offered:** Act 3 fills the memory even with the lowest.
+- Still to be measured: each choice at both ends, in Act 3 and in the end battle.
 
 **Licence:** ff7-recomp-nx is under the GPL 3, this project under MIT. Its launcher can be a model, but its code can't simply be copied here. Borealis itself comes from its own source.
 
