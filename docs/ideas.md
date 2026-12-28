@@ -233,6 +233,7 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Idea | Gain | State |
 |---|---|---|
 | Frame generation: draw 20 to 30 pictures and calculate those in between | would help the processor, too; the game is mostly turn-based, so the delay hurts less | open; costs graphics time that isn't there yet |
+| Render the eight pictures for a save's preview smaller | about 0.1 of the 0.58 s that a save takes (calculated: eight times about 26 ms of waiting for the graphics chip, log 383) | open; all eight are needed, with fewer the preview gets dark |
 | Game logic and picture in turns: draw from the state before while the next is worked out | hides peaks of the processor | open |
 
 ## Upscalers, for picture quality (looked into on 2026-12-25; nothing run yet)
