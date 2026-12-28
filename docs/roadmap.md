@@ -27,7 +27,7 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 | Steam cloud | Sign in, sync now, sign out | below |
 
 - Each choice away from the default says what it costs, with a measured figure. **Texture quality isn't offered:** Act 3 fills the memory even with the lowest.
-- **Built so far:** the page, on a Mac only (`tools/build_launcher_mac.sh`, `launcher/README.md`), the options and their file (`launcher/options.c`, `tests/launcher_options_test.c`). The file is `settings.txt`, which the console program reads already. Defaults write nothing, lines of the player's own stay.
+- **Built so far:** the page, on a Mac and on the console as a program of its own beside the game (`launcher/README.md`; "Play" starts the game as the homebrew menu does, so two starts of one program may not be needed), the options and their file (`launcher/options.c`, `tests/launcher_options_test.c`). The file is `settings.txt`, which the console program reads already. Defaults write nothing, lines of the player's own stay.
   "Hair and cloth" isn't among them yet. A locked size is `BG3_RENDER_SIZE` with one size. The frame counter is on by default as long as we measure.
 - Still to be measured: each choice at both ends, in Act 3 and in the end battle.
 
@@ -45,7 +45,7 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). Tried on a Mac without signing in: Steam answers with the address for the QR code. Signing in, and everything about saves, has not been tried.
+**Built so far (2026-12-28):** the connection to Steam, written in C after the MIT code (`launcher/steam_wire.c`, `launcher/steam_net.c`). The QR code shows on the Mac and on the console, and can be read. Signing in, and everything about saves, has not been tried.
 
 First look (2026-12-28; web, source code and the files Steam keeps on a Mac):
 

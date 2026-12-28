@@ -24,6 +24,8 @@ class QrCode : public Box {
         if (!size) return;
         const float one = (float)(int)(std::min(w, h) / (float)(size + 8)); // whole pixels, and the white edge of four that readers need
         const float all = one * (float)(size + 8), left = x + (w - all) / 2, top = y + (h - all) / 2;
+        nvgSave(vg);
+        nvgShapeAntiAlias(vg, false); // softened edges leave light lines between the rows
         nvgBeginPath(vg);
         nvgRect(vg, left, top, all, all);
         nvgFillColor(vg, nvgRGB(255, 255, 255));
@@ -37,6 +39,7 @@ class QrCode : public Box {
             }
         nvgFillColor(vg, nvgRGB(0, 0, 0));
         nvgFill(vg);
+        nvgRestore(vg);
     }
 
   private:
