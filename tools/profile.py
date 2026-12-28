@@ -248,7 +248,7 @@ def main():
     a.add_argument("--least", type=float, default=1, help="percent; smaller branches aren't shown")
     a.add_argument("--depth", type=int, default=9)
     a = a.parse_args()
-    if a.all or a.callers_of or a.tree_from or a.sides or a.slow:
+    if a.outside or a.all or a.callers_of or a.tree_from or a.sides or a.slow:
         return stacks(a)
     kinds, names, rows = [], {}, []
     for line in open(a.file):
