@@ -162,6 +162,9 @@ The game keeps its own shader cache, but saves it only when it ends in an orderl
 stores the driver's pipeline cache (`pipelines-0.bin` in the settings folder) whenever it has grown and compiling has
 paused, and loads it at the next start. On the Mac this cuts the time to the first menu from about 90 to 30 seconds.
 
+On the console this file isn't used any more (`BG3_DRIVER_SHADERS=1`), because it stays in memory as a whole: the driver keeps its own store on the
+card instead, in `sdmc:/bg3-nx2/shaders` (logs 352 to 354).
+
 ## Memory on the console
 libounce's allocator puts the heap into one large pool, except for at most 128 MiB. Requests with an alignment over
 64 KiB never use the pool, only what is left beside it. The game's image wants 2 MiB, and the game's own allocator

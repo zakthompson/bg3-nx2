@@ -188,6 +188,11 @@ int main(void) {
     setenv("BG3_TILE_CACHE_MB", "384", 0);
     // Graphics memory in blocks of 64 instead of 256 MiB: the last block was often nearly empty (vk_bridge.c, too_large_a_block).
     setenv("BG3_VK_BLOCK_MB", "64", 0);
+    // Without these four Act 3 ran out of memory after ten minutes of walking about (log 351); with them it lasted 40 (log 355). The first block for uploads 24 instead of 88 MiB; the game
+    // gets no pipeline cache from us, the driver reads shaders from a store of our own on the card (its usual one is shared by all programs, and full); and what that frees outside goes into the game's region.
+    setenv("BG3_STAGING_MB", "24", 0);
+    setenv("BG3_DRIVER_SHADERS", "1", 0), setenv("MESA_SHADER_CACHE_DIR", ROOT "/shaders", 0);
+    setenv("BG3_HEAP_LEFT_MB", "448", 0);
     // What saves time without changing the picture; measured standing in Act 3 (docs/console-queue.md, logs 57, 62 and 64). 0 turns one off.
     setenv("BG3_SHADOW_PARTS", "5", 0), setenv("BG3_QUICK_BIND", "1", 0); // 4.9 ms per frame together
     setenv("BG3_TREE_RATE", "4", 0);                                      // 2.6 ms

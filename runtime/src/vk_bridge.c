@@ -71,6 +71,7 @@
 #include "../../platform/os/waits.h"
 #include "vk_slow.h"
 #include "vk_room.h"
+#include "vk_slim.h"
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -5449,6 +5450,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
+    host_fn = (void *)bg3_vk_slim_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, bg3_chip_function(name, (PFN_vkVoidFunction)host_fn))));
     host_fn = (void *)bg3_vk_far_function(name, (PFN_vkVoidFunction)host_fn);
@@ -5469,6 +5471,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
 #ifdef __APPLE__
     if (!strcmp(name, "vkCmdWaitEvents2KHR") && !(getenv("BG3_VK_EVENTS") && atoi(getenv("BG3_VK_EVENTS")))) {
         g_wait_barrier = (PFN_vkCmdPipelineBarrier2KHR)g_vk_gipa(g_vk_instance, "vkCmdPipelineBarrier2KHR");
+        g_wait_barrier = (PFN_vkCmdPipelineBarrier2KHR)bg3_vk_slim_function("vkCmdPipelineBarrier2KHR", (PFN_vkVoidFunction)g_wait_barrier);
         if (g_wait_barrier) host_fn = (void *)wait_events_as_barrier;
     }
 #endif
