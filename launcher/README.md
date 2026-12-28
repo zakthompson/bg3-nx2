@@ -11,7 +11,8 @@ One page before the game: play, and a few options for those who prefer a better 
 - `cloud_try.c`: lists and fetches saves on a computer that has a sign-in already: `clang -std=gnu11 launcher/cloud_try.c launcher/steam_{wire,net,login,cloud}.c -lcurl -lz -o cloud_try`.
 - **Tried with a real account on a Mac (2026-12-28):** signing in with a kept key, the list (104 files, 95 saves, 1.8 GB), and the 12 newest files, which are the same byte for byte as Steam's own copies. On the Switch 2, with the key made on the Mac: signing in, the list, "Sync now" (about 8 s for a save, stopped after five), and one of these saves loaded in the game. Not tried: confirming the code while the launcher's own page shows it, and fetching all of them.
 - `steam_sync.c`: the rules, without a connection (`tests/steam_sync_test.c`): compares the card, the cloud and what both had after the last sync. Deletes nothing on either side, keeps a copy of what it replaces, leaves alone what has changed on both sides.
-- `steam_run.c`: "Sync now" with these rules. It only fetches; what would have to be sent is counted.
+- `steam_run.c`: a sync with these rules: sends first, then fetches. A save counts as sent only when a new list from Steam shows it with its checksum (`tests/steam_run_test.c`, against a made-up Steam). Tried with a real account: new saves, replacing one, and that nothing else changed.
+- `steam_view.cpp`: the worker that does this by itself when the launcher starts, and again every 30 s while there is no connection.
 - The previews of saves aren't in the cloud, so the game shows a black field for a fetched one.
   Of two confirmations by phone, through a separate tool, the first failed for a reason that isn't known. Steam replaces a code after 20 to 25 s when asked about it; one that isn't asked about could still be confirmed within the minute.
 - Not there yet: fetching and sending saves.
