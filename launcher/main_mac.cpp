@@ -1,0 +1,30 @@
+// The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. "Play" only says so and ends.
+// BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, u, d ...>: presses these, one every half second.
+#include "page.hpp"
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+
+int main(int argc, char **argv) {
+    const std::string settings = std::filesystem::absolute(argc > 1 ? argv[1] : "settings.txt"); // borealis goes to another folder
+    if (!brls::Application::init()) return 1;
+    brls::Application::createWindow("bg3-nx2 launcher");
+    brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
+    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, [] {
+        printf("play\n");
+        brls::Application::quit();
+    })));
+    const char *limit = getenv("BG3_LAUNCHER_FOR");
+    const auto begin = std::chrono::steady_clock::now();
+    const char *press = getenv("BG3_LAUNCHER_PRESS");
+    size_t pressed = 0;
+    while (brls::Application::mainLoop()) {
+        const auto since = std::chrono::steady_clock::now() - begin;
+        if (press && press[pressed] && since > std::chrono::milliseconds(500 * (pressed + 2))) {
+            const char p = press[pressed++];
+            brls::Application::onControllerButtonPressed(p == 'a' ? brls::BUTTON_A : p == 'b' ? brls::BUTTON_B : p == 'u' ? brls::BUTTON_NAV_UP : brls::BUTTON_NAV_DOWN, false);
+        }
+        if (limit && since > std::chrono::seconds(atoi(limit))) break;
+    }
+    return 0;
+}

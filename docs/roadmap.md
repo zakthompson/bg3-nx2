@@ -27,7 +27,7 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 | Steam cloud | Sign in, sync now, sign out | below |
 
 - Each choice away from the default says what it costs, with a measured figure. **Texture quality isn't offered:** Act 3 fills the memory even with the lowest.
-- **Built so far:** the options and their file, without a page (`launcher/options.c`, `tests/launcher_options_test.c`). The file is `settings.txt`, which the console program reads already. Defaults write nothing, lines of the player's own stay.
+- **Built so far:** the page, on a Mac only (`tools/build_launcher_mac.sh`, `launcher/README.md`), the options and their file (`launcher/options.c`, `tests/launcher_options_test.c`). The file is `settings.txt`, which the console program reads already. Defaults write nothing, lines of the player's own stay.
   "Hair and cloth" isn't among them yet. A locked size is `BG3_RENDER_SIZE` with one size. The frame counter is on by default as long as we measure.
 - Still to be measured: each choice at both ends, in Act 3 and in the end battle.
 

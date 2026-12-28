@@ -10,7 +10,7 @@ const Option bg3_options[] = {
     {"Render resolution", {{"Dynamic", NULL, "360p to 480p, by the load"},
                            {"360p", "BG3_RENDER_SIZE=2:28", "Softer picture"},
                            {"480p", "BG3_RENDER_SIZE=0:28", "Sharper, less even in busy places"},
-                           {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, below 30 fps in many places"}}},
+                           {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, least even"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, slower outdoors"}}},
     {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in cities and large battles"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
