@@ -19,6 +19,9 @@
 // it doesn't begin newly started movements from their start. So the count goes on as if there had been no frames in between.
 // The server has figures of its own, by which it decides what hits and when. They aren't touched.
 //
+// Not a default for the bones: the scene after the crash of the Nautiloid never begins while far figures rest (log 318). It waits
+// for something that happens to its figures in their first one or two seconds; what that is isn't known yet.
+//
 // Cloth: a check at the start of the game's function for one piece. It is left the same way. A piece whose figure rests too gets
 // its turn after the figure has moved, or it would hang where the figure was before. The game evens out the time step it gives the
 // simulation over about a hundred frames; that value is set here, or the cloth would fly after a figure that has walked on.
