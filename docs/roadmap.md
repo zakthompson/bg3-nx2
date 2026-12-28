@@ -26,7 +26,13 @@ What it has to do, whatever the protocol looks like:
 - The token of the sign-in gives access to a Steam account: it is kept only on the card, never logged, and there is a "Sign out" that deletes it.
 - Saves of other versions of the game and with mods: say so instead of loading them wrongly.
 
-To find out first (nothing of this is checked yet): how Steam's sign-in by QR code and the cloud's files can be reached from a program of our own, what Valve's terms say about it, which libraries under a licence that fits exist, and whether the game's own cross-save (Larian account) works in the Linux build, which might do
-for some.
+First look (2026-12-28, web search only, nothing tried):
+
+- **Sign-in by QR code looks possible.** Steam's `IAuthenticationService/BeginAuthSessionViaQR` gives an address for the QR code and, once confirmed, a token that lasts. Valve doesn't document it, but several open libraries use it: [node-steam-session](https://github.com/DoctorMcKay/node-steam-session) (JavaScript),
+  [steam-vent](https://docs.rs/steam-vent/0.4.0/src/steam_vent/auth/mod.rs.html) (Rust), SteamKit (C#). [List of the calls](https://steamapi.xpaw.me/IAuthenticationService).
+- **The cloud has calls for both directions**, `ICloudService`: [Valve's documentation](https://partner.steamgames.com/doc/webapi/ICloudService) means them for a game's own maker (OAuth), and [others are undocumented](https://steamapi.xpaw.me/ICloudService). Whether a player's own token is enough for them, also for uploads, is **open and decides everything**.
+- Open too: what Valve's terms say, the licences of those libraries, and the game's own cross-save (Larian account), which may do for some; reports on whether it works at present differ.
+
+First step when it is its turn: a small program on the Mac that signs in and only **lists and downloads**.
 
 **Tests use copies: nothing is written to a real Steam cloud without the owner's explicit yes.**
