@@ -30,7 +30,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { BUCKETS = 4096, SMALLEST = 600, PIPES = 1 << 16, MEMORIES = 4096, BLOCK = 16 << 20, BLOCKS = 4, UNIT = 1024, PIECE = 1 << 15 };
+enum { BUCKETS = 1 << 15, SMALLEST = 600, PIPES = 1 << 16, MEMORIES = 4096, BLOCK = 16 << 20, BLOCKS = 4, UNIT = 1024, PIECE = 1 << 15 };
+// BUCKETS: Act 3 has 18,600 buffers. In 4096 lists a search went past 3.1 of them on average, each a miss in the cache.
 enum { NEW, SORTED, READY, LEAVE }; // for shadows NEW means that nobody asked yet, and WANTED that it can be made
 enum { WANTED = LEAVE + 1 };
 typedef struct Indices {
@@ -106,6 +107,16 @@ static void tell_stats(void) {
         if (d > 0) n += snprintf(text + n, sizeof text - (size_t)n, ", %s %.0f (%.0f)", g_reason[i], k, d);
     }
     if (told) fprintf(stderr, "%s\n", text);
+    uint64_t known = 0, looks = 0, longest = 0;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < BUCKETS; i++) {
+        uint64_t n = 0;
+        for (const Indices *x = g_bucket[i]; x; x = x->next) looks += ++n;
+        known += n;
+        if (n > longest) longest = n;
+    }
+    pthread_mutex_unlock(&g_lock);
+    fprintf(stderr, "[index] %llu buffers known in %d lists; %.2f looked at to find one on average, %llu at most\n", (unsigned long long)known, BUCKETS, known ? (double)looks / (double)known : 0, (unsigned long long)longest);
     told = now, since = frame;
 }
 static float shadow_error(void) { // in metres, the game's unit
