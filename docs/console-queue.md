@@ -993,4 +993,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     But it was asleep in `svcArbitrateLock` surprisingly often. **The console's own mutex goes to sleep at once when it is taken, and the one that has it must then call the system, too.** Only ours and the driver's are such, the game's locks try a hundred
     times first. The one of `unseen.c`, taken for each large thing by all recording threads: 1.67 ms per frame of waiting for each other, 121 times of 551, 14 us each, though it is held for 1 to 2 us (it had been in the log's `[unseen] work` line all the time).
   - **Trying for up to 10 us before sleeping (`quick_lock.c`, `BG3_LOCK_TRY_US=10`), log 488, 14 blocks: depth-only pass -254 +- 59 ns per draw (-4.3%), picture -386 +- 97 (-5.0%); frames over 35 ms 11.28% instead of 18.98%, 99% under 41.2 instead of 45.0 ms**
-    (23 turns each, one run). To be repeated.
+    (23 turns each). Again in log 489, together with a try limited by time for the game's own locks (their hundred pauses are over in less than a microsecond here): **ours 0.42 +- 0.26 ms less per frame and 4.6 +- 4.0 points fewer over 35 ms**; the
+    game's +0.06 +- 0.26 and nothing: only 23 of them per frame are taken when somebody wants them. So ours are on by default, the other is out again.

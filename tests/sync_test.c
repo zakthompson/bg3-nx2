@@ -1,5 +1,4 @@
 // Hammers platform/os/sync.c from several threads. Prints "ok", or stops at the first failure.
-#include <pthread.h>
 #include "../platform/os/os.h"
 #include "../platform/os/sync.h"
 #include <limits.h>
@@ -68,37 +67,16 @@ static void sems(void *id) {
     finish();
 }
 
-static void *frees_later(void *unused) { // waits for the mutex that main has for 20 ms
-    (void)unused;
-    gm_lock(&m), gm_unlock(&m);
-    return NULL;
-}
 int main(void) {
-    for (uint32_t ns = 0; ns <= 10000; ns += 10000) { // a hundred tries, and tries for 10 us
-        uint64_t tried[3];
-        total = rec_total = 0, sum = count = 0, a = b = 0;
-        sync_try_ns(ns), sync_tried(tried);
-        run(locks);
-        CHECK(total == THREADS * ROUNDS && rec_total == THREADS * (ROUNDS / 10));
-        CHECK(gm_lock(&err) == 0 && gm_lock(&err) == 35 && gm_unlock(&err) == 0 && gm_unlock(&err) == 1);
-        run(queues);
-        CHECK(sum == THREADS / 2 * (long)(ROUNDS / 10) * (ROUNDS / 10 + 1) / 2 && count == 0);
-        run(readers);
-        CHECK(a == 2 * (ROUNDS / 5) && a == b && rw.state == 0);
-        run(sems);
-        CHECK(ping.value == 0 && pong.value == 0 && ping.waiters == 0);
-        sync_tried(tried);
-        CHECK(tried[0] && tried[1] <= tried[0] && tried[2]);
-        // One that stays taken: it does sleep in the end, and gets it.
-        gm_lock(&m);
-        pthread_t t;
-        pthread_create(&t, NULL, frees_later, NULL);
-        CHECK(gr_wrlock(&rw) == 0 && gr_trywrlock(&rw) == 16 && gr_unlock(&rw) == 0);
-        os_sleep_ns(20000000);
-        gm_unlock(&m), pthread_join(t, NULL), sync_tried(tried);
-        CHECK(tried[0] == 1 && tried[1] == 0 && tried[2] > 10000000);
-    }
-    sync_try_ns(0);
+    run(locks);
+    CHECK(total == THREADS * ROUNDS && rec_total == THREADS * (ROUNDS / 10));
+    CHECK(gm_lock(&err) == 0 && gm_lock(&err) == 35 && gm_unlock(&err) == 0 && gm_unlock(&err) == 1);
+    run(queues);
+    CHECK(sum == THREADS / 2 * (long)(ROUNDS / 10) * (ROUNDS / 10 + 1) / 2 && count == 0);
+    run(readers);
+    CHECK(a == 2 * (ROUNDS / 5) && a == b && rw.state == 0);
+    run(sems);
+    CHECK(ping.value == 0 && pong.value == 0 && ping.waiters == 0);
     // Timeouts, on both clocks.
     uint64_t t0 = os_monotonic_ns(), at = os_realtime_ns() + 30000000;
     struct timespec until = {(time_t)(at / 1000000000), (long)(at % 1000000000)};

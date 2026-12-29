@@ -15,18 +15,6 @@
 
 enum { SPINS = 100 };
 const OsWaits *os_waits;
-// How long a mutex or a read-write lock that is taken is tried for before the thread sleeps; 0: SPINS times. The pause between two tries takes 40 to 140 cycles on
-// the processors that the game was made for, and next to nothing on the console's, so there a hundred of them are over in less than a microsecond.
-static uint32_t g_try_ns;
-static struct { uint64_t taken, got, ns; } g_tried; // locks that were taken; those then got without sleeping; time until they were got, either way
-void sync_try_ns(uint32_t ns) { __atomic_store_n(&g_try_ns, ns, __ATOMIC_RELAXED); }
-void sync_tried(uint64_t to[3]) {
-    to[0] = __atomic_exchange_n(&g_tried.taken, 0, __ATOMIC_RELAXED), to[1] = __atomic_exchange_n(&g_tried.got, 0, __ATOMIC_RELAXED), to[2] = __atomic_exchange_n(&g_tried.ns, 0, __ATOMIC_RELAXED);
-}
-static void count(uint64_t from, int got) {
-    __atomic_fetch_add(&g_tried.taken, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_tried.got, (uint64_t)got, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&g_tried.ns, os_monotonic_ns() - from, __ATOMIC_RELAXED);
-}
 
 static uint32_t self(void) {
     static __thread uint32_t tid;
@@ -43,12 +31,10 @@ int64_t lx_until_ns(const struct timespec *until, int clock) {
 
 // ---- Mutex. state: 0 free, 1 locked, 2 locked with (possibly) someone waiting.
 static int lock_slow(uint32_t *state, const struct timespec *until) {
-    const uint32_t most = __atomic_load_n(&g_try_ns, __ATOMIC_RELAXED);
-    const uint64_t from = os_monotonic_ns();
-    for (int i = 0; most ? os_monotonic_ns() - from < most : i < SPINS; i++) {
+    for (int i = 0; i < SPINS; i++) {
         uint32_t s = LOAD(state);
-        if (s == 0 && CAS(state, &s, 1)) return count(from, 1), 0;
-        if (s == 2 && !most) break; // with a limit in time those that sleep needn't come first
+        if (s == 0 && CAS(state, &s, 1)) return 0;
+        if (s == 2) break;
         os_pause();
     }
     while (__atomic_exchange_n(state, 2, __ATOMIC_ACQUIRE) != 0) {
@@ -56,7 +42,6 @@ static int lock_slow(uint32_t *state, const struct timespec *until) {
         if (left == 0) return L_ETIMEDOUT;
         waits_futex_wait(state, 2, left);
     }
-    count(from, 0);
     return 0;
 }
 static void unlock_raw(uint32_t *state) {
@@ -147,14 +132,12 @@ int gr_trywrlock(GuestRwlock *r) {
     return L_EBUSY;
 }
 static int rw_wait(GuestRwlock *r, int (*try)(GuestRwlock *), uint32_t busy) {
-    const uint32_t most = __atomic_load_n(&g_try_ns, __ATOMIC_RELAXED);
-    const uint64_t from = os_monotonic_ns();
-    for (int i = 0; most ? os_monotonic_ns() - from < most : i < SPINS; i++) {
-        if (try(r) == 0) return count(from, 1), 0;
+    for (int i = 0; i < SPINS; i++) {
+        if (try(r) == 0) return 0;
         os_pause();
     }
     for (;;) {
-        if (try(r) == 0) return count(from, 0), 0;
+        if (try(r) == 0) return 0;
         uint32_t s = LOAD(&r->state);
         if (!(s & busy)) continue;
         if (!(s & WAITING) && !CAS(&r->state, &s, s | WAITING)) continue;
