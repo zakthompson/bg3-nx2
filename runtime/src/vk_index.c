@@ -84,16 +84,22 @@ static int holes_too(void) {
 // ---- What shadow maps are drawn with (BG3_INDEX_STATS)
 enum { SIMPLER, WAITS, CHANGED, NO_GAIN, NO_ROOM, UNREAD, OTHER_VERTICES, OTHER_PART, SMALL, HOLES, NOT_KNOWN, REASONS };
 static const char *const g_reason[REASONS] = {"simpler", "not yet", "changed", "no gain", "no room", "unreadable", "other vertices", "a part", "small", "not only positions", "unknown buffer"};
-static uint64_t g_stat[REASONS], g_stat_draws[REASONS], g_stat_saved;
+enum { MAPS = 3 }; // the sun's, large ones of lamps, small ones: IndexState.shadow - 1
+static const char *const g_map[MAPS] = {"1024", "2048", "small"};
+static uint64_t g_stat[MAPS][REASONS], g_stat_draws[MAPS][REASONS], g_stat_saved[MAPS];
 static int stats_on(void) {
     static int on = -1;
     if (on < 0) on = getenv("BG3_INDEX_STATS") && atoi(getenv("BG3_INDEX_STATS"));
     return on;
 }
-static void stat(int why, uint64_t indices, uint64_t saved) {
-    __atomic_fetch_add(&g_stat[why], indices, __ATOMIC_RELAXED), __atomic_fetch_add(&g_stat_draws[why], 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&g_stat_saved, saved, __ATOMIC_RELAXED);
+enum { KINDS = 128 };
+static uint64_t g_kind[KINDS]; // indices drawn into shadow maps with each kind of vertices that nothing is made simpler for
+static void stat(int map, int why, uint64_t indices, uint64_t saved) {
+    map = (map - 1) % MAPS;
+    __atomic_fetch_add(&g_stat[map][why], indices, __ATOMIC_RELAXED), __atomic_fetch_add(&g_stat_draws[map][why], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_stat_saved[map], saved, __ATOMIC_RELAXED);
 }
+static uint64_t g_others[2][2]; // outside of shadow maps: indices and draws of [1] things with a matrix, [0] figures and what else has none
 static void tell_stats(void) {
     static uint64_t told;
     static uint32_t since;
@@ -101,12 +107,26 @@ static void tell_stats(void) {
     const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED), frames = frame - since;
     if (!stats_on() || now - told < 10000000000ull || !frames) return;
     char text[700];
-    int n = snprintf(text, sizeof text, "[index] shadow maps, thousands of triangles (draws) per frame: %.0f saved", (double)__atomic_exchange_n(&g_stat_saved, 0, __ATOMIC_RELAXED) / 3e3 / frames);
-    for (int i = 0; i < REASONS && n < (int)sizeof text; i++) {
-        const double k = (double)__atomic_exchange_n(&g_stat[i], 0, __ATOMIC_RELAXED) / 3e3 / frames, d = (double)__atomic_exchange_n(&g_stat_draws[i], 0, __ATOMIC_RELAXED) / frames;
-        if (d > 0) n += snprintf(text + n, sizeof text - (size_t)n, ", %s %.0f (%.0f)", g_reason[i], k, d);
+    for (int m = 0; m < MAPS; m++) {
+        int n = snprintf(text, sizeof text, "[index] shadow maps, %s, thousands of triangles (draws) per frame: %.0f saved", g_map[m], (double)__atomic_exchange_n(&g_stat_saved[m], 0, __ATOMIC_RELAXED) / 3e3 / frames);
+        for (int i = 0; i < REASONS && n < (int)sizeof text; i++) {
+            const double k = (double)__atomic_exchange_n(&g_stat[m][i], 0, __ATOMIC_RELAXED) / 3e3 / frames, d = (double)__atomic_exchange_n(&g_stat_draws[m][i], 0, __ATOMIC_RELAXED) / frames;
+            if (d > 0) n += snprintf(text + n, sizeof text - (size_t)n, ", %s %.0f (%.0f)", g_reason[i], k, d);
+        }
+        if (told) fprintf(stderr, "%s\n", text);
     }
-    if (told) fprintf(stderr, "%s\n", text);
+    if (told) {
+        double v[4];
+        for (int i = 0; i < 4; i++) v[i] = (double)__atomic_exchange_n(&g_others[i / 2][i % 2], 0, __ATOMIC_RELAXED) / (i % 2 ? 1 : 3e3) / frames;
+        fprintf(stderr, "[index] other passes, thousands of triangles (draws) per frame: things %.0f (%.0f), figures and others %.0f (%.0f)\n", v[2], v[3], v[0], v[1]);
+    }
+    char kinds[900];
+    int at = 0;
+    for (int i = 0; i < KINDS && at < 860; i++) {
+        const double k = (double)__atomic_exchange_n(&g_kind[i], 0, __ATOMIC_RELAXED) / 3e3 / frames;
+        if (k >= 1) at += snprintf(kinds + at, sizeof kinds - (size_t)at, " %d: %.0f", i, k);
+    }
+    if (told && at) fprintf(stderr, "[index] of that, by kind:%s\n", kinds);
     uint64_t known = 0, looks = 0, longest = 0;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < BUCKETS; i++) {
@@ -322,6 +342,29 @@ static uint64_t positions(const VkGraphicsPipelineCreateInfo *in) {
     }
     return more | ABOUT(position->binding, row[0]->binding, of[position->binding]->stride, position->offset, of[row[0]->binding]->stride);
 }
+// BG3_INDEX_STATS: what vertices look like in shadow maps that nothing is made simpler for, each kind once
+static uint32_t tell_kind(const VkGraphicsPipelineCreateInfo *in, int any) { // its number, from 1; 0: none
+    const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
+    static uint64_t told[KINDS];
+    static int n;
+    char text[600];
+    int at = 0;
+    uint64_t h = 1469598103934665603ull;
+    if (!v || !in->pDepthStencilState || (in->pColorBlendState && in->pColorBlendState->attachmentCount)) return 0;
+    at = snprintf(text, sizeof text, "%s", any ? "" : " in its own order,");
+    for (uint32_t i = 0; i < v->vertexBindingDescriptionCount && at < 500; i++)
+        at += snprintf(text + at, sizeof text - (size_t)at, " b%u:%u%s", v->pVertexBindingDescriptions[i].binding, v->pVertexBindingDescriptions[i].stride, v->pVertexBindingDescriptions[i].inputRate ? "/instance" : "");
+    for (uint32_t i = 0; i < v->vertexAttributeDescriptionCount && at < 560; i++)
+        at += snprintf(text + at, sizeof text - (size_t)at, " %u=f%d@%u+%u", v->pVertexAttributeDescriptions[i].location, (int)v->pVertexAttributeDescriptions[i].format, v->pVertexAttributeDescriptions[i].binding, v->pVertexAttributeDescriptions[i].offset);
+    for (int i = 0; i < at; i++) h = (h ^ (uint8_t)text[i]) * 1099511628211ull;
+    pthread_mutex_lock(&g_lock);
+    int kind = 0, fresh = 0;
+    while (kind < n && told[kind] != h) kind++;
+    if (kind == n && n < KINDS - 1) told[n++] = h, fresh = 1;
+    pthread_mutex_unlock(&g_lock);
+    if (fresh) fprintf(stderr, "[index] only depth, not made simpler, kind %d:%s\n", kind + 1, text);
+    return kind < KINDS - 1 ? (uint32_t)kind + 1 : 0;
+}
 void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in) {
     if (!bg3_vk_index_on() || !p) return;
     const VkPipelineInputAssemblyStateCreateInfo *a = in->pInputAssemblyState;
@@ -338,6 +381,7 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
     const uint64_t h = (uint64_t)p;
     uint64_t about = placed(in) | (any ? ANY_ORDER | positions(in) : 0);
     if (!(about & POSITIONS)) about |= cornered(in);
+    if (stats_on() && !(about & POSITIONS)) about |= (uint64_t)tell_kind(in, any) << 8; // these bits are only used with POSITIONS
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0, k = hash_of(h); i < 64; i++) {
         uint64_t *e = &g_pipe[(k + i) % PIPES];
@@ -468,7 +512,11 @@ uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex,
 // With a count of 0: the game's own indices, for draws that aren't seen here.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance) {
     Indices *x = s->of;
-    if (count && s->shadow && !x && stats_on()) stat(count < SMALLEST ? SMALL : NOT_KNOWN, (uint64_t)count * instances, 0);
+    if (count && !s->shadow && stats_on()) {
+        const int placed = (s->pipeline & PLACED) != 0;
+        __atomic_fetch_add(&g_others[placed][0], (uint64_t)count * instances, __ATOMIC_RELAXED), __atomic_fetch_add(&g_others[placed][1], 1, __ATOMIC_RELAXED);
+    }
+    if (count && s->shadow && !x && stats_on()) stat(s->shadow, count < SMALLEST ? SMALL : NOT_KNOWN, (uint64_t)count * instances, 0);
     if (!x) return count;
     enum { THEIRS, ORDERED, SHADOW };
     int want = THEIRS;
@@ -492,7 +540,8 @@ uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, ui
     if (count && s->shadow && stats_on()) {
         const int state = __atomic_load_n(&x->shadow.state, __ATOMIC_ACQUIRE);
         const int why = want == SHADOW ? SIMPLER : count < SMALLEST ? SMALL : !(s->pipeline & POSITIONS) ? HOLES : first || count != x->count ? OTHER_PART : state == LEAVE ? x->why : state == READY ? OTHER_VERTICES : WAITS;
-        stat(why, (uint64_t)(want == SHADOW ? x->shadow.count : count) * instances, want == SHADOW ? (uint64_t)(count - x->shadow.count) * instances : 0);
+        if (why == HOLES) __atomic_fetch_add(&g_kind[s->pipeline >> 8 & (KINDS - 1)], (uint64_t)count * instances, __ATOMIC_RELAXED);
+        stat(s->shadow, why, (uint64_t)(want == SHADOW ? x->shadow.count : count) * instances, want == SHADOW ? (uint64_t)(count - x->shadow.count) * instances : 0);
     }
     if (want != s->ours) {
         s->ours = (uint8_t)want;

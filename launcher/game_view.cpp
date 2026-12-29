@@ -2,6 +2,8 @@
 #include "game_view.hpp"
 #include <chrono>
 #include <cstring>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 extern "C" {
 #include "steam_login.h"
 #include "../runtime/src/translate.h"
@@ -51,17 +53,30 @@ void Game::begin(int what, const char *why, std::function<bool()> work, std::fun
     timer.start(200);
     if (changed) changed();
 }
-void Game::translate(bool then_done) {
+bool Game::textures_missing() const {
+    struct stat is;
+    struct statvfs fs;
+    if (small_failed || !stat(small().c_str(), &is)) return false;
+    return !statvfs(at.game.c_str(), &fs) && (uint64_t)fs.f_bavail * fs.f_frsize > 5ull << 30; // they take 3.3 GiB, and saves need room, too
+}
+void Game::prepare(bool then_done) {
     if (state == TRANSLATING || state == LOADING) return;
     translate_log(at.log.c_str());
-    begin(TRANSLATING, "the game is being prepared", [this] { return !bg3_translate(at.bin.c_str(), at.image.c_str(), 5); }, // the sixth core is for the page
+    textures = {};
+    begin(TRANSLATING, "the game is being prepared", [this] {
+        if (!fits && bg3_translate(at.bin.c_str(), at.image.c_str(), 5)) return false; // the sixth core is for the page
+        if (__atomic_load_n(&small_stop, __ATOMIC_RELAXED) || !textures_missing()) return true;
+        small_failed = !small_textures_make((at.game + "/Data").c_str(), small().c_str(), 3, &textures, &small_stop); // the card isn't faster with more (log 425)
+        note(small_failed ? "the small textures couldn't be made" : "the small textures are made");
+        return true;
+    },
           [this, then_done](bool ok) { if (ok && fits && then_done && done) done(); });
 }
 void Game::load() {
     if (state == TRANSLATING || state == LOADING) return;
     stopping = false, trouble = nullptr, progress = {}, came_before = 0, speed = 0, ticks = 0;
     begin(LOADING, "the game is being downloaded", [this] { return load_all(); }, [this](bool ok) {
-        if (ok && complete) translate(false); // the player may have gone away meanwhile: nothing starts by itself
+        if (ok && complete) prepare(false); // the player may have gone away meanwhile: nothing starts by itself
         else if (!steam_stopped(&stopping)) state = FAILED;
         else state = IDLE;
     });
@@ -104,13 +119,17 @@ bool Game::load_all() {
 Game::~Game() {
     timer.stop();
     if (!thread.joinable()) return;
-    bg3_translate_stop(1), stop();
+    bg3_translate_stop(1), stop(), __atomic_store_n(&small_stop, 1, __ATOMIC_RELAXED);
     thread.join();
     bg3_translate_stop(0);
 }
 std::string Game::text() const {
     const char *why = __atomic_load_n(&trouble, __ATOMIC_ACQUIRE);
-    if (state == TRANSLATING) return "Preparing the game, once: " + std::to_string(bg3_translate_percent()) + " %";
+    if (state == TRANSLATING) { // about half a minute for the code and a minute for the textures
+        const uint32_t all = __atomic_load_n(&textures.files, __ATOMIC_RELAXED), have = __atomic_load_n(&textures.done, __ATOMIC_RELAXED);
+        const int percent = all ? 30 + (int)(have * 70ull / all) : bg3_translate_percent() * 30 / 100;
+        return "Preparing the game, once: " + std::to_string(percent) + " %";
+    }
     if (state == LOADING) {
         const uint64_t all = __atomic_load_n(&progress.all, __ATOMIC_RELAXED), have = __atomic_load_n(&progress.done, __ATOMIC_RELAXED);
         char s[120];
@@ -128,11 +147,11 @@ std::string Game::text() const {
     if (state == FAILED && !complete && why) return why;
     if (!complete) return seen.other_version ? "Another version of the game" : seen.there ? "The game isn't complete" : "The game isn't on the card yet";
     if (state == FAILED) return "Couldn't be prepared";
-    return fits ? "Baldur's Gate 3" : "Prepares the game first, about half a minute";
+    return prepared() ? "Baldur's Gate 3" : "Prepares the game first, about a minute and a half";
 }
 std::string Game::help() const {
     if (seen.other_version) return "The game on the card is another version than the one this port is made for: 4.1.1.7854485 for Linux. The README says how to get that one.";
-    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nThe launcher can download it if your Steam account owns it: 128 GB, and 156 GB of room on the card. Or copy the folders bin and Data of its Linux version into bg3-nx2/game, see the README.";
+    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nThe launcher can download it if your Steam account owns it: 128 GB, and 160 GB of room on the card. Or copy the folders bin and Data of its Linux version into bg3-nx2/game, see the README.";
     const int n = seen.missing + seen.wrong;
     char size[32];
     snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);

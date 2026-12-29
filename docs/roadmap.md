@@ -19,7 +19,7 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 | Entry | Choices | What it sets |
 |---|---|---|
 | Play | | |
-| Render resolution | **Dynamic (360p to 480p)**, 360p, 480p, 600p | `BG3_RENDER_SIZE`, `FSR2Mode` |
+| Render resolution | **480p**, 360p to 480p by the load, 600p | `BG3_RENDER_SIZE`, `FSR2Mode` |
 | Sun shadows | **Near**, far | `BG3_SUN_CASCADES` 2 or 4 |
 | Distant characters | **Move less often**, always move | `BG3_PEOPLE_RATE`, `BG3_PEOPLE_DISTANCE` |
 | Hair and cloth | **Move less often in the distance**, always move | `BG3_CLOTH_RATE`, `BG3_CLOTH_STEPS` |

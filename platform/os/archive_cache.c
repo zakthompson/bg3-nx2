@@ -24,14 +24,14 @@ typedef struct {
     int64_t at;      // in the file; a multiple of SLOT
     uint64_t used;   // when
     int file, users; // users: threads copying from it or filling it
-    uint8_t have, filling;
+    uint8_t have, filling, wanted; // wanted: which parts somebody has asked for, not only read ahead
 } Slot;
 static Slot g_slot[SLOTS];
 static int g_count, g_most;
 static uint64_t g_now, g_rand = 1;
 static GuestMutex g_lock;
 static GuestCond g_filled;
-static struct { uint64_t asked, asked_bytes, reads, read_bytes, passed, passed_bytes; } g_did;
+static struct { uint64_t asked, asked_bytes, reads, read_bytes, passed, passed_bytes, waited /* ns, of all threads */; } g_did;
 
 static char *g_path[256];
 static uint8_t g_blocks[256]; // whether this archive holds blocks of tiles
@@ -95,8 +95,61 @@ static Slot *take(int file, int64_t at) {
             s = victim();
         }
     }
-    if (s) s->file = file, s->at = at, s->have = 0;
+    if (s) s->file = file, s->at = at, s->have = s->wanted = 0;
     return s;
+}
+
+static ssize_t timed(ArchiveRead from, void *file, void *buf, size_t n, int64_t off) {
+    const uint64_t t = os_monotonic_ns();
+    const ssize_t r = from(file, buf, n, off);
+    __atomic_fetch_add(&g_did.waited, os_monotonic_ns() - t, __ATOMIC_RELAXED);
+    return r;
+}
+
+// Somebody goes through a large file in small steps, as the game does with textures, 64 KB at a time. Every read from the card takes a third of
+// a millisecond before the first byte comes, so from the third part in a row on the rest of the slot is taken along: a conversation in Act 3
+// had its textures about 1.8 s sooner (logs 422, 423). Threads that read the next slots meanwhile brought nothing more (logs 426, 429).
+// BG3_READ_AHEAD=0: nothing that wasn't asked for.
+static int ahead(void) {
+    static int on = -1;
+    if (on < 0) on = !getenv("BG3_READ_AHEAD") || atoi(getenv("BG3_READ_AHEAD"));
+    return on;
+}
+enum { PARTS = SLOT / PART };
+static int in_a_row(int id, int64_t at, size_t part, const Slot *s) { // whether the two parts before this one have been asked for
+    int n = 0;
+    while (n < 2 && part && s->wanted >> (part - 1) & 1) n++, part--;
+    if (n < 2 && !part && (s = find(id, at - SLOT)))
+        for (part = PARTS; n < 2 && s->wanted >> (part - 1) & 1; part--) n++;
+    return n == 2;
+}
+
+// Reads what is missing of `fill` into a slot. Called and left with the lock, which it lets go of meanwhile.
+static void fill_in(Slot *s, uint8_t fill, int64_t size, ArchiveRead from, void *file) {
+    const int64_t at = s->at;
+    s->filling = 1;
+    s->users++;
+    gm_unlock(&g_lock);
+    uint8_t got = 0;
+    uint64_t reads = 0, bytes = 0;
+    for (int p = 0; p < SLOT / PART;) {
+        int q = p;
+        while (q < SLOT / PART && fill >> q & 1) q++;
+        if (q == p) { p++; continue; }
+        int64_t start = at + (int64_t)p * PART, end = at + (int64_t)q * PART;
+        if (end > size) end = size;
+        ssize_t r = start < end ? from(file, s->mem + p * PART, (size_t)(end - start), start) : 0;
+        if (r == (start < end ? end - start : 0))
+            for (int k = p; k < q; k++) got |= (uint8_t)(1 << k);
+        reads++, bytes += r > 0 ? (uint64_t)r : 0;
+        p = q;
+    }
+    gm_lock(&g_lock);
+    g_did.reads += reads, g_did.read_bytes += bytes;
+    s->have |= got;
+    s->filling = 0;
+    s->users--;
+    gc_broadcast(&g_filled);
 }
 
 // Everything within one slot.
@@ -105,6 +158,8 @@ static ssize_t read_slot(int id, int64_t size, ArchiveRead from, void *file, uin
     size_t in = (size_t)(off - at);
     uint8_t want = 0;
     for (size_t p = in / PART; p <= (in + n - 1) / PART; p++) want |= (uint8_t)(1 << p);
+    const size_t first = in / PART;
+    uint64_t waits = 0; // since when
     gm_lock(&g_lock);
     Slot *s;
     for (;;) {
@@ -114,41 +169,23 @@ static ssize_t read_slot(int id, int64_t size, ArchiveRead from, void *file, uin
             return from(file, buf, n, off);
         }
         if ((s->have & want) == want) break;
+        if (!waits) waits = os_monotonic_ns();
         if (s->filling) {
             gc_wait(&g_filled, &g_lock, NULL);
             continue; // it may be another place's by now
         }
-        uint8_t fill = (g_blocks[id] ? ALL : want) & (uint8_t)~s->have;
-        s->filling = 1;
-        s->users++;
-        gm_unlock(&g_lock);
-        uint8_t got = 0;
-        uint64_t reads = 0, bytes = 0;
-        for (int p = 0; p < SLOT / PART;) {
-            int q = p;
-            while (q < SLOT / PART && fill >> q & 1) q++;
-            if (q == p) { p++; continue; }
-            int64_t start = at + (int64_t)p * PART, end = at + (int64_t)q * PART;
-            if (end > size) end = size;
-            ssize_t r = start < end ? from(file, s->mem + p * PART, (size_t)(end - start), start) : 0;
-            if (r == (start < end ? end - start : 0))
-                for (int k = p; k < q; k++) got |= (uint8_t)(1 << k);
-            reads++, bytes += r > 0 ? (uint64_t)r : 0;
-            p = q;
-        }
-        gm_lock(&g_lock);
-        g_did.reads += reads, g_did.read_bytes += bytes;
-        s->have |= got;
-        s->filling = 0;
-        s->users--;
-        gc_broadcast(&g_filled);
+        uint8_t fill = g_blocks[id] ? ALL : ahead() && in_a_row(id, at, first, s) ? (uint8_t)(ALL << first) : want;
+        fill &= (uint8_t)~s->have;
+        fill_in(s, fill, size, from, file);
         if ((s->have & want) != want) { // the file will say what is wrong
             gm_unlock(&g_lock);
             return from(file, buf, n, off);
         }
         break;
     }
+    if (waits) __atomic_fetch_add(&g_did.waited, os_monotonic_ns() - waits, __ATOMIC_RELAXED);
     s->used = ++g_now;
+    s->wanted |= want;
     s->users++;
     gm_unlock(&g_lock);
     memcpy(buf, s->mem + in, n);
@@ -184,7 +221,7 @@ ssize_t archive_read(int id, int64_t size, ArchiveRead from, void *file, void *b
     log_read(id, off, n);
     __atomic_fetch_add(direct ? &g_did.passed : &g_did.asked, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(direct ? &g_did.passed_bytes : &g_did.asked_bytes, n, __ATOMIC_RELAXED);
-    if (direct) return from(file, buf, n, off);
+    if (direct) return timed(from, file, buf, n, off);
     size_t done = 0;
     while (done < n) {
         size_t part = SLOT - (size_t)((off + (int64_t)done) & (SLOT - 1));
@@ -205,11 +242,11 @@ uint64_t archive_bytes_read(void) {
 void archive_report(char *text, size_t size) {
     static uint64_t then;
     if (!then) then = g_start;
-    uint64_t v[6], *from = &g_did.asked, now = os_monotonic_ns();
-    for (int i = 0; i < 6; i++) v[i] = __atomic_exchange_n(from + i, 0, __ATOMIC_RELAXED);
+    uint64_t v[7], *from = &g_did.asked, now = os_monotonic_ns();
+    for (int i = 0; i < 7; i++) v[i] = __atomic_exchange_n(from + i, 0, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_reported, v[3] + v[5], __ATOMIC_RELAXED);
-    snprintf(text, size, "archives, last %.0f s: %llu reads of %llu MiB, for which %llu of %llu MiB from the card; and %llu large ones, %llu MiB; cache %d MiB",
+    snprintf(text, size, "archives, last %.0f s: %llu reads of %llu MiB, for which %llu of %llu MiB from the card; and %llu large ones, %llu MiB; %.2f s of waiting for the card; cache %d MiB",
              (double)(now - then) / 1e9, (unsigned long long)v[0], (unsigned long long)v[1] >> 20, (unsigned long long)v[2],
-             (unsigned long long)v[3] >> 20, (unsigned long long)v[4], (unsigned long long)v[5] >> 20, g_count);
+             (unsigned long long)v[3] >> 20, (unsigned long long)v[4], (unsigned long long)v[5] >> 20, (double)v[6] / 1e9, g_count);
     then = now;
 }

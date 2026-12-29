@@ -1,11 +1,12 @@
-// The game itself, for the launcher's page: is it on the card, and is its code translated? Downloads it from Steam if the player wants
-// that, and makes the translation when it is needed.
+// The game itself, for the launcher's page: is it on the card, and is it prepared? Downloads it from Steam if the player wants that. Preparing
+// it means to translate its code, and to write its large textures again without their finest level (small_textures.h).
 #pragma once
 #include <borealis.hpp>
 #include <functional>
 #include <string>
 #include <thread>
 extern "C" {
+#include "../platform/os/small_textures.h"
 #include "game_files.h"
 #include "game_load.h"
 }
@@ -18,12 +19,12 @@ class Game { // for the interface's thread
     explicit Game(const GamePlace &p) : at(p) { look(); }
     ~Game();
     bool look();              // again; true: all the files are there
-    bool translated() const { return fits; }
+    bool prepared() const { return fits && !textures_missing(); }
     bool working() const { return state == TRANSLATING; }
     bool loading() const { return state == LOADING; }
     bool signed_in() const;
-    void translate(bool then_done); // begins; `changed` tells about every step. then_done: `done` at the end, if it can be played
-    void load();              // begins or goes on, and translates after it
+    void prepare(bool then_done); // begins; `changed` tells about every step. then_done: `done` at the end, if it can be played
+    void load();              // begins or goes on, and prepares the game after it
     void stop();              // the download; what has come stays
     std::string text() const; // a few words for the page
     std::string help() const; // what to do when files are missing
@@ -33,6 +34,8 @@ class Game { // for the interface's thread
     enum { IDLE, TRANSLATING, LOADING, DONE, FAILED };
     void begin(int what, const char *why, std::function<bool()> work, std::function<void(bool)> after);
     bool load_all();
+    bool textures_missing() const; // and there is room for them; the game also runs without them
+    std::string small() const { return at.game + "/Data/TexturesSmall.pak"; }
     void note(const char *text) const;
     void tell(const char *why) { __atomic_store_n(&trouble, why, __ATOMIC_RELEASE); }
     GamePlace at;
@@ -45,6 +48,9 @@ class Game { // for the interface's thread
     uint64_t came_before = 0;    // for the speed, about every 5 seconds
     double speed = 0;
     int ticks = 0;
+    SmallTextures textures{}; // __atomic
+    int small_stop = 0;       // __atomic
+    bool small_failed = false; // not again before the next start
     std::function<void(bool)> after;
     std::thread thread;
     brls::RepeatingTimer timer;

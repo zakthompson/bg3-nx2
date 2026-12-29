@@ -12,6 +12,7 @@ void switch2_memory_test(const char *file); // tells in the log which ways of ma
 void switch2_stack_test(const char *path); // does looking at another thread's stack crash?
 void switch2_translate_test(const char *threads, const char *bin, const char *to); // "5,3": the time with 5 threads, then with 3
 void switch2_net_test(void); // how long the system keeps the memory lent to it for the network
+void switch2_card_test(const char *path); // tells in the log how fast this file on the card can be read
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
 void switch2_stuck_file(const char *path); // for os_stuck_report; made at the start, as nothing may be left that could open it later
 void switch2_log_start(void); // from now on a thread writes stderr to its file

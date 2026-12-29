@@ -361,7 +361,8 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
 DEF_VK_DIR6(vkCmdDrawIndexed)
 DEF_VK_DIR6(vkCmdPushConstants)
 /* BG3_TILE_LOG=1: how many pieces of textures arrive in each frame, to see how long the streamed ones take after a change of scene.
- * A line for every 30 frames in which some did: "pieces/thousands of texels" each. 2: also who sends the hundredth piece of a frame, four times. */
+ * A line for every 30 frames in which some did: "pieces/thousands of texels" each. 2: also who sends the hundredth piece of a frame, four times, if it is a
+ * streamed one (144x144); 200 and more at once are the first filling while loading. 3: also every whole texture from a million texels on. */
 static uint32_t g_tiles, g_tile_texels;
 void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp); /* threads.c */
 static int tile_log_on(void) {
@@ -390,8 +391,11 @@ static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
     if (tile_log_on()) {
         const uint32_t n = (uint32_t)SYSV_ARG4(c), was = __atomic_fetch_add(&g_tiles, n, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_tile_texels, (uint32_t)texels, __ATOMIC_RELAXED);
+        if (tile_log_on() == 3 && texels >= 1000000)
+            fprintf(stderr, "[texture] %.2f s: %ux%u, level %u, %u at once, %.1f million texels, image %llx\n", (double)os_monotonic_ns() / 1e9, r->imageExtent.width, r->imageExtent.height,
+                    r->imageSubresource.mipLevel, n, (double)texels / 1e6, (unsigned long long)SYSV_ARG2(c));
         static int said;
-        if (tile_log_on() == 2 && was < 100 && was + n >= 100 && texels < 1000000 && __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 4) {
+        if (tile_log_on() == 2 && was < 100 && was + n >= 100 && n < 200 && r->imageExtent.width == 144 && r->imageExtent.height == 144 && __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 4) {
             fprintf(stderr, "[tiles] piece %u of this frame, %u at once, %ux%u texels, comes from\n", was + n, n, r->imageExtent.width, r->imageExtent.height);
             bg3_print_stack(bg3_current_thread(), c->r[R_RSP]);
         }
@@ -1583,6 +1587,14 @@ static inline int vk_vrs_mode(void) {
     return g_vrs_mode;
 }
 
+// BG3_EFFECTS_RATE=2 or 4: in the pass with everything that can be seen through (fire, smoke, magic, glass), one calculation for 2x2 or 4x4
+// pixels. Edges of what is drawn stay as sharp as they are. BG3_AB=rate:<s> compares.
+static int vk_effects_rate(void) {
+    static int rate = -1;
+    if (rate < 0) { const char *e = getenv("BG3_EFFECTS_RATE"); const int v = e ? atoi(e) : 0; rate = v == 2 || v == 4 ? v : 0; }
+    return rate;
+}
+
 static inline int vk_shad_mode(void) {
     if (g_shad_mode < 0) {
         const char *e = getenv("BG3_SHAD");
@@ -1633,7 +1645,7 @@ static int world_hidden(uint64_t frame) {
 }
 
 static inline int vk_hooks_active(void) {
-    return vk_hide_world() || bg3_vk_index_on() || vk_prof_enabled() || vk_vrs_mode() > 0 || vk_shad_mode() > 0 ||
+    return vk_hide_world() || bg3_vk_index_on() || vk_prof_enabled() || vk_vrs_mode() > 0 || vk_effects_rate() || vk_shad_mode() > 0 ||
            vk_skip_vel_enabled() || vk_no_zpre_enabled() || vk_ubwc_enabled() ||
            vk_cvrs_mode() >= 3;
 }
@@ -3295,7 +3307,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     uint64_t fidx = __atomic_load_n(&g_frame_idx, __ATOMIC_RELAXED);
 
     /* Lamps have D32, the sun D16, and the picture's own depth has a stencil. */
-    if (cbi) cbi->index.shadow = att_cnt == 1 && w == h && (f0 == VK_FORMAT_D16_UNORM || f0 == VK_FORMAT_D32_SFLOAT);
+    if (cbi) cbi->index.shadow = att_cnt == 1 && w == h && (f0 == VK_FORMAT_D16_UNORM || f0 == VK_FORMAT_D32_SFLOAT) ? w <= 512 ? 3 : w >= 2048 ? 2 : 1 : 0;
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (cbi && bg3_unseen_wanted() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
         cbi->unseen = att_cnt == 1 ? UNSEEN_DEPTH : att_cnt == 6 ? UNSEEN_PICTURE : att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT ? UNSEEN_MOVED : 0;
@@ -3303,8 +3315,9 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (cbi && vk_unseen_sun() && att_cnt == 1 && w == h && w == 1024 && f0 == VK_FORMAT_D16_UNORM && !bg3_ab_off("behind"))
         cbi->unseen = UNSEEN_SUN, cbi->unseen_map = (uint64_t)(uintptr_t)bi->framebuffer;
     if (cbi && bg3_visible_wanted()) cbi->seen = bg3_visible_wanted() == 2 ? att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM : att_cnt == 6 && w > h && is_main_depth(df);
+    const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
+    if (see_through && g_vrs_cmd && vk_effects_rate() && !bg3_ab_off("rate")) out_vrs->width = out_vrs->height = (uint32_t)vk_effects_rate();
     if (cbi && __builtin_expect(vk_test_passes(), 0)) {
-        const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
         const int lamp = att_cnt == 1 && w == h && w <= 512 && f0 == VK_FORMAT_D32_SFLOAT;
         const int sun = att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM;
         if ((see_through && bg3_ab_off("effects")) || (lamp && bg3_ab_off("lamps")) || (sun && bg3_ab_off("sun"))) {
@@ -4229,7 +4242,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     VkPhysicalDeviceFragmentShadingRateFeaturesKHR vrs_feat;
     int vrs_injected = 0;
-    if (vk_vrs_mode() > 0 && sup && ec < 128) {
+    if ((vk_vrs_mode() > 0 || vk_effects_rate()) && sup && ec < 128) {
         int has_vrs = 0;
         for (uint32_t j = 0; j < sup_n; j++) {
             if (strcmp(sup[j].extensionName, "VK_KHR_fragment_shading_rate") == 0) {
@@ -4272,7 +4285,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
                     ci.pNext = &vrs_feat;
                 }
                 vrs_injected = 1;
-                LOGI("VKOPT VRS: requesting VK_KHR_fragment_shading_rate (mode=%d)", vk_vrs_mode());
+                LOGI("VKOPT VRS: requesting VK_KHR_fragment_shading_rate (mode=%d, effects %d)", vk_vrs_mode(), vk_effects_rate());
             } else {
                 LOGI("VKOPT VRS: extension present but pipelineFragmentShadingRate=0; skipping");
             }

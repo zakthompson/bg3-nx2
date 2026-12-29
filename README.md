@@ -34,7 +34,7 @@ translator and most of the runtime are that project's work.
 
 - A Switch 2 that runs homebrew through [kaiHEN](https://github.com/ouncebrew/kaihen)
 - Baldur's Gate 3 on Steam
-- An SD card **formatted as exFAT**, with about 156 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
+- An SD card **formatted as exFAT**, with about 160 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
 
 ## Installing
 
@@ -52,7 +52,8 @@ two ways to get the game's files: the launcher downloads them on the Switch 2, o
    This also syncs your saves; see below.
 3. Go back, choose Play and then "Download from Steam". It is 128 GB; put the console on its charger. You can stop at any
    time, and it goes on from there later. Every piece is checked.
-4. At the end the launcher translates the game's program for the console, which takes about half a minute. Then choose Play.
+4. At the end the launcher prepares the game, once, which takes about a minute and a half: it translates the game's program
+   for the console, and writes smaller copies of its largest textures (3.5 GB), so that they load faster. Then choose Play.
 
 The launcher isn't made by Valve. It speaks to Steam's servers the way Steam's own program does, which Steam's
 [terms](https://store.steampowered.com/subscriber_agreement/) don't expressly allow. If you'd rather not, don't sign in, and
@@ -101,14 +102,15 @@ bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folder
 ```
 
 **3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
-time it translates the game's program for the console, which takes about half a minute; then the game starts.
+time it prepares the game, which takes about a minute and a half: it translates the game's program for the console, and writes
+smaller copies of its largest textures (3.5 GB), so that they load faster. Then the game starts.
 
 ### Saves and updates
 
 **Your saves, if you like:** choose "Steam cloud" in the launcher and scan the code with the Steam app. From then on, saves
 are synced by themselves whenever the console is online.
 
-**Updating:** replace the two `.nro` files. If the translation has to be made again, the launcher does it.
+**Updating:** replace the two `.nro` files. If something has to be prepared again, the launcher does it.
 
 ## Documentation
 

@@ -5,6 +5,7 @@
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
 //   sdmc:/bg3-nx2/models.bin            orders of models' triangles that were worked out earlier (order_cache.h)
 //   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
+#include "../os/small_textures.h"
 #include "../os/save_sender.h"
 #include "../os/blocks.h"
 #include "bg3_cpu.h"
@@ -216,6 +217,8 @@ int main(int argc, char **argv) {
     // Without these four Act 3 ran out of memory after ten minutes of walking about (log 351); with them it lasted 40 (log 355). The first block for uploads 24 instead of 88 MiB; the game
     // gets no pipeline cache from us, the driver reads shaders from a store of our own on the card (its usual one is shared by all programs, and full); and what that frees outside goes into the game's region.
     setenv("BG3_STAGING_MB", "24", 0);
+    struct stat small;
+    if (!stat("/bg3-nx2/game/Data/TexturesSmall.pak", &small)) setenv("BG3_SLIM_TEXTURES", "0", 0); // they already come without it (small_textures.c)
     setenv("BG3_SLIM_TEXTURES", "1024", 0); // about 280 MiB more room in Act 3 at no cost in speed (logs 360 to 363)
     setenv("BG3_DRIVER_SHADERS", "1", 0), setenv("MESA_SHADER_CACHE_DIR", ROOT "/shaders", 0);
     setenv("BG3_HEAP_LEFT_MB", "448", 0);
@@ -269,6 +272,20 @@ int main(int argc, char **argv) {
     }
     if (getenv("BG3_NET_TEST")) switch2_net_test();
     if (getenv("BG3_STACK_TEST")) switch2_stack_test("sdmc:/switch/bg3-nx2/bg3-nx2.nro");
+    if (getenv("BG3_CARD_TEST")) {
+        switch2_card_test("/bg3-nx2/game/Data/Models.pak");
+        switch2_log_flush();
+        show_end(text, "The card test is done. Nothing else runs in this start.");
+        os_exit(0);
+    }
+    if (getenv("BG3_MAKE_SMALL_TEXTURES")) { // =<threads>
+        const uint64_t from = os_monotonic_ns();
+        const int ok = small_textures_make("/bg3-nx2/game/Data", "/bg3-nx2/game/Data/TexturesSmall.pak", atoi(getenv("BG3_MAKE_SMALL_TEXTURES")), NULL, NULL);
+        fprintf(stderr, "[textures] %s after %.1f s\n", ok ? "made" : "not made", (double)(os_monotonic_ns() - from) / 1e9);
+        switch2_log_flush();
+        show_end(text, ok ? "The small textures are made. Nothing else runs in this start." : "The small textures could not be made; see the log.");
+        os_exit(0);
+    }
     if (getenv("BG3_MEMORY_TEST")) {
         switch2_memory_test(ROOT "/bg3.nxi");
         switch2_log_flush();

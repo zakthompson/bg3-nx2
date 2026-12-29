@@ -201,6 +201,16 @@ they are). `BG3_SHADOW_MODELS` is the error allowed in millimetres, 40 by defaul
 their size. Only pipelines that read nothing but a position of three floats use them, so models with holes in their textures and
 characters, whose positions are packed, cast their full shadows. In the first level 2.7 million vertices become 1.1.
 
+## Smaller copies of the large textures
+
+Each file in `Textures.pak` is one LZ4 block with the finest level of the texture first, so that level is read even though nobody needs it
+at 480p. `platform/os/small_textures.c` writes the 6023 textures from 1024 pixels on again without it, into `Data/TexturesSmall.pak`: 3.3
+instead of 11.4 GiB. The launcher makes it when it prepares the game (62 s on the console). The game uses it by itself, as it takes a file from
+the archive with the highest priority; nothing is patched, and without the archive everything works as before. Then `BG3_SLIM_TEXTURES`,
+which leaves the same level out of the graphics memory (`vk_slim.c`), is off, or a second level would go.
+
+`archive_cache.c` also reads the rest of a 1 MiB slot along when somebody goes through a file in small steps (`BG3_READ_AHEAD=0`: not).
+
 ## When the game's place in memory is taken
 
 The translation is made for the game at 0x140000000. The console's kernel places its regions at random when the homebrew menu starts,

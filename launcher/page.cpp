@@ -57,7 +57,7 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
                 first->open();
             });
             help->open();
-        } else if (!game->translated()) game->translate(true);
+        } else if (!game->prepared()) game->prepare(true);
         else go();
         return true;
     });

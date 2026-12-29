@@ -46,6 +46,24 @@ static void *reader(void *seed) {
 int main(void) {
     assert(archive_id("/x/thing.txt") == -1 && archive_id("pak") == -1);
     assert(archive_id(file[0].path) == archive_id(file[0].path) && archive_id(file[0].path) != archive_id(file[1].path));
+    { // one after the other in steps of 64 KB, as large textures are read: few reads from the file. A single small one: only its part
+        const int id = archive_id(file[1].path);
+        static uint8_t buf[65536];
+        setenv("BG3_FREE_MB", "6000", 1);
+        for (int64_t off = 0; off < 10 << 20; off += (int64_t)sizeof buf) {
+            assert(archive_read(id, file[1].size, from, (void *)1, buf, sizeof buf, off) == (ssize_t)sizeof buf);
+            for (size_t k = 0; k < sizeof buf; k++) assert(buf[k] == byte_at(1, off + (int64_t)k));
+        }
+        assert(reads == 12 && archive_bytes_read() == 10 << 20);
+        assert(archive_read(id, file[1].size, from, (void *)1, buf, 5000, (20 << 20) + (300 << 10)) == 5000);
+        assert(reads == 13 && archive_bytes_read() == (10 << 20) + (128 << 10));
+        // up to the file's end
+        for (int64_t off = 39 << 20; off < file[1].size; off += (int64_t)sizeof buf) {
+            const int64_t want = file[1].size - off < (int64_t)sizeof buf ? file[1].size - off : (int64_t)sizeof buf;
+            assert(archive_read(id, file[1].size, from, (void *)1, buf, sizeof buf, off) == want);
+            for (int64_t k = 0; k < want; k++) assert(buf[k] == byte_at(1, off + k));
+        }
+    }
     const char *left[] = {"6000", "300", "500"}; // MiB of free memory: it grows, shrinks, stays
     for (int round = 0; round < 3; round++) {
         setenv("BG3_FREE_MB", left[round], 1);
