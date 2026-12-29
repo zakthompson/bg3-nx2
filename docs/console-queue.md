@@ -1003,4 +1003,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     `gpu_cache.c` now maps such memory uncached for the chip. **Logs 509 to 522: 14 of 14 loads reach the world, no graphics error in any log.** With one failure in three starts that would be luck in 1 of 290 series.
     **The gain is still there (log 523, one walk): 5,801 ns per draw in the depth-only pass and 7,403 in the picture,** 4.3 and 6% less than with the driver as it is (481, 484); before the fix it was 7.8 and 4.6% (482, 483).
     Ruled out on the way: memory that is gone for a moment while the kernel changes what lies beside it (log 508: 15,000 to 89,000 changes in each of six cases, no fault).
+  - **"Processor speed: higher" (`BG3_CPU_MHZ=1200`) works docked (log 524):** 998 to 1190 MHz once the world is played, the graphics chip and the memory as before; the system takes it back at HOME, on return it is set again, and after quitting it is 998.
+    Not tried yet: handheld mode (does the system keep it, heat, battery) and what it brings with today's version.
   - The log is written to the card only every 15 s, so its last lines say nothing about where a crash was. `BG3_LOG_SOON=1` writes at once.
