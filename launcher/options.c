@@ -14,7 +14,8 @@ const Option bg3_options[] = {
     {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
     {"Shade in corners", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Softer shadows, less even in large battles"}}},
-    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"}}},
+    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"},
+                            {"Hidden sooner", "BG3_PEOPLE_DISTANCE=20", "Beyond 20 m, not 30; steadier in cities"}}},
     // Normal is 1100 MHz in handheld mode and 998 docked. What the steps are: platform/os/clock_plan.h
     {"Processor speed", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities; warmer, shorter battery life"},
                          {"Highest", "BG3_CPU_MHZ=1300", "Steadiest; warmest, shortest battery life"}}},

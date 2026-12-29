@@ -22,7 +22,7 @@ Asked for on 2026-12-28. Queued behind the work on speed and correctness; neithe
 | Render resolution | **480p**, 360p to 480p by the load, 600p | `BG3_RENDER_SIZE`, `FSR2Mode` |
 | Sun shadows | **Near**, far | `BG3_SUN_CASCADES` 2 or 4 |
 | Shade in corners | **In conversations**, always | `BG3_CORNERS` 2 or 1 |
-| Distant characters | **Move less often**, always move | `BG3_PEOPLE_RATE`, `BG3_PEOPLE_DISTANCE` |
+| Distant characters | **Move less often**, always move, hidden sooner (20 m) | `BG3_PEOPLE_RATE`, `BG3_PEOPLE_DISTANCE` |
 | Hair and cloth | **Move less often in the distance**, always move | `BG3_CLOTH_RATE`, `BG3_CLOTH_STEPS` |
 | Frame counter | **Off**, on | `BG3_SHOW_FPS` |
 | Steam cloud | Sign in, sync now, sign out | below |
