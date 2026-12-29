@@ -23,6 +23,7 @@ pub mod nxi;
 pub mod trampolines;
 
 mod engine;
+mod translate;
 mod x87_env;
 
 pub use engine::{code_table_slots_ptr, is_guest_code_va, nt_fast_lookup_global, nt_table_hit_global, landing_pad};

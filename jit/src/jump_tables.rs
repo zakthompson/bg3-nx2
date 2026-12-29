@@ -4,6 +4,8 @@
 //! be found on the PC.
 use crate::decoder::{explore, DecodedFunction, MappedPe};
 use iced_x86::{ConditionCode, FlowControl, Instruction, InstructionInfoFactory, Mnemonic, OpAccess, OpKind, Register};
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]

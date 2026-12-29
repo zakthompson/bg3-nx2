@@ -23,9 +23,9 @@
 
 #![allow(dead_code)]
 
-use crate::arena::{
-    WxArena, CODE_TABLE_HASH_MUL, CODE_TABLE_HASH_SHIFT,
-};
+#[cfg(not(feature = "console"))]
+use crate::{abi::CODE_TABLE_HASH_MUL, arena::WxArena};
+use crate::abi::CODE_TABLE_HASH_SHIFT;
 use crate::arm64_asm::{Arm64Asm, Cond, FP, LR, SP, XZR};
 use crate::cpu::*;
 use crate::decoder::{DecodedFunction, MappedPe};
@@ -33,16 +33,21 @@ const OFF_SWITCH_CASE: u32 = core::mem::offset_of!(crate::cpu::SeCpu, switch_cas
 const OFF_MXCSR: u32 = core::mem::offset_of!(crate::cpu::SeCpu, mxcsr) as u32;
 use crate::lanes;
 use crate::lower::{compute_live_flags_detailed, gpr_info, xmm_index, CompiledCode};
+#[cfg(not(feature = "console"))]
 use crate::memory::{
     se_jit_dynarec_miss, se_jit_finish_dynarec_call, se_jit_lock_cmpxchg16b, se_jit_rep_string,
 };
+#[cfg(not(feature = "console"))]
 use crate::lower::se_jit_idiv;
 use iced_x86::{
     Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, InstructionInfoFactory,
     Mnemonic, OpKind, Register, RflagsBits,
 };
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(feature = "console"))]
 use std::sync::OnceLock;
 
 pub use crate::trampolines::*;
@@ -53,13 +58,17 @@ const VT2: u32 = 18;
 const VT3: u32 = 19;
 const VT4: u32 = 20;
 
+#[cfg(not(feature = "console"))]
 pub struct DynarecTrampolines {
     pub enter: DynarecEnterFn,
     pub rt: Box<DynarecRuntime>,
 }
+#[cfg(not(feature = "console"))]
 unsafe impl Send for DynarecTrampolines {}
+#[cfg(not(feature = "console"))]
 unsafe impl Sync for DynarecTrampolines {}
 
+#[cfg(not(feature = "console"))]
 static TRAMPS: OnceLock<DynarecTrampolines> = OnceLock::new();
 
 // Diagnostic fallback counters (indexed by iced_x86 Mnemonic as usize, up to 2048).
@@ -94,6 +103,7 @@ pub fn format_top_fallbacks() -> String {
 pub static ENTRY_MAP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Initialize the per-process Dynarec entry stub and shared trampolines once.
+#[cfg(not(feature = "console"))]
 pub fn init_trampolines(arena: &WxArena, table_ptr: u64) -> &'static DynarecTrampolines {
     TRAMPS.get_or_init(|| {
         let call_c_abi = arena.emit(&emit_tramp_call_c_abi().unwrap()).unwrap() as usize;
@@ -131,6 +141,7 @@ pub fn init_trampolines(arena: &WxArena, table_ptr: u64) -> &'static DynarecTram
     })
 }
 
+#[cfg(not(feature = "console"))]
 #[inline(always)]
 pub fn dynarec_enter_fn() -> Option<DynarecEnterFn> {
     TRAMPS.get().map(|t| t.enter)

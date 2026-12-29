@@ -1,0 +1,9 @@
+[package]
+name = "bg3-std"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The few parts of Rust's standard library that the translator uses, for the console"
+
+[dependencies]
+hashbrown = "0.17"

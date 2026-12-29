@@ -1,0 +1,17 @@
+[package]
+name = "bg3-translate"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The translator (../src) without an operating system, for the first start on the console"
+
+[features]
+default = ["console"]
+console = []
+
+[dependencies]
+std = { package = "bg3-std", path = "std" }
+iced-x86 = { version = "1.22", default-features = false, features = ["no_std", "decoder", "instr_info", "intel"] }
+cranelift-codegen = { version = "0.138", default-features = false, features = ["core", "arm64", "unwind"] }
+cranelift-frontend = { version = "0.138", default-features = false, features = ["core"] }
+target-lexicon = { version = "0.13", default-features = false }

@@ -15,6 +15,8 @@
 use crate::decoder::DecodedFunction;
 use crate::lower::xmm_index;
 use iced_x86::{FlowControl, Instruction, InstructionInfoFactory, Mnemonic as M, OpKind};
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

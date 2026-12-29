@@ -5,6 +5,11 @@ const CODE_TABLE_BITS: u32 = 20;
 pub const CODE_TABLE_MASK: usize = CODE_TABLE_SLOTS - 1;
 pub const CODE_TABLE_HASH_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
 pub const CODE_TABLE_HASH_SHIFT: u32 = 64 - CODE_TABLE_BITS;
+/// Where the search for the function at this address begins.
+#[inline(always)]
+pub fn code_table_hash(target: u64) -> usize {
+    ((target.wrapping_mul(CODE_TABLE_HASH_MUL)) >> CODE_TABLE_HASH_SHIFT) as usize & CODE_TABLE_MASK
+}
 /// Extra trailing linear-probe slots so `slots[h + 0..8]` NEVER wraps or bounds-faults in ARM64 inline probe!
 pub const CODE_TABLE_PROBE_PAD: usize = 8;
 

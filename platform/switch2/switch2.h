@@ -10,6 +10,7 @@ void switch2_start_monitor(void);
 void switch2_clock_end(void); // the processor back at its normal rate, if it was raised (monitor.c)
 void switch2_memory_test(const char *file); // tells in the log which ways of mapping memory in pieces work; `file` is one to read
 void switch2_stack_test(const char *path); // does looking at another thread's stack crash?
+void switch2_translate_test(const char *threads, const char *bin, const char *to); // "5,3": the time with 5 threads, then with 3
 void switch2_net_test(void); // how long the system keeps the memory lent to it for the network
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
 void switch2_stuck_file(const char *path); // for os_stuck_report; made at the start, as nothing may be left that could open it later

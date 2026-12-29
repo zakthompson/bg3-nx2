@@ -34,7 +34,8 @@ It can be stopped and run again. It expects
 
 | Command | What it does |
 |---|---|
-| `tools/build_aot.sh` | Translates and links the game (1 to 2 minutes). It reads `bg3`, `libOsiris.so` and `libBink2x64.so` from `$BG3NX_FAST/game-bin` |
+| `tools/test_translate.sh` | Compares the translation that the console's version of the translator makes with the usual one |
+| `tools/build_aot.sh` | Translates and links the game (about 10 seconds, after the translator itself is built). It reads `bg3`, `libOsiris.so` and `libBink2x64.so` from `$BG3NX_FAST/game-bin` |
 | `tools/build_mac.sh` | Builds the Mac test harness |
 | `tools/run_mac.sh 300` | Runs the game in it for 300 seconds. `BG3_SHOT_EVERY=5` saves a picture every 5 seconds |
 | `tools/pad.sh down ry+` | Presses buttons and moves sticks in the running game |

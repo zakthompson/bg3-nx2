@@ -65,7 +65,7 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 
 **Tests use copies: nothing is written to a real Steam cloud without the owner's explicit yes.**
 
-## 3. Installing and updating (2026-12-28; translating on the console is decided, nothing of it is built)
+## 3. Installing and updating (2026-12-28; translating on the console is decided and being built)
 
 **Goal: no builder on a computer, and two ways that the player can choose from:**
 
@@ -76,7 +76,7 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 
 
 - **What stands in the way is one file:** `bg3.nxi`, the game's code translated for the console (236 MB). It comes from the game's program, so it can't be handed out with ours. Today a computer makes it.
-- **It can be made on the console, once, at the first start.** The translation needs nothing but the game's three program files and no hand work. Measured on the Mac with 3 threads: 63 s, 1.9 GB of memory, then 2 s and 1 GB for linking (with a build of the translator of 2026-12-25). On the console a few minutes are expected, not measured. To be done: the translator is written in Rust and hasn't been built for the console.
+- **It can be made on the console, once, at the first start.** The translation needs nothing but the game's three program files and no hand work. The translator (Rust) builds for the console without an operating system, as part of `rt/`, from the same source files (`jit/console`). **On the Mac this version makes the same file as the usual one, byte for byte** (`tools/test_translate.sh`): 6 s with 3 threads, 20 s with one, 1.0 GB of memory. **On the console, too: the same SHA-256, in 27 s with 5 threads and 38 s with 3** (docked, 998 MHz, log 391; `BG3_TRANSLATE_TEST=5,3`). Next: the launcher starts it when it is needed.
 - This doesn't go against `decisions/002`: nothing is translated while playing.
 - **The game's version is fixed.** Our changes name about 180 addresses in the game, so the program must check the version and say so if it is another. Steam still hands out the older version by its number (`tools/fetch_linux_data.sh`).
 - **Getting the Linux files is the harder part for a player:** Steam on Windows or a Mac doesn't install them by itself. Today it takes DepotDownloader (128 GB to download, 155 GB on the card). The same steps go into the README in any case.

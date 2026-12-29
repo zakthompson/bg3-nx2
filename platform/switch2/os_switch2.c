@@ -1,5 +1,6 @@
 // os.h on the Switch 2: the only file that calls the kernel directly.
 #include "../os/os.h"
+#include "../../runtime/src/translate.h"
 #include "../os/blocks.h"
 #include "../os/linux_api.h"
 #include "../os/pieces.h"
@@ -743,6 +744,31 @@ bool os_network(int on) {
     if (R_FAILED(rc)) return fprintf(stderr, "[cloud] no network: 0x%x\n", rc), false;
     if (!(ready = !curl_global_init(CURL_GLOBAL_DEFAULT))) fprintf(stderr, "[cloud] curl doesn't start\n"); // tried again with the next save
     return ready;
+}
+// Makes the translation of the game, and says how long it takes and the file's SHA-256, to compare with one made on a computer.
+void switch2_translate_test(const char *threads, const char *bin, const char *to) {
+    uint8_t *part = malloc(8 << 20);
+    for (const char *t = threads; part && t && *t; t = strchr(t, ',') ? strchr(t, ',') + 1 : NULL) {
+        fprintf(stderr, "[translate] %llu MiB free\n", (unsigned long long)os_free_memory() >> 20);
+        const int failed = bg3_translate(bin, to, atoi(t));
+        fprintf(stderr, "[translate] %llu MiB free after it\n", (unsigned long long)os_free_memory() >> 20);
+        switch2_log_flush();
+        if (failed) break;
+        const int f = open(to, O_RDONLY);
+        Sha256Context sum;
+        sha256ContextCreate(&sum);
+        uint64_t size = 0;
+        for (ssize_t n; f >= 0 && (n = read(f, part, 8 << 20)) > 0; size += (uint64_t)n) sha256ContextUpdate(&sum, part, (size_t)n);
+        if (f >= 0) close(f);
+        uint8_t is[32];
+        char text[65];
+        sha256ContextGetHash(&sum, is);
+        for (int i = 0; i < 32; i++) snprintf(text + 2 * i, 3, "%02x", is[i]);
+        fprintf(stderr, "[translate] %llu bytes, SHA-256 %s\n", (unsigned long long)size, text);
+        switch2_log_flush();
+    }
+    free(part);
+    remove(to);
 }
 void switch2_net_test(void) {
     enum { SIZE = 4 << 20 };

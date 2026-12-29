@@ -273,6 +273,12 @@ int main(int argc, char **argv) {
         show_end(text, "The memory test is done. Nothing else runs in this start.");
         os_exit(0);
     }
+    if (getenv("BG3_TRANSLATE_TEST")) {
+        switch2_translate_test(getenv("BG3_TRANSLATE_TEST"), ROOT "/game/bin", ROOT "/translated.nxi");
+        switch2_log_flush();
+        show_end(text, "The translation test is done. Nothing else runs in this start.");
+        os_exit(0);
+    }
     // Nearly all memory in one region, before anything else is in the way (platform/os/blocks.h). What stays outside is for all
     // requests below 128 KiB of our own and the driver's. BG3_HEAP_LEFT_MB=0: many regions of 800 MiB, as it was before.
     if (getenv("BG3_BIG_LEAST")) switch2_big_from(strtoull(getenv("BG3_BIG_LEAST"), NULL, 10) << 10); // KiB; big_malloc.c

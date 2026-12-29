@@ -49,7 +49,7 @@ impl CodeTable {
 
     #[inline(always)]
     pub fn hash(target: u64) -> usize {
-        ((target.wrapping_mul(CODE_TABLE_HASH_MUL)) >> CODE_TABLE_HASH_SHIFT) as usize & CACHE_MASK
+        code_table_hash(target)
     }
 
     #[inline(always)]

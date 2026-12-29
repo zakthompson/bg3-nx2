@@ -17,6 +17,9 @@ path = "src/bin/bg3_aot.rs"
 name = "bg3-link"
 path = "src/bin/bg3_link.rs"
 
+[features]
+console = [] # only console/ sets it, which compiles the same files without an operating system
+
 [dependencies]
 iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder", "instr_info", "intel"] }
 cranelift-codegen = { version = "0.138", default-features = false, features = ["std", "host-arch", "arm64", "x86", "unwind"] }

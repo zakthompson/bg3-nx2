@@ -20,6 +20,8 @@ use iced_x86::{
     FlowControl, Formatter, Instruction, InstructionInfoFactory, IntelFormatter, Mnemonic, OpAccess,
     OpKind, Register, RflagsBits,
 };
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -303,12 +305,12 @@ fn arm_tso_disabled() -> bool {
 
 /// Detect ARMv8.1 LSE hardware atomics (`LDADDAL`/`CASAL`/`SWPAL`) at runtime on Android ARM64.
 pub fn aarch64_has_lse() -> bool {
-    // Every Apple silicon Mac has LSE, and macOS has no getauxval.
-    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    // Every Apple silicon Mac has LSE, and macOS has no getauxval. The console has it, too.
+    #[cfg(all(target_arch = "aarch64", any(target_os = "macos", feature = "console")))]
     {
         true
     }
-    #[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+    #[cfg(all(target_arch = "aarch64", not(any(target_os = "macos", feature = "console"))))]
     {
         static HAS_LSE: OnceLock<bool> = OnceLock::new();
         *HAS_LSE.get_or_init(|| {
@@ -595,6 +597,7 @@ pub fn patch_arm64_direct_branch(
 }
 
 /// Patch all 8-byte helper slots in `bytes` with current-process helper addresses.
+#[cfg(not(feature = "console"))]
 pub fn patch_relocs(bytes: &mut [u8], relocs: &[(u32, u16)]) -> Result<(), String> {
     for &(off, id) in relocs {
         let Some(addr) = helper_address(id) else {
@@ -609,8 +612,10 @@ pub fn patch_relocs(bytes: &mut [u8], relocs: &[(u32, u16)]) -> Result<(), Strin
     Ok(())
 }
 
+#[cfg(not(feature = "console"))]
 pub use crate::div_mul::{se_jit_idiv, se_jit_mul128};
 
+#[cfg(not(feature = "console"))]
 #[no_mangle]
 pub unsafe extern "C" fn se_jit_unsupported(c: *mut SeCpu, pc: u64, mnemonic_id: u32) -> i32 {
     eprintln!(
@@ -638,6 +643,7 @@ pub fn aarch64_android_isa() -> &'static dyn cranelift_codegen::isa::TargetIsa {
     .as_ref()
 }
 
+#[cfg(not(feature = "console"))]
 pub fn host_isa() -> &'static dyn cranelift_codegen::isa::TargetIsa {
     static ISA: OnceLock<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>> = OnceLock::new();
     ISA.get_or_init(|| {
@@ -1455,7 +1461,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             if try_direct {
                 let slots_base = self.helper_ptr(HelperId::CodeTableSlots);
                 let slot_addr = if let Some(t) = const_target {
-                    let byte_off = (crate::arena::CodeTable::hash(t) as i64) * 16;
+                    let byte_off = (crate::abi::code_table_hash(t) as i64) * 16;
                     self.b.ins().iadd_imm(slots_base, byte_off)
                 } else {
                     let mul_c = self.b.ins().iconst(types::I64, crate::arena::CODE_TABLE_HASH_MUL as i64);
@@ -1524,7 +1530,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             let slots_base = self.helper_ptr(HelperId::CodeTableSlots);
             let slot_addr = if direct_code_call {
                 if let Some(t) = const_target {
-                    let byte_off = (crate::arena::CodeTable::hash(t) as i64) * 16;
+                    let byte_off = (crate::abi::code_table_hash(t) as i64) * 16;
                     self.b.ins().iadd_imm(slots_base, byte_off)
                 } else {
                     let mul_c = self.b.ins().iconst(types::I64, crate::arena::CODE_TABLE_HASH_MUL as i64);
@@ -1855,7 +1861,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
     /// Cuts off the fraction. What doesn't fit, NaN too, gives the smallest integer as on x86; saturating isn't enough.
     fn float_to_int(&mut self, ty: types::Type, v: Value) -> Value {
-        let limit = 2f64.powi(ty.bits() as i32 - 1);
+        let limit = (1u64 << (ty.bits() - 1)) as f64;
         let limit = if self.b.func.dfg.value_type(v) == types::F64 { self.b.ins().f64const(limit) } else { self.b.ins().f32const(limit as f32) };
         let fits = self.b.ins().fcmp(FloatCC::LessThan, v, limit);
         let int = self.b.ins().fcvt_to_sint_sat(ty, v);
@@ -3833,6 +3839,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 }
 
 /// Compile a decoded x86-64 function to relocatable native host machine code via Cranelift.
+#[cfg(not(feature = "console"))]
 pub fn compile_function(
     decoded: &DecodedFunction,
     stop_pc: u64,

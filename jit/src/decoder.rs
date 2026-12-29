@@ -2,6 +2,8 @@
 //! Operates directly on the user's mapped PE image in RAM (zero game bytes in repo).
 
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, OpKind};
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 fn read_uleb128(slice: &[u8], pos: &mut usize) -> Option<u64> {

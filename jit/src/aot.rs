@@ -6,7 +6,7 @@ use crate::bundle::{write_header, write_pad, write_record, FLAG_DYNAREC, FLAG_EH
 use crate::decoder::{decode_function, DecodedFunction, MappedPe};
 use crate::jump_tables;
 use crate::lower::{aarch64_android_isa, compile_function_for_isa, function_needs_arm_tso, CompiledCode};
-#[cfg(not(target_os = "none"))]
+#[cfg(not(feature = "console"))]
 use crate::lower::compile_function;
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind};
 use std::collections::BTreeSet;
@@ -246,7 +246,7 @@ pub struct AotStats {
 
 /// BG3_AOT_EXPLAIN=<address>: only say what becomes of the jump tables of the function there.
 /// BG3_AOT_WHY=<file>: only say why the main generator can't do the functions whose addresses it lists.
-#[cfg(not(target_os = "none"))]
+#[cfg(not(feature = "console"))]
 fn explain(pe: &MappedPe, referenced: &Vec<u64>) -> Result<bool, String> {
     if let Some(va) = std::env::var("BG3_AOT_EXPLAIN").ok().and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
         if pe.contains_code(va) {
@@ -313,7 +313,7 @@ pub fn compile_modules_aot<W: Write + Send>(
         let pe = unsafe { MappedPe::from_memory(m.base, m.image.as_ptr(), m.image.len()) };
 
         let referenced = jump_tables::referenced(&pe);
-        #[cfg(not(target_os = "none"))]
+        #[cfg(not(feature = "console"))]
         if explain(&pe, &referenced)? {
             continue;
         }
@@ -403,9 +403,9 @@ pub fn compile_modules_aot<W: Write + Send>(
                                     Some(target_isa) => {
                                         compile_function_for_isa(&decoded, 0, true, target_isa)
                                     }
-                                    #[cfg(not(target_os = "none"))]
+                                    #[cfg(not(feature = "console"))]
                                     None => compile_function(&decoded, 0, true),
-                                    #[cfg(target_os = "none")]
+                                    #[cfg(feature = "console")]
                                     None => return Err(()),
                                 };
                                 match cc {

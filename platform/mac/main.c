@@ -2,6 +2,7 @@
 // as the console. For finding faults without the console; it isn't meant for playing.
 //
 //   bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments for the game]
+#include "../../runtime/src/translate.h"
 #include "../os/save_sender.h"
 #include "../../runtime/src/overlap.h"
 #include "bg3_cpu.h"
@@ -110,6 +111,8 @@ bool os_network(int on) { (void)on; return true; }
 extern void (*lx_save_written)(void), (*lx_save_deleted)(const char *path), (*bg3_before_exit)(void);
 static void finish_saves(void) { save_sender_finish(40); }
 int main(int argc, char **argv) {
+    // --translate <folder with the three program files> <output.nxi> <threads>: what the console does at its first start
+    if (argc == 5 && !strcmp(argv[1], "--translate")) return bg3_translate(argv[2], argv[3], atoi(argv[4])) != 0;
     if (argc < 4) {
         fprintf(stderr, "usage: bg3-mac <game folder> <linked image> <folder for saves and settings> [arguments]\n");
         return 2;

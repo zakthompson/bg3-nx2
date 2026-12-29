@@ -4,6 +4,8 @@
 
 use crate::lower::{mf_trusted, xmm_index, Lowerer};
 use crate::memory::HelperId;
+#[allow(unused_imports)] // for the console, where nothing comes by itself (`console/std`)
+use std::prelude::v1::*;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{InstBuilder, MachMemFlags, Value};
