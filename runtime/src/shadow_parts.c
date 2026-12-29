@@ -3,6 +3,8 @@
 //
 //   BG3_SHADOW_PARTS=<2 to 5>  into how many parts at most. With BG3_AB=parts:<seconds> in turns with the game's own way.
 //                              1 changes nothing, but measures these jobs.
+//   BG3_SHADOW_EMPTY=<bits>    only for measuring what a cache of shadows could bring at most: 1 nothing is drawn into the near map, 2 nothing into
+//                              the far one. With BG3_AB=nonear/nofar:<seconds> in turns. The picture is wrong then.
 //
 // The game can do this itself, but only for its fourth shadow map, and we draw two (BG3_SUN_CASCADES=2, tweaks.c). Its object for
 // the sun's shadows has a list of eight jobs. Each has the number of its map and of its part:
@@ -74,7 +76,7 @@ static const int8_t was_map[JOBS] = {0, 1, 2, 3, 3, 3, 3, 3}, was_part[JOBS] = {
 extern uint64_t g_bg3_moved;
 uint64_t bg3_parts_adds_on, bg3_parts_records_on, bg3_parts_counted_on, bg3_parts_none;
 uint64_t bg3_parts_most; // how many parts at most
-static int g_most, g_off, g_told;
+static int g_most, g_off, g_told, g_empty, g_empty_now;
 static struct { uint32_t n; uint64_t draws, ns, longest; } g_did[MAPS][JOBS]; // by map and part; the last map: the lamps
 static uint32_t g_changed; // times the list was put in the other order
 extern char bg3_parts_adds_hook[], bg3_parts_records_hook[], bg3_parts_counted_hook[];
@@ -164,6 +166,8 @@ __attribute__((used)) void bg3_parts_order(Sun *s) {
 static __thread struct { uint32_t map, part, draws; } g_at;
 __attribute__((used)) uint64_t bg3_parts_begins(const Job *j) {
     g_at.map = j->lamps ? MAPS - 1 : (uint32_t)j->map < MAPS - 1 ? (uint32_t)j->map : 0, g_at.part = (uint32_t)j->part % JOBS;
+    // Every part empties it before it looks at the list, so all of them find it empty
+    if (!j->lamps && (uint32_t)j->map < 2 && __atomic_load_n(&g_empty_now, __ATOMIC_RELAXED) >> j->map & 1) __atomic_store_n(&j->of->map[j->map]->n, 0, __ATOMIC_RELAXED);
     g_at.draws = j->lamps || (uint32_t)j->map >= MAPS - 1 ? 0 : j->of->map[j->map]->n;
     return os_monotonic_ns();
 }
@@ -188,6 +192,9 @@ int bg3_shadow_parts_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint
         fprintf(stderr, "[parts] BG3_SHADOW_PARTS=%s isn't 1 to 5; the sun's shadows stay as they were\n", e);
         return 0;
     }
+    const char *empty = getenv("BG3_SHADOW_EMPTY");
+    g_empty = empty ? atoi(empty) & 3 : 0;
+    if (g_empty) fprintf(stderr, "[parts] ONLY FOR MEASURING: the sun's shadow maps stay empty (%d)\n", g_empty);
     const Fn *f = (const Fn *)(meta + HEADER);
     uint64_t adds = 0, records = 0;
     int found = 0;
@@ -212,6 +219,7 @@ void bg3_shadow_parts_frame(void) {
     static uint32_t frame;
     if (!g_most) return;
     __atomic_store_n(&g_off, bg3_ab_off("parts"), __ATOMIC_RELAXED);
+    if (g_empty) __atomic_store_n(&g_empty_now, g_empty & ~(bg3_ab_off("nonear") | bg3_ab_off("nofar") << 1), __ATOMIC_RELAXED);
     if (++frame % 300) return;
     char text[900];
     int l = snprintf(text, sizeof text, "[parts] 300 frames, the order changed %u times; map.part: jobs, draws of the map, ms on average (at most):", __atomic_exchange_n(&g_changed, 0, __ATOMIC_RELAXED));
