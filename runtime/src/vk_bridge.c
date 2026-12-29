@@ -70,6 +70,7 @@
 #include "fetch_ahead.h"
 #include "pass_time.h"
 #include "bind_stages.h"
+#include "depth_cull.h"
 #include "lock_try.h"
 #include "cloth_mesh.h"
 #include "turns.h"
@@ -5550,6 +5551,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     }
     if (!host_fn) return 0;
     host_fn = (void *)bg3_bind_stages_function(name, (PFN_vkVoidFunction)host_fn);
+    host_fn = (void *)bg3_depth_cull_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_slim_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, bg3_chip_function(name, (PFN_vkVoidFunction)host_fn))));
