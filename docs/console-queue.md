@@ -1008,3 +1008,12 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   - **What it brings (logs 525 to 530, walk in Act 3, two walks each, in the order 1100, 1292, 1190, 1190, 1292, 1100): 62 and 44 late pictures of about 4,000 at 1100 MHz, 29 and 31 at 1190, none at 1292.**
   - **The shares given for this walk so far (`same.py`, "0 to 340 s") count the loading, too:** about 170 late pictures each time. In play alone (`play.py`, from second 205 on): 3.5% in log 457, 2.2 in 472, 1.6 in 493, 1.5 in 523, 1.6 and 1.1 in 525 and 530.
   - The log is written to the card only every 15 s, so its last lines say nothing about where a crash was. `BG3_LOG_SOON=1` writes at once.
+- **Where the late pictures of the Act 3 walk are: nearly all in the same seven seconds of every run** (264.5 to 272 s in logs 525, 530, 532, 536; 31 to 43 of 33 to 62), in one view, the
+  third turn of the walk, to and fro. There the game runs at a steady 27 to 28 per second, 36 to 37 ms per picture; elsewhere the walk holds 30. The mean over the whole walk hides that.
+  The chip needs about 31 ms there and the far shadows are already drawn only every second frame. Both sun maps empty (log 537, not held, one pair of turns): 33.9 instead of 36.3 ms. At
+  1292 MHz the same seven seconds have no late picture (526, 529) with the chip as fast as before, so the processor decides. Slow pictures (log 487) have no single cause: on GameThread
+  everything takes a third longer, most of all rays through the physics (0.8 instead of 0.35 samples per frame).
+- `W/heavy_run.sh` and `k/heavy480.sh` stay in that view for the whole run: from now on savings are measured there (logs 543, 544).
+- **Log 537, the most that keeping shadows could bring** (maps empty in turns, walking, not held): near map 0.34 ± 0.51 ms, far map 0.50 ± 0.51 per picture; of the chip's time 2.3 ± 0.4
+  and 3.4 ± 0.4. 538 repeats it with the turns swapped.
+
