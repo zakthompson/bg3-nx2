@@ -163,6 +163,17 @@ static int piece_back(void *at, size_t size) {
     blocks_free(from, size);
     return -1;
 }
+int switch2_try_map(void *from, size_t size) {
+    static uintptr_t to;
+    if (!to) {
+        virtmemLock();
+        to = ((uintptr_t)virtmemFindCodeMemory(size + PIECE, SMALL_PAGE) + PIECE - 1) & ~(uintptr_t)(PIECE - 1);
+        virtmemAddReservation((void *)to, size);
+        virtmemUnlock();
+    }
+    const Result rc = map_image((void *)to, from, size, Perm_Rw);
+    return (int)(R_FAILED(rc) ? rc : kaihenUnmapJitImage((void *)to, from, size));
+}
 static void piece_unback(void *at, size_t size) {
     void *from = g_piece_from[(size_t)((uint8_t *)at - g_pieces) / PIECE];
     const Result rc = kaihenUnmapJitImage(at, from, size);

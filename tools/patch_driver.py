@@ -5,7 +5,8 @@ libouncevk (MIT, github.com/ouncebrew/ouncevk) writes its commands and what it u
 word, and the header of each packet again with every word. In Act 3 a draw took 6 to 9 us to record that way, and the time showed up at whatever had
 to wait for these writes. It already brings what is needed for the other kind: the flag NVKMD_MEM_CPU_CACHED, and vkEndCommandBuffer writes the used part
 of each block out of the cache (flush_mem_list in nvk_cmd_buffer.c). Only nvk_cmd_mem_create doesn't ask for it. There the flags are
-`force_gart + 1` (1: LOCAL, 2: GART); this makes them `force_gart + 0x201`.
+`force_gart + 1` (1: LOCAL, 2: GART); this makes them `force_gart + 0x201`. The driver would then have the graphics chip cache them, too, and
+that goes wrong; platform/switch2/gpu_cache.c prevents it.
 
 Changes this one instruction, and only if everything around it is as in the version it was written for (20261123.1); else it fails."""
 import re, struct, subprocess, sys
