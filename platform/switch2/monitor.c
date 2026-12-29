@@ -174,7 +174,7 @@ static void choice_check(void) { // every 100 ms
     static int want = -1, docked = -1;
     if (want < 0) {
         const char *s = getenv("BG3_CPU_MHZ");
-        want = s && (atoi(s) == 1200 || atoi(s) == 1300) && !getenv("BG3_HANDHELD_CLOCKS") && !getenv("BG3_CPU_TEST");
+        want = s && (atoi(s) == 1200 || atoi(s) == 1300) && !(getenv("BG3_HANDHELD_CLOCKS") && atoi(getenv("BG3_HANDHELD_CLOCKS"))) && !getenv("BG3_CPU_TEST");
         if (want && !allowed(PcvModuleId_CpuBus, clock_processor(atoi(s)))) want = 0;
         if (want) g_choice_hz = clock_processor(atoi(s));
     }
