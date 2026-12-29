@@ -42,11 +42,22 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     };
     start->registerClickAction([go, game](View *) {
         if (game->working()) return true;
-        if (!game->look()) {
+        if (game->loading()) {
+            auto *ask = new Dialog("The game is being downloaded. If you stop it, what has come stays, and it goes on from there later.");
+            ask->addButton("Go on", [] {});
+            ask->addButton("Stop", [game] { game->stop(); });
+            ask->open();
+        } else if (!game->look()) {
             auto *help = new Dialog(game->help());
-            help->addButton("OK", [] {});
+            help->addButton("Close", [] {});
+            help->addButton("Download from Steam", [game] {
+                if (game->signed_in()) return game->load();
+                auto *first = new Dialog("Sign in to Steam first: choose \"Steam cloud\" on this page.");
+                first->addButton("OK", [] {});
+                first->open();
+            });
             help->open();
-        } else if (!game->translated()) game->translate();
+        } else if (!game->translated()) game->translate(true);
         else go();
         return true;
     });

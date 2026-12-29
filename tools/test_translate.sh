@@ -13,3 +13,4 @@ export CARGO_TARGET_DIR="$BG3NX_FAST/build/jit"
 "$CARGO_TARGET_DIR/tools/bg3-link" "$dir/a.bin" "$bin" "$dir/a.nxi" > "$dir/log" 2>&1 || { tail -5 "$dir/log"; exit 1; }
 "$BG3NX_FAST/build/mac/bg3-mac" --translate "$bin" "$dir/b.nxi" 3 2>&1 | grep 'translate\]'
 cmp "$dir/a.nxi" "$dir/b.nxi" && echo "the same: $(shasum -a 256 < "$dir/a.nxi" | cut -c1-64)"
+tools/test_hooks.sh "$dir/a.nxi" # and the engine's changes have to fit it

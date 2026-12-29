@@ -10,6 +10,26 @@
 #define SAVES "sdmc:/bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public"
 #define COPIES "sdmc:/bg3-nx2/save-copies"
 #define SYNCED "sdmc:/bg3-nx2/sync.txt"
+#ifdef BG3_LOAD_TRY
+void load_try(const char *key, int sessions);
+#endif
+
+// The download has many connections, each waiting in a thread of its own; every waiting one needs a session with the system's
+// network service. 3 are usual; it gives 12, not 24. Larger receive buffers for the same reason
+static void network() {
+    SocketInitConfig c = *socketGetDefaultInitConfig();
+    c.tcp_rx_buf_size = 0x20000, c.tcp_rx_buf_max_size = 0x40000;
+    for (const u32 sessions : {12u, 3u}) {
+        c.num_bsd_sessions = sessions;
+        if (R_SUCCEEDED(socketInitialize(&c))) {
+#ifdef BG3_LOAD_TRY
+            load_try(STEAM_KEY, (int)sessions);
+#endif
+            return;
+        }
+    }
+    socketInitializeDefault();
+}
 
 int main() {
     // What borealis asks: files, fonts, language, theme, battery, network and the buttons' events
@@ -20,14 +40,14 @@ int main() {
     psmInitialize();
     nifmInitialize(NifmServiceType_User);
     hidsysInitialize();
-    socketInitializeDefault();
     curl_global_init(CURL_GLOBAL_DEFAULT);
+    network();
     bool play = false;
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
-        const auto game = std::make_shared<Game>(GamePlace{"sdmc:/bg3-nx2/game", "sdmc:/bg3-nx2/game/bin", "sdmc:/bg3-nx2/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt"});
+        const auto game = std::make_shared<Game>(GamePlace{"sdmc:/bg3-nx2/game", "sdmc:/bg3-nx2/game/bin", "sdmc:/bg3-nx2/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, "sdmc:/bg3-nx2/download.bin"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
             play = true;
             brls::Application::quit();

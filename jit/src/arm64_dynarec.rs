@@ -1536,16 +1536,16 @@ impl<'a> DynarecCompiler<'a> {
         done
     }
 
-    /// `LDAPR`, or `DMB ISH + LDR + DMB ISH` for an unaligned address. x86 lets a load overtake earlier stores, and an `LDAR` would
-    /// wait for each `STLR` before it. x86 also keeps a load behind an earlier locked instruction; Arm's memory model does that for
-    /// `LDAPR` as well, as those are `CASAL`, `SWPAL`, `LDADDAL` and the like (herdtools7, aarch64hwreqs.cat, "bob").
+    /// `LDAR`, or `DMB ISH + LDR + DMB ISH` for an unaligned address. The engine makes them `LDAPR` when it loads the code
+    /// (runtime/src/quick_loads.c, where it says why that is right). Not here: the engine's changes to the game's code are
+    /// compared with what this writes, and are left out where it is something else.
     fn emit_tso_load(&mut self, dst: u32, addr_reg: u32, size: u32, tmp_reg: u32) {
         if size == 1 {
-            self.a.ldapr(dst, addr_reg, 1);
+            self.a.ldar(dst, addr_reg, 1);
             return;
         }
         let done = self.unaligned_elsewhere(false, dst, addr_reg, size, tmp_reg);
-        self.a.ldapr(dst, addr_reg, size);
+        self.a.ldar(dst, addr_reg, size);
         self.a.bind(done);
     }
 

@@ -1,6 +1,9 @@
 // See game_view.hpp.
 #include "game_view.hpp"
+#include <chrono>
+#include <cstring>
 extern "C" {
+#include "steam_login.h"
 #include "../runtime/src/translate.h"
 #include "translate_host.h"
 }
@@ -10,46 +13,126 @@ bool Game::look() {
     fits = bg3_translation_fits(at.image.c_str());
     return complete;
 }
-void Game::translate() {
-    if (state == RUNNING) return;
+bool Game::signed_in() const {
+    SteamKey k;
+    const bool ok = steam_key_read(at.key.c_str(), &k);
+    steam_key_wipe(&k);
+    return ok;
+}
+void Game::note(const char *text) const {
+    if (FILE *f = fopen(at.log.c_str(), "a")) fprintf(f, "[game] %s\n", text), fclose(f);
+}
+void Game::begin(int what, const char *why, std::function<bool()> work, std::function<void(bool)> then) {
     if (thread.joinable()) thread.join();
-    state = RUNNING, ended = IDLE;
-    translate_log(at.log.c_str());
-    brls::Application::getPlatform()->disableScreenDimming(true, "the game is being prepared", "bg3-nx2");
-    thread = std::thread([this] {
-        const int failed = bg3_translate(at.bin.c_str(), at.image.c_str(), 5); // the sixth core is for the page
-        __atomic_store_n(&ended, failed ? FAILED : DONE, __ATOMIC_RELEASE);
-    });
+    state = what, ended = 0, after = std::move(then);
+    brls::Application::getPlatform()->disableScreenDimming(true, why, "bg3-nx2");
+    thread = std::thread([this, work = std::move(work)] { __atomic_store_n(&ended, work() ? 1 : 2, __ATOMIC_RELEASE); });
     timer.setCallback([this] {
         const int e = __atomic_load_n(&ended, __ATOMIC_ACQUIRE);
-        if (e == IDLE) { if (changed) changed(); return; }
+        if (!e) {
+            if (state == LOADING && ++ticks % 25 == 0) {
+                const uint64_t came = __atomic_load_n(&progress.done, __ATOMIC_RELAXED);
+                const double now = came > came_before && came_before ? (double)(came - came_before) / 5 : 0;
+                speed = speed > 0 && now > 0 ? speed * 0.8 + now * 0.2 : now, came_before = came;
+            }
+            if (changed) changed();
+            return;
+        }
         timer.stop();
         thread.join();
         brls::Application::getPlatform()->disableScreenDimming(false, "", "bg3-nx2");
-        state = e;
+        state = e == 1 ? DONE : FAILED;
         look();
+        const auto next = std::move(after);
+        after = nullptr;
+        next(e == 1);
         if (changed) changed();
-        if (e == DONE && fits && done) done();
     });
     timer.start(200);
     if (changed) changed();
 }
+void Game::translate(bool then_done) {
+    if (state == TRANSLATING || state == LOADING) return;
+    translate_log(at.log.c_str());
+    begin(TRANSLATING, "the game is being prepared", [this] { return !bg3_translate(at.bin.c_str(), at.image.c_str(), 5); }, // the sixth core is for the page
+          [this, then_done](bool ok) { if (ok && fits && then_done && done) done(); });
+}
+void Game::load() {
+    if (state == TRANSLATING || state == LOADING) return;
+    stopping = false, trouble = nullptr, progress = {}, came_before = 0, speed = 0, ticks = 0;
+    begin(LOADING, "the game is being downloaded", [this] { return load_all(); }, [this](bool ok) {
+        if (ok && complete) translate(false); // the player may have gone away meanwhile: nothing starts by itself
+        else if (!steam_stopped(&stopping)) state = FAILED;
+        else state = IDLE;
+    });
+}
+void Game::stop() { steam_stop(&stopping); }
+// The worker's. A lost connection isn't the end: after a while it goes on, also when the console has slept
+bool Game::load_all() {
+    const LoadPlace place = {at.game.c_str(), at.state.c_str(), bg3_game_files, bg3_game_file_count, 10}; // the console has 12 sessions for the network (main_switch2.cpp); 12 connections were as fast as 24 (22 MB/s over Wi-Fi), and those broke off
+    while (!steam_stopped(&stopping)) {
+        SteamKey k;
+        char error[200] = "";
+        const char *why = "Steam can't be reached";
+        bool again = true;
+        LoadDepot depot[2] = {};
+        char hosts[8][128];
+        int servers = 0;
+        if (!steam_key_read(at.key.c_str(), &k)) return tell("Sign in to Steam first"), false;
+        if (SteamLine *line = steam_open(&stopping, error, sizeof error)) {
+            const int r = steam_logon(line, k.account, k.steamid, k.token);
+            if (r == 1 && !game_load_ask(line, depot, hosts, 8, &servers, &why)) note(why);
+            else if (r != 1) note(steam_error(line));
+            steam_close(line);
+        } else note(error);
+        steam_key_wipe(&k);
+        if (servers && depot[1].list.n) {
+            tell(nullptr);
+            const bool ok = game_load_run(&place, depot, 2, hosts, servers, &stopping, &progress, &why);
+            game_load_forget(depot);
+            if (ok) return true;
+            if (why) note(why);
+            again = why && strstr(why, "connection"); // everything else needs the player
+        }
+        if (steam_stopped(&stopping)) break;
+        tell(why);
+        if (!again) return false;
+        for (int i = 0; i < 150 && !steam_stopped(&stopping); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return false;
+}
 Game::~Game() {
     timer.stop();
     if (!thread.joinable()) return;
-    bg3_translate_stop(1);
+    bg3_translate_stop(1), stop();
     thread.join();
     bg3_translate_stop(0);
 }
 std::string Game::text() const {
-    if (state == RUNNING) return "Preparing the game, once: " + std::to_string(bg3_translate_percent()) + " %";
+    const char *why = __atomic_load_n(&trouble, __ATOMIC_ACQUIRE);
+    if (state == TRANSLATING) return "Preparing the game, once: " + std::to_string(bg3_translate_percent()) + " %";
+    if (state == LOADING) {
+        const uint64_t all = __atomic_load_n(&progress.all, __ATOMIC_RELAXED), have = __atomic_load_n(&progress.done, __ATOMIC_RELAXED);
+        char s[120];
+        if (steam_stopped(&stopping)) return "Stopping the download";
+        if (why) return std::string(why) + ", trying again";
+        if (!all) return "Asking Steam for the files";
+        const int n = snprintf(s, sizeof s, "Downloading: %.1f of %.1f GB", (double)have / 1e9, (double)all / 1e9);
+        if (speed > 1e5) {
+            const int minutes = (int)((double)(all - have) / speed / 60) + 1;
+            if (minutes < 60) snprintf(s + n, sizeof s - (size_t)n, ", about %d min", minutes);
+            else snprintf(s + n, sizeof s - (size_t)n, ", about %d h %02d min", minutes / 60, minutes % 60);
+        }
+        return s;
+    }
+    if (state == FAILED && !complete && why) return why;
     if (!complete) return seen.other_version ? "Another version of the game" : seen.there ? "The game isn't complete" : "The game isn't on the card yet";
     if (state == FAILED) return "Couldn't be prepared";
     return fits ? "Baldur's Gate 3" : "Prepares the game first, about half a minute";
 }
 std::string Game::help() const {
     if (seen.other_version) return "The game on the card is another version than the one this port is made for: 4.1.1.7854485 for Linux. The README says how to get that one.";
-    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nCopy the folders bin and Data of its Linux version into the folder bg3-nx2/game on the card. The README says how to get them.";
+    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nThe launcher can download it if your Steam account owns it: 128 GB, and 156 GB of room on the card. Or copy the folders bin and Data of its Linux version into bg3-nx2/game, see the README.";
     const int n = seen.missing + seen.wrong;
     char size[32];
     snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);

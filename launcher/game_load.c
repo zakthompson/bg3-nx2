@@ -30,7 +30,7 @@ void game_load_forget(LoadDepot depot[2]) {
     for (int i = 0; i < 2; i++) depot_list_free(&depot[i].list), memset(depot[i].key, 0, 32);
 }
 
-typedef struct { const DepotFile *file; const LoadDepot *from; size_t first; /* its first piece's number among all */ size_t left; int fd; bool there; } Item;
+typedef struct { const DepotFile *file; const LoadDepot *from; size_t first; /* its first piece's number among all */ size_t left; int fd; uint64_t size; /* of the part, so far */ bool there; } Item;
 typedef struct {
     const LoadPlace *at;
     Item *item;
@@ -81,15 +81,33 @@ static bool open_item(Load *l, Item *i) {
     char path[700];
     struct stat st;
     path_of(l, i, true, path);
-    if (!folders(path) || (i->fd = open(path, O_RDWR | O_CREAT, 0666)) < 0) return false;
-    // the whole size at once, so that a full card shows now
-    return !fstat(i->fd, &st) && ((uint64_t)st.st_size == i->file->size || !ftruncate(i->fd, (off_t)i->file->size));
+    if (!folders(path) || (i->fd = open(path, O_RDWR | O_CREAT, 0666)) < 0 || fstat(i->fd, &st)) return false;
+    i->size = (uint64_t)st.st_size;
+    return true;
+}
+// The file grows with its pieces, which come nearly in order. With its whole size at once some file systems write zeros into all of the rest when it is closed: 21 s for 3.9 GB
+static bool put(Item *i, const DepotPiece *p, const uint8_t *data) {
+    if (p->at > i->size && ftruncate(i->fd, (off_t)p->at)) return false;
+    if (!write_at(i->fd, p->at, data, p->size)) return false;
+    if (p->at + p->size > i->size) i->size = p->at + p->size;
+    return true;
+}
+// FAT32 has no files of 4 GB. Better said now than after the first 4 GB
+static bool takes_large(const Load *l) {
+    char path[700];
+    snprintf(path, sizeof path, "%s/size.part", l->at->game);
+    const int fd = open(path, O_RDWR | O_CREAT, 0666);
+    if (fd < 0) return true; // another trouble, which shows by itself
+    const bool ok = !ftruncate(fd, ((off_t)1 << 32) + 1);
+    if (ftruncate(fd, 0)) {} // so that nothing is filled with zeros
+    close(fd), remove(path);
+    return ok;
 }
 static bool finish_item(Load *l, Item *i) {
     char part[700], path[700];
     path_of(l, i, true, part), path_of(l, i, false, path);
     if (i->fd < 0 && !open_item(l, i)) return false; // all of its pieces came last time, or it is empty
-    const bool synced = !fsync(i->fd), ok = !close(i->fd) && synced;
+    const bool synced = i->size == i->file->size && !fsync(i->fd), ok = !close(i->fd) && synced;
     i->fd = -1;
     remove(path); // one of another size; the console doesn't rename over a file that is there
     return ok && !rename(part, path) && (i->there = true);
@@ -131,7 +149,7 @@ static void worker(void *to) {
         if (steam_stopped(l->stop) && !ok) break;
         if (!ok) { fail(l, "The connection to Steam's servers is gone"); break; }
         if (l->why) break;
-        if (!write_at(i->fd, p->at, out, p->size)) { fail(l, "The card can't be written to, or it is full"); break; }
+        if (!put(i, p, out)) { fail(l, "The card can't be written to, or it is full"); break; }
         l->have[(i->first + n) / 8] |= (uint8_t)(1 << ((i->first + n) % 8));
         __atomic_fetch_add(&l->p->done, p->size, __ATOMIC_RELAXED), __atomic_fetch_add(&l->p->came, came.len, __ATOMIC_RELAXED);
         if (++l->since >= 128 && !remember(l)) fail(l, "The card can't be written to, or it is full");
@@ -155,7 +173,7 @@ static bool open_state(Load *l, const LoadDepot *depot, int depots) {
 bool game_load_run(const LoadPlace *at, const LoadDepot *depot, int depots, char hosts[][128], int servers, const bool *stop, LoadProgress *p, const char **why) {
     Load l = {.at = at, .hosts = hosts, .servers = servers, .stop = stop, .p = p, .state = -1, .item = calloc((size_t)at->count, sizeof(Item))};
     uint64_t room = 0;
-    bool complete = false;
+    bool complete = false, large = false;
     *p = (LoadProgress){0};
     pthread_mutex_init(&l.lock, NULL);
     if (!l.item) { fail(&l, "There isn't enough memory"); goto end; }
@@ -176,18 +194,19 @@ bool game_load_run(const LoadPlace *at, const LoadDepot *depot, int depots, char
         path_of(&l, i, false, path);
         i->there = !stat(path, &st) && S_ISREG(st.st_mode) && (uint64_t)st.st_size == i->file->size;
         path_of(&l, i, true, path);
-        const bool part = !i->there && !stat(path, &st) && (uint64_t)st.st_size == i->file->size;
+        const uint64_t part = !i->there && !stat(path, &st) && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= i->file->size ? (uint64_t)st.st_size : 0;
         p->all += i->file->size;
         for (size_t k = 0; k < i->file->n; k++) {
             const size_t bit = i->first + k;
-            if (!part) l.have[bit / 8] &= (uint8_t)~(1 << (bit % 8)); // somebody has deleted it
+            if (i->file->pieces[k].at + i->file->pieces[k].size > part) l.have[bit / 8] &= (uint8_t)~(1 << (bit % 8)); // somebody has deleted it
             if (i->there || has(&l, bit)) i->left--, p->done += i->file->pieces[k].size;
         }
-        if (!i->there && !part) room += i->file->size;
+        if (!i->there) room += i->file->size - part, large |= i->file->size >> 32 != 0;
     }
     mkdir(at->game, 0777);
     struct statvfs fs;
     if (room && !statvfs(at->game, &fs) && fs.f_frsize && (uint64_t)fs.f_bavail * fs.f_frsize < room + (64u << 20)) { fail(&l, "There isn't enough room on the card"); goto end; }
+    if (large && !takes_large(&l)) { fail(&l, "This card can't hold files over 4 GB; it has to be exFAT"); goto end; }
     for (int n = 0; n < l.items; n++)
         if (!l.item[n].there && !l.item[n].left && !finish_item(&l, &l.item[n])) { fail(&l, "The card can't be written to, or it is full"); goto end; }
     int started = 0;

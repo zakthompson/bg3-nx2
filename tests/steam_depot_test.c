@@ -65,6 +65,6 @@ int main(void) {
         memcpy(broken, LIST, sizeof LIST), broken[k] ^= 0x10;
         if (list(broken, sizeof LIST, DEPOT, VERSION_, &l)) depot_list_free(&l);
     }
-    puts("steam_depot_test: ok");
+    puts("ok");
     return 0;
 }

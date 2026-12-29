@@ -146,6 +146,7 @@ int main(int argc, char **argv) {
     snprintf(exe, sizeof exe, "%s/bg3", bin);
     if (watch_wanted()) lx_mmap(NULL, 1 << 14, 3, 0x22, -1, 0); // this starts it, and the hooks are put in while loading
     if (bg3_elf_load_all(bin, "")) return 1;
+    if (getenv("BG3_LOAD_ONLY")) return 0; // tools/test_hooks.sh
     watch_globals((uint8_t *)0x147af8000, 0x147dd8000 - 0x147af8000); // .data and .bss
 
     char *args[16] = {exe};

@@ -127,6 +127,10 @@ int main(void) {
     depot[1].list.manifest++;
     CHECK(load(&p, &why) && right() && g_ask == 361 - (int)files[0][0].n - 1 - 90);
     depot[1].list.manifest--;
+    // the part is shorter than remembered: what lay behind its end comes again
+    clean(), g_stop_after = 200, CHECK(!load(&p, &why)), g_stop_after = 0;
+    snprintf(path, sizeof path, "%s/Data/Gustav.pak.part", game), CHECK(!truncate(path, 3 * SIZE + 9));
+    CHECK(load(&p, &why) && right());
     clean(), g_stop_after = 200, CHECK(!load(&p, &why)), g_stop_after = 0;
     CHECK(!truncate(state, 50));
     CHECK(load(&p, &why) && right());
@@ -140,6 +144,6 @@ int main(void) {
     clean(), CHECK(!mkdir(game, 0555) && !load(&p, &why) && why && strstr(why, "card") && !chmod(game, 0755));
     want[0].size++, CHECK(!load(&p, &why) && why && strstr(why, "list")), want[0].size--;
     snprintf(path, sizeof path, "rm -rf %s", dir), CHECK(!system(path));
-    puts("game_load_test: ok");
+    puts("ok");
     return 0;
 }

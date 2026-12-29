@@ -783,11 +783,6 @@ impl Arm64Asm {
         let sz = match size { 1 => 0u32, 2 => 1, 4 => 2, 8 => 3, _ => unreachable!() };
         self.emit((sz << 30) | 0x08DF_FC00 | ((rn & 31) << 5) | (rt & 31));
     }
-    /// `LDAPR` (FEAT_LRCPC): stays behind earlier loads and locked instructions, but may overtake earlier stores.
-    pub fn ldapr(&mut self, rt: u32, rn: u32, size: u32) {
-        let sz = match size { 1 => 0u32, 2 => 1, 4 => 2, 8 => 3, _ => unreachable!() };
-        self.emit((sz << 30) | 0x38BF_C000 | ((rn & 31) << 5) | (rt & 31));
-    }
     pub fn stlr(&mut self, rt: u32, rn: u32, size: u32) {
         let sz = match size { 1 => 0u32, 2 => 1, 4 => 2, 8 => 3, _ => unreachable!() };
         self.emit((sz << 30) | 0x089F_FC00 | ((rn & 31) << 5) | (rt & 31));

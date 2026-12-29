@@ -8,7 +8,7 @@ unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS # the CMake file has its own
 deps="${BG3_LAUNCHER_DEPS:-$HOME/.local/share/bg3-nx2/deps}" out="$BG3NX_FAST/build/launcher-nx2" log="$BG3NX_FAST/build/launcher-nx2.log"
 [[ -d $deps/borealis/library && -d $deps/sdl3-brls ]] || { echo "borealis or SDL3 missing in $deps: see launcher/README.md" >&2; exit 1; }
 rt="$(tools/build_rt.sh aarch64-unknown-none | tail -1)" # the translator
-nice cmake -S launcher -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/libounce/cmake/Switch2.cmake" -DBG3_DEPS="$deps" -DBG3_RT="$rt" > "$log" 2>&1 || { tail -30 "$log"; exit 1; }
+nice cmake -S launcher -B "$out" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/libounce/cmake/Switch2.cmake" -DBG3_DEPS="$deps" -DBG3_RT="$rt" -DBG3_LOAD_TRY="${BG3_LOAD_TRY:-OFF}" > "$log" 2>&1 || { tail -30 "$log"; exit 1; }
 nice cmake --build "$out" --target launcher-nx2 -j 4 >> "$log" 2>&1 || { grep -A6 'error:\|undefined reference\|multiple definition' "$log" | head -60; exit 1; }
 # Only what the page uses. Not borealis' fonts, which aren't free: on the console the system's own are used
 rm -rf "$out/romfs"; mkdir -p "$out/romfs/img" "$out/romfs/i18n/en-US" "$out/romfs/xml"
