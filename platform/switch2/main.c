@@ -189,6 +189,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[main] started by the launcher\n");
         player_defaults();
     }
+    if (getenv("BG3_LOG_SOON") && atoi(getenv("BG3_LOG_SOON"))) switch2_log_soon();
     // With memory in pieces (platform/os/pieces.h) it may reserve much and give back what it doesn't use.
     if (pieces_wanted()) {
         setenv("MIMALLOC_ARENA_EAGER_COMMIT", "0", 0), setenv("MIMALLOC_EAGER_COMMIT", "0", 0);

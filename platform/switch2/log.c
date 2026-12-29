@@ -20,15 +20,19 @@ static int write_piece(void) { // with g_writing held; returns how much
     __atomic_store_n(&g_out, out + n, __ATOMIC_RELEASE);
     return (int)n;
 }
+static int g_soon; // BG3_LOG_SOON=1: everything is on the card within a few ms, to see what came last before a crash; else what the last 15 s wrote may be lost
 static void writer(void *unused) {
     (void)unused;
     for (;;) {
         mutexLock(&g_writing);
         int n = write_piece();
+        const int soon = __atomic_load_n(&g_soon, __ATOMIC_RELAXED);
+        if (soon && n) fsync(g_fd);
         mutexUnlock(&g_writing);
-        if (n < PIECE) os_sleep_ns(100000000);
+        if (n < PIECE) os_sleep_ns(soon ? 5000000 : 100000000);
     }
 }
+void switch2_log_soon(void) { __atomic_store_n(&g_soon, 1, __ATOMIC_RELAXED); }
 static _READ_WRITE_RETURN_TYPE put(struct _reent *r, void *cookie, const char *text, _READ_WRITE_BUFSIZE_TYPE size) {
     (void)r, (void)cookie;
     mutexLock(&g_putting);

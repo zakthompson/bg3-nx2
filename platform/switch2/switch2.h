@@ -16,6 +16,7 @@ void switch2_card_test(const char *path); // tells in the log how fast this file
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
 void switch2_stuck_file(const char *path); // for os_stuck_report; made at the start, as nothing may be left that could open it later
 void switch2_log_start(void); // from now on a thread writes stderr to its file
+void switch2_log_soon(void);  // and has it on the card at once
 void switch2_log_flush(void);
 void switch2_error_reports(int newest, int all_names); // what is about crashes among the system's newest reports, into the log
 #endif
