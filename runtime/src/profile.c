@@ -12,6 +12,8 @@
 // <ms>:frame, as the last or only one, stands for the whole frame and needs no BG3_SYSTEMS.
 // GameThread is then also looked at while it waits, and of threads that are outside the game's code the return addresses into it are
 // kept from their own stack (translated functions put them there, too): tools/profile.py --outside.
+// BG3_PROFILE_OWN=1 as well: of threads that are in a call of the system own.bin gets the return addresses into the program itself, too, so that it shows
+// which lock of ours or of the driver a thread waits for. A thread is seen once for each time it goes to sleep, however long it does.
 // With BG3_AB=<name>:<seconds> each also tells the turn it is from, and tools/profile.py --sides compares both.
 #include "profile.h"
 #include "vk_ab.h"
@@ -27,6 +29,9 @@ static uint64_t g_pending[PENDING], g_code, g_code_size, g_lost;
 static uint32_t *g_stacks; // each: how many addresses | kind << 8 | 1 << 10 in the off turns of BG3_AB | name << 16; offset in the code / 4; the addresses - 0x140000000
 static uint32_t g_stacks_n, g_stacks_from; // those of the frame under way start at g_stacks_from
 enum { STACKS = 8 << 20, DEPTH = 48 };
+static uint32_t *g_own; // each: addresses in the program | addresses in the game's code << 8 | name << 16; where it is / 4; both kinds of addresses, as offsets / 4
+static uint32_t g_own_n;
+enum { OWN = 4 << 20, OWN_DEPTH = 24, PROGRAM = 64 << 20 };
 extern uint64_t g_bg3_moved;
 static double g_long_frame; // BG3_PROFILE_LONG=<ms>:frame; 0: none
 static uint32_t g_only, g_keep, g_stacks_sure, g_kept; // g_only: BG3_PROFILE_LONG; those before g_stacks_sure stay for good; g_kept: frames
@@ -67,6 +72,17 @@ static void stack_outside(const OsSample *s, uint32_t name, uint64_t at) {
     to[0] = n | OUTSIDE | (s->waits ? WAITS : 0) | name << 16, to[1] = (uint32_t)(at >> 2);
     g_stacks_n += n + 2;
 }
+static void stack_own(const OsSample *s, uint32_t name, uint64_t at) {
+    if (g_own_n + 2 * OWN_DEPTH + 2 > OWN || (*(const uint32_t *)(uintptr_t)s->pc & 0xffe0001f) != 0xd4000001) return; // it stands at the svc while it is in the call (log 487)
+    uint32_t *to = g_own + g_own_n, n[2] = {0};
+    for (int game = 0; game < 2; game++)
+        for (size_t i = 0; i < s->words && n[game] < OWN_DEPTH; i++) {
+            const uint64_t v = s->stack[i] - (game ? g_code : os_program_start());
+            if (v < (game ? g_code_size : PROGRAM) && !(v & 3)) to[2 + n[0] + n[1]] = (uint32_t)(v >> 2), n[game]++;
+        }
+    to[0] = n[0] | n[1] << 8 | name << 16, to[1] = (uint32_t)(at >> 2);
+    g_own_n += n[0] + n[1] + 2;
+}
 static uint64_t which_stack(const OsSample *s) { return !g_stacks ? 0 : s->pc - g_code < g_code_size ? s->x4 : g_only ? s->sp : 0; }
 static void got(void *unused, const OsSample *s) { // while no other thread is held
     (void)unused;
@@ -75,8 +91,9 @@ static void got(void *unused, const OsSample *s) { // while no other thread is h
     const uint64_t program = os_program_start();
     uint64_t which = 'x', at = 0;
     if (pc - g_code < g_code_size) which = 'g', at = pc - g_code;
-    else if (pc - program < 64 << 20) which = 'h', at = pc - program;
+    else if (pc - program < PROGRAM) which = 'h', at = pc - program;
     if (g_stacks && g_only && which != 'g') stack_outside(s, (uint32_t)name_of(name), at);
+    if (g_own && which == 'h') stack_own(s, (uint32_t)name_of(name), at);
     if (s->waits) return;
     if (g_pending_n < PENDING) g_pending[g_pending_n++] = which << 56 | name_of(name) << 48 | at >> 4;
     else g_lost++;
@@ -128,6 +145,11 @@ static void write_all(void) {
     if (!(f = fopen(path, "wb"))) return;
     fwrite(g_stacks, sizeof *g_stacks, g_stacks_sure, f);
     fclose(f);
+    if (!g_own) return;
+    snprintf(path, sizeof path, "%s/own.bin", dir ? dir : ".");
+    if (!(f = fopen(path, "wb"))) return;
+    fwrite(g_own, sizeof *g_own, g_own_n, f);
+    fclose(f);
 }
 static void sampler(void *every) {
     const uint64_t pause = (uint64_t)(uintptr_t)every;
@@ -173,6 +195,8 @@ void bg3_profile_frame(double ms, double submit_ms) {
         if (stacks && atoi(stacks)) g_stacks = malloc(STACKS * sizeof *g_stacks);
         const char *only = getenv("BG3_PROFILE_LONG");
         g_only = only && *only;
+        const char *own = getenv("BG3_PROFILE_OWN");
+        if (own && atoi(own) && g_stacks && g_only) g_own = malloc(OWN * sizeof *g_own);
         const char *whole = only ? strstr(only, ":frame") : NULL;
         while (whole && whole > only && whole[-1] != ',') whole--;
         if (whole) g_long_frame = strtod(whole, NULL);

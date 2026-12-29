@@ -70,6 +70,7 @@
 #include "fetch_ahead.h"
 #include "pass_time.h"
 #include "bind_stages.h"
+#include "lock_try.h"
 #include "cloth_mesh.h"
 #include "turns.h"
 #include "overlap.h"
@@ -5253,6 +5254,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     bg3_vk_index_frame();
     bg3_pass_frame();
     bg3_bind_stages_frame();
+    bg3_lock_try_frame();
     if (vk_no_zpre_enabled()) __atomic_store_n(&g_depth_off, bg3_ab_off("depth"), __ATOMIC_RELAXED), bg3_depth_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__

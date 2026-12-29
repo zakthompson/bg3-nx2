@@ -52,6 +52,9 @@ int os_thread_prefer(const char *name, int on); // threads of that name ("main":
 void os_sleep_ns(uint64_t ns);
 void os_stuck_report(const char *why); // where all threads are, past the log, for a program that stands still. Only from a thread that is ahead of the others
 void os_busy_report(const char *why); // the same in short, and only of those that computed since the last one
+// The console's mutexes: how long one that is taken is tried for before the thread sleeps (quick_lock.c), and a line in the log. Nothing on the Mac.
+void os_locks_try(uint32_t us);
+void os_locks_tell(uint32_t frames);
 static inline void os_pause(void) { __asm__ volatile("yield" ::: "memory"); }
 
 // ---- Clocks

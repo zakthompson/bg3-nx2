@@ -21,6 +21,8 @@ enum { GM_NORMAL, GM_RECURSIVE, GM_ERRORCHECK, GM_ADAPTIVE };
 enum { LX_CLOCK_REALTIME, LX_CLOCK_MONOTONIC };
 
 // `until` is absolute, on `clock`; NULL means forever.
+void sync_try_ns(uint32_t ns); // how long mutexes and read-write locks are tried for before a thread sleeps; 0: a hundred times
+void sync_tried(uint64_t to[3]); // since the last call: how many were taken, how many of these were got without sleeping, ns until they were got
 int gm_lock(GuestMutex *m);
 int gm_timedlock(GuestMutex *m, const struct timespec *until);
 int gm_trylock(GuestMutex *m);

@@ -1,3 +1,4 @@
+#pragma once
 // Just enough of the console's library to try platform/switch2/log.c on the Mac. Its Mutex, too, is free when it is zero.
 #include <os/lock.h>
 #include <sys/types.h>

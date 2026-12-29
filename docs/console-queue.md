@@ -989,3 +989,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     ask for it. One instruction of the finished program is changed after linking, and the build fails if the code around it isn't what it was. `BG3NX_DRIVER_AS_IS=1` builds without.
   - **Sets are bound only for the stages that the game's pipelines have (`BG3_BIND_STAGES=1`, on by default): -166 +- 84 ns per draw in the depth-only pass (-2.7%), -189 +- 122 in the picture (-2.4%)** (log 485, 14 blocks). `vkCmdBindDescriptorSets` counts for all
     stages, and the driver goes through 16 constant buffers for each of five groups; the game only has vertices and pixels. 13% of the sets bound are bound already with the same offsets (Mac, Act 3); left as it is.
+  - What is left in the longest recording job (profile of log 486): single reads that no cache has, one for each vertex buffer, set and pipeline. As fetching ahead brought nothing, they stay.
+    But it was asleep in `svcArbitrateLock` surprisingly often. **The console's own mutex goes to sleep at once when it is taken, and the one that has it must then call the system, too.** Only ours and the driver's are such, the game's locks try a hundred
+    times first. The one of `unseen.c`, taken for each large thing by all recording threads: 1.67 ms per frame of waiting for each other, 121 times of 551, 14 us each, though it is held for 1 to 2 us (it had been in the log's `[unseen] work` line all the time).
+  - **Trying for up to 10 us before sleeping (`quick_lock.c`, `BG3_LOCK_TRY_US=10`), log 488, 14 blocks: depth-only pass -254 +- 59 ns per draw (-4.3%), picture -386 +- 97 (-5.0%); frames over 35 ms 11.28% instead of 18.98%, 99% under 41.2 instead of 45.0 ms**
+    (23 turns each, one run). To be repeated.
