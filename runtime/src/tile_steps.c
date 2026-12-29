@@ -95,7 +95,7 @@ __attribute__((used)) void bg3_tiles_take(uint64_t list, uint64_t stack) {
         g_n = 0;
     }
     // The library's own answer to a cache that is too full: when more pieces are used in a frame than `limit` of all, everything is asked for
-    // 0.1 of a level coarser, frame by frame; below two thirds of that it goes back by 0.05.
+    // 0.1 of a level coarser, frame by frame; below two thirds of that it goes back by 0.05. A limit of 0 or less turns it off, and the game says -1.
     const uint64_t caches = at64(at64(list) + 0x70);
     static float was = 0;
     for (uint32_t i = 0; caches && i < at32(at64(list) + 0x78) && i < 4; i++) {
