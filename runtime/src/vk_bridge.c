@@ -68,7 +68,8 @@
 #include "system_rate.h"
 #include "prefer.h"
 #include "fetch_ahead.h"
-#include "draws_ahead.h"
+#include "pass_time.h"
+#include "bind_stages.h"
 #include "cloth_mesh.h"
 #include "turns.h"
 #include "overlap.h"
@@ -3034,8 +3035,7 @@ static void vk_old_vertices(const ProfCBInfo *cbi) { /* how often one from befor
 }
 /* The G-buffer pass or a shadow map of the sun is about to end: now the boxes around what was left out of it. */
 static inline void vk_unseen_pass_end(VkCommandBuffer cb) {
-    ProfCBInfo *of = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
-    if (of && of->index.timed) bg3_vk_index_pass_ends(&of->index);
+    bg3_pass_ends();
     if (__builtin_expect(!bg3_unseen_wanted(), 1)) return;
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (cbi && bg3_unseen_asks(cbi->unseen) && bg3_unseen_on()) {
@@ -3086,6 +3086,7 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     const VkGraphicsPipelineCreateInfo *in = (const VkGraphicsPipelineCreateInfo *)(uintptr_t)SYSV_ARG3(c);
     const VkAllocationCallbacks *al = (const VkAllocationCallbacks *)(uintptr_t)SYSV_ARG4(c);
     VkPipeline *out = (VkPipeline *)(uintptr_t)SYSV_ARG5(c);
+    bg3_bind_stages_pipelines(count, in);
     if ((!g_vrs_cmd && !vk_no_zpre_enabled() && vk_prof_enabled() < 2) || !in || count == 0) {
         VkResult r = fn(dev, cache, count, in, al, out);
         for (uint32_t i = 0; r == VK_SUCCESS && in && i < count; i++) vk_pipeline_made(out[i], &in[i]);
@@ -3333,7 +3334,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = cbi->index.order = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3438,7 +3439,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
 
     /* 2b. Skip opaque Depth Prepass draws (opt-in BG3_NO_ZPRE>=1 only). With FSR 2 the scene is 640x360. */
     if (cbi && vk_no_zpre_enabled() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
-        cbi->depth.both = att_cnt == 1 || att_cnt == 6, bg3_vk_index_pass(&cbi->index, !cbi->depth.both ? 0 : att_cnt == 1 ? 1 : 2);
+        cbi->depth.both = att_cnt == 1 || att_cnt == 6, bg3_pass_begins(!cbi->depth.both ? 0 : att_cnt == 1 ? 1 : 2);
     if (vk_no_zpre_enabled() && fidx >= 12 && w >= 640 && h >= 360 &&
         att_cnt == 1 && is_main_depth(f0) &&
         rpi->load_ops[0] == VK_ATTACHMENT_LOAD_OP_LOAD) {
@@ -3964,7 +3965,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         int without = cbi->skip_gpipe;
         if (__builtin_expect(cbi->depth.both && vk_no_zpre_enabled() == 3, 0) && insc) {
             const uint64_t model = bg3_vk_index_model(&cbi->index, fi, vo);
-            if (cbi->index.first) bg3_vk_index_drawn(&cbi->index, model);
+            bg3_pass_draw();
             int kind = bg3_depth_kind(&cbi->depth, cbi->depth.about);
             Placement at[DEPTH_INSTANCES];
             const ModelBox *box;
@@ -4905,7 +4906,7 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     }
     if (r == VK_SUCCESS) bg3_vk_queue_device(g_vk_gdpa, dev);
     if (r == VK_SUCCESS) bg3_vk_far_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam);
-    if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
+    if (r == VK_SUCCESS) bg3_vk_index_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev), bg3_bind_stages_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, dev);
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
     if (r == VK_SUCCESS) bg3_fps_swapchain(g_vk_gdpa, dev, g_swaprb_qfam, *out_sc, &ci);
@@ -5250,7 +5251,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
     bg3_vk_room_frame();
     bg3_vk_index_frame();
-    bg3_draws_ahead_frame();
+    bg3_pass_frame();
+    bg3_bind_stages_frame();
     if (vk_no_zpre_enabled()) __atomic_store_n(&g_depth_off, bg3_ab_off("depth"), __ATOMIC_RELAXED), bg3_depth_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
@@ -5545,6 +5547,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
+    host_fn = (void *)bg3_bind_stages_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_slim_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, bg3_chip_function(name, (PFN_vkVoidFunction)host_fn))));

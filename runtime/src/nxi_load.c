@@ -26,7 +26,6 @@
 #include "ui_loop.h"
 #include "system_rate.h"
 #include "fetch_ahead.h"
-#include "draws_ahead.h"
 #include "save_picture.h"
 #include "cloth_mesh.h"
 #include "quick_loads.h"
@@ -112,7 +111,6 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_timeline_scene_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_conversation_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_system_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
-        bg3_draws_ahead_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_fetch_ahead_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_save_picture_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_mesh_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);

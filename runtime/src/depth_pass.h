@@ -26,5 +26,4 @@ int bg3_depth_near(DepthState *d, const ModelBox *box, const Placement *at, uint
 const ModelBox *bg3_depth_box(uint64_t model, const IndexState *s, uint32_t first, uint32_t count, int32_t vertex); // NULL: not known yet
 // Every draw of the two passes. model: 0 if it isn't known. In the first pass: whether to leave it out; in the second: whether it has to write its depth.
 int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles, int off);
-void bg3_depth_fetch(uint64_t model); // it is drawn soon
 void bg3_depth_frame(void);

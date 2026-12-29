@@ -978,6 +978,12 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     The box test's own "in the first job" in the log only has the boxes within the lists, not the calls of the whole function; so it looks smaller there than it is.
   - **Planes that leave out none of sixteen boxes are skipped (`quick_boxes.c`, log 477, in turns of 3 s): 2.82 instead of 3.34 ms per frame for all box tests (-0.52 +- 0.06, 14 blocks),** 14.6 instead of 20.0% of frames over 35 ms (23 turns each). Same
     result to the bit. Part of `BG3_QUICK_BOXES=1`; `BG3_AB=planes:3` compares.
-  - **Index buffers in the order of the last frame (`BG3_BIND_AHEAD=1`, off):** the two largest passes write down which buffers were bound, and the next frame fetches the entry two draws ahead. Guessing "what came after this one last time" was right only
-    half the time, as a buffer occurs several times per pass (log 478, nothing gained); with the list it is 95 to 100% (Mac, Act 3). Log 479, 13 blocks: longest recording job -0.09 +- 0.19 ms, the second -0.10 +- 0.15: **not proven**. Time per job depends
-    too much on how much there is to draw, so `BG3_PASS_TIME=1` now measures the time per bind.
+  - **Fetching ahead for the recording brings nothing (logs 478 to 480), taken out again (commit bb63f8c has it).** Tried were the index buffers, with a list of what was bound in the last frame (95 to 100% right on the Mac), and the game's own list of draws
+    (things and materials of the next two). Log 480, 14 blocks, time per bound index buffer: -24 +- 95 and +130 +- 153 ns of 6,700 (depth only) and 8,700 (picture) with the first, -51 +- 72 and -126 +- 104 with the second.
+  - **What it was instead (log 408, `k/lines.py`):** in `bg3_depth_draw` 55% of the samples are behind one compare-and-swap that also lets go of all writes before it (the driver's commands), 37% behind the read of an entry that the other recording
+    thread has just written. Counted for the whole program (`k/orders.py`), only our read/write locks have more of these; they are called from all over the game.
+  - Without that exchange (each kind of draw has its own word, written in one half and read in the other), 1.1% less per draw in the depth-only pass and 1.4% in the picture, mean of logs 481 to 484 (each by itself 1 to 2 standard errors). 8% was expected:
+    the time only moved on, as what is waited for are **the driver's writes**.
+  - **The driver's commands in cached memory (`tools/patch_driver.py`): 5,534 and 5,639 ns per draw instead of 6,058 and 6,063 in the depth-only pass (-7.8%), 7,607 and 7,413 instead of 7,864 and 7,882 in the picture (-4.6%)** (logs 482 and 483 against 481 and
+    484, order old, new, new, old). About 0.2 ms less for each of the two. The driver wrote each word past the processor's cache. It has a flag for cached memory and writes command blocks out of the cache itself at `vkEndCommandBuffer`, but doesn't
+    ask for it. One instruction of the finished program is changed after linking, and the build fails if the code around it isn't what it was. `BG3NX_DRIVER_AS_IS=1` builds without.
