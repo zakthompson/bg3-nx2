@@ -62,8 +62,23 @@ copy the files.
 
 **1. Get the game's Linux files on a computer.** Steam on Windows or a Mac doesn't install the Linux version by itself.
 [DepotDownloader](https://github.com/SteamRE/DepotDownloader), a free program by the SteamRE project, fetches it with your
-own Steam account. Run these two commands in an empty folder on a disk with 156 GB free. Each shows a QR code to scan with
-the Steam app on your phone:
+own Steam account. Make an empty folder on a disk with 156 GB free, open a terminal in it (PowerShell on Windows, Terminal
+on a Mac) and get the program:
+
+```sh
+# Windows; afterwards open a new window in the same folder
+winget install --exact --id SteamRE.DepotDownloader
+
+# Mac with an Apple chip (with an Intel chip: x64 instead of arm64)
+curl -L -o dd.zip https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_3.4.0/DepotDownloader-macos-arm64.zip
+unzip dd.zip && export PATH="$PWD:$PATH"
+```
+
+For Linux it is on the [releases page](https://github.com/SteamRE/DepotDownloader/releases/latest); after unpacking, the
+`export` line above is needed there, too. On a Mac, don't download it with a browser: macOS then refuses to open it.
+
+Then run these two commands, one after the other, in the same window. Each shows a QR code to scan with the
+Steam app on your phone:
 
 ```sh
 DepotDownloader -app 1086940 -depot 2330359 -manifest 7214081855074270273 -os linux -osarch 64 -qr -remember-password -dir game
@@ -72,7 +87,8 @@ DepotDownloader -app 1086940 -depot 2378501 -manifest 2237837045496325922 -os li
 
 The first gets the program (90 MB), the second the data (128 GB to download, 155 GB on the disk). The long numbers stand for
 the version that this port is made for, 4.1.1.7854485. It doesn't work with any other. A download that was interrupted goes
-on when you run the command again.
+on when you run the command again. Scan the code within a minute: after that the program may stop with "Unable to get
+steam3 credentials". Then, too, just run the command again.
 
 **2. Copy everything to the SD card**, so that it looks like this:
 
