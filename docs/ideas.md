@@ -14,6 +14,7 @@ Walking through the Lower City, 84 to 92% of the late pictures fall into 22 to 2
 | one of the game's systems? | no: nearly everything on GameThread takes about a third longer. The interface has 2.2 ms (median) in slow updates, the characters 2.0 | 226, 314, 315, 348 |
 | the interface, updated every second frame? | no: it takes messages that exist for one frame only. Only its layout (`145fa9070`) could be left out, about 0.2 ms (calculated) | 348 |
 | the ray casts every 10 seconds? | 0.3 points of late pictures at most, in one street only | 333 |
+| the game's server, which computes on another core meanwhile? | no: GameThread takes 0.04 ms more per ms of the server's work, 1 ms at most (1497 frames of equal length, each against its neighbours). Without that care it looks like 3.5 ms, as the server gets more done in a longer frame | 459 |
 | single long frames? | no: only about one late picture in ten has a frame over 45 ms, against half of them in the end battle | 320, 343 to 347 |
 | more processor? | yes: that helps, but isn't allowed for (1100 MHz) | 239 to 241 and the runs at 1200 and 1300 |
 
