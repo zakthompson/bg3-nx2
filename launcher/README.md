@@ -57,3 +57,20 @@ if there is none, if it is cut short or if another translator made it, the launc
 and starts the game after it. About 30 s on the console and 1 GB of memory. The program files are compared by SHA-256 before that. Leaving
 the launcher meanwhile stops it, and an older translation stays until the new one is complete.
 On the Mac: `BG3_LAUNCHER_GAME` and `BG3_LAUNCHER_BIN`, see `main_mac.cpp`.
+
+## Downloading the game
+
+If files are missing, "Play" offers to download them (`game_load.c`; Steam's part is `steam_depot.c`, unpacking `unpack.c`).
+It signs in with the key of the Steam cloud, asks for the key and the list of files of both depots, and then fetches the pieces
+of the 59 files, about 1 MB each, over 10 connections. A piece is decrypted, unpacked and compared with its SHA-1 before it is
+written. A file is called `.part` until all of it is there. `download.bin` remembers which pieces are; it is written only
+after the pieces themselves are safely on the card. So a break, a stop or a power cut costs a few pieces at most. After a lost
+connection it tries again by itself every 15 s; a full card, a FAT32 card or an account without the game end it with a reason.
+
+What was found on the way:
+
+- **The console gives a program 12 sessions with the network service, not 24,** and a thread that waits for data holds one. With
+  24 or 40 connections the download broke off.
+- Speed on the console (docked, Wi-Fi, 30 s each): 8.4 MB/s with 4 connections, 21.7 with 12. The Mac had up to 37 with 20.
+- A file must grow with its pieces. With its full size from the start, the Mac's disk (HFS+) took 21 s to close it.
+- Tests: `tests/steam_depot_test.c` and `tests/game_load_test.c` (made-up servers that fail, send rubbish and are cut off). To try it on a console that has the game: `BG3_PAGE_TRY=ON` or `BG3_LOAD_TRY=ON` with `tools/build_launcher_switch2.sh`; both use `bg3-nx2/load-try`.

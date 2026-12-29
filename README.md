@@ -28,7 +28,7 @@ translator and most of the runtime are that project's work.
 | Picture | Drawn at 360p to 480p, depending on the scene, and enlarged by FSR 2. Fixed sizes can be chosen |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
 | Translating the game | On the console, at the first start: 27 seconds |
-| Downloading the game with the launcher | Planned |
+| Downloading the game with the launcher | Being tried. The whole game hasn't been downloaded in one go yet |
 
 ## What you need
 
@@ -38,8 +38,27 @@ translator and most of the runtime are that project's work.
 
 ## Installing
 
-There is no release to download yet; [Building and testing](docs/building.md) says how to make the two programs. The steps
-for the game's files are already these:
+There is no release to download yet; [Building and testing](docs/building.md) says how to make the two programs. There are
+two ways to get the game's files: the launcher downloads them on the Switch 2, or you do that on a computer and copy them.
+
+### Everything on the Switch 2
+
+1. Copy the two programs to the SD card:
+   ```
+   switch/bg3-nx2/bg3-launcher.nro     the launcher, which you start
+   switch/bg3-nx2/bg3-nx2.nro          the port itself
+   ```
+2. Start the launcher from the homebrew menu, choose "Steam cloud" and scan the code with the Steam app on your phone.
+   This also syncs your saves; see below.
+3. Go back, choose Play and then "Download from Steam". It is 128 GB; put the console on its charger. You can stop at any
+   time, and it goes on from there later. Every piece is checked.
+4. At the end the launcher translates the game's program for the console, which takes about half a minute. Then choose Play.
+
+The launcher isn't made by Valve. It speaks to Steam's servers the way Steam's own program does, which Steam's
+[terms](https://store.steampowered.com/subscriber_agreement/) don't expressly allow. If you'd rather not, don't sign in, and
+copy the files.
+
+### With a computer
 
 **1. Get the game's Linux files on a computer.** Steam on Windows or a Mac doesn't install the Linux version by itself.
 [DepotDownloader](https://github.com/SteamRE/DepotDownloader), a free program by the SteamRE project, fetches it with your
@@ -67,7 +86,9 @@ bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folder
 **3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
 time it translates the game's program for the console, which takes about half a minute; then the game starts.
 
-**4. Your saves, if you like:** choose "Steam cloud" in the launcher and scan the code with the Steam app. From then on, saves
+### Saves and updates
+
+**Your saves, if you like:** choose "Steam cloud" in the launcher and scan the code with the Steam app. From then on, saves
 are synced by themselves whenever the console is online.
 
 **Updating:** replace the two `.nro` files. If the translation has to be made again, the launcher does it.
