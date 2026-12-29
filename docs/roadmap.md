@@ -80,12 +80,8 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 - This doesn't go against `decisions/002`: nothing is translated while playing.
 - **The game's version is fixed.** Our changes name about 180 addresses in the game, so the program must check the version and say so if it is another. Steam still hands out the older version by its number (`tools/fetch_linux_data.sh`).
 - **Getting the Linux files is the harder part for a player:** Steam on Windows or a Mac doesn't install them by itself. Today it takes DepotDownloader (128 GB to download, 155 GB on the card). The same steps go into the README in any case.
-- **The launcher could download the game itself** (wished for if it isn't too much; after the translation). It signs in already. The data depot (2378501) is 57 files in 147,146 pieces of about 1 MB, 127.8 GB to download, 155.0 GB on the card.
-  The three program files are in a second depot, 2330359 (version 7214081855074270273; 13 files, 90 MB to download).
-  Missing: asking Steam for the depot's key and the list of files, fetching pieces from Steam's content servers, decrypting and unpacking them (LZMA or zstd; neither library is there for the console yet), checking each piece, and going on after a break.
-  Four files are over 4 GB, the largest 15.0 GB, so a card with FAT32 can't hold them (see above). The console mustn't go to sleep meanwhile. How fast the console can load isn't measured: at 10 MB/s it takes 3.6 hours, at 30 MB/s 1.2.
-  It would always fetch exactly the version we support, for as long as Steam hands it out. Valve's terms: see below.
-  First step: a small program on the Mac that fetches one small file of the depot and compares it.
+- **The launcher downloads the game itself** (wished for by Zak): `launcher/README.md`, "Downloading the game". The data depot (2378501) is 57 entries in 147,146 pieces of about 1 MB, 127.8 GB to download, 155.0 GB on the card; the three program files are in a second depot, 2330359 (13 files, 90 MB).
+  Always exactly the version we support, for as long as Steam hands it out. Tried on the console beside the installed game: starting, 6 minutes of loading, stopping, going on. **Not done yet: the whole game in one go on a console.**
 - To be tried before the release: the README's two commands of DepotDownloader into the same folder, one after the other, on a computer that has neither depot yet. The data command is what `tools/fetch_linux_data.sh` ran; the program came through Steam's own `download_depot`.
 - **What Valve's terms say** (Steam Subscriber Agreement, last updated 2026-09-10, read 2026-12-28; a reading of the text, not legal advice). Nothing in it names third-party sign-in, cloud sync or download tools, neither allowing nor forbidding them. What could be read against them:
   - 2.G (ii): no emulating or redirecting "the communication protocols used by Valve in any network feature of the Content and Services" without written consent, "for any purpose". This may cover the sign-in, the cloud sync and the download alike.
@@ -94,5 +90,4 @@ First step when it is its turn: a small program on the Mac that signs in and onl
   - What can follow: Valve may restrict or end the account, without a refund (4.D, 9.C). It would hit the player's account, not ours.
   - The way with files from a computer uses DepotDownloader, which speaks the same protocols; only copying the files by hand and leaving the Steam cloud signed out involves none of ours.
   - **To be decided before a public release:** whether the Steam functions are part of it, and that the launcher says plainly, before the sign-in, that it isn't Valve's and what the risk is.
-- The download's first step is done: with our own sign-in on the Mac, both depots' keys and lists, and all 24 files under 36 MB, byte for byte like our copy (`launcher/steam_depot.c`). The pieces are packed with LZMA or Zstandard, so both decoders are in now. Next: many connections at once, going on after a break, and the speed on the console.
 - **An update** replaces our program. Only if the translator has changed is the translation made again, by itself.
