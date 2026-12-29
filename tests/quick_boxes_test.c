@@ -9,7 +9,8 @@
 
 uint64_t g_bg3_moved;
 static int g_ab_off;
-int bg3_ab_off(const char *name) { return !strcmp(name, "boxes") && g_ab_off; }
+static int g_ab_planes;
+int bg3_ab_off(const char *name) { return (!strcmp(name, "boxes") && g_ab_off) || (!strcmp(name, "planes") && g_ab_planes); }
 
 // ---- What x86 does
 static float max_(float a, float b) { return a > b ? a : b; }
@@ -60,9 +61,12 @@ static Boxes some(int odds) {
         }
         if (odds && rnd() % 100 == 0) g_planes[16 * p + rnd() % 16] = number(3); // not the same four times
     }
+    const int neighbours = rnd() % 2; // as in the game, where most planes leave out none of sixteen
+    float around[3] = {0};
     for (int i = 0; i < MANY + 16; i++) {
         for (int k = 0; k < 3; k++) {
-            const float at = number(100), size = rnd() % 9 ? fabsf(number(5)) : 0;
+            if (i % 16 == 0) around[k] = number(60);
+            const float at = neighbours ? around[k] + number(6) : number(100), size = rnd() % 9 ? fabsf(number(5)) : 0;
             g_lo[k][i] = at - size, g_hi[k][i] = at + size;
             if (odds && rnd() % 200 == 0) g_lo[k][i] = odd();
             if (odds && rnd() % 200 == 0) g_hi[k][i] = odd();
@@ -213,7 +217,7 @@ int main(void) {
         right(&b);
         if (!(i % 2) && b.n_planes <= MOST_PLANES) assert(plainly == (b.n > 12 ? 0 : (b.n + 3) / 4 * 4)); // only when there are fewer
         if (i % 8 > 1) continue;
-        g_ab_off = i / 8 % 3 == 0, g_way = 1;
+        g_ab_off = i / 8 % 3 == 0, g_way = 1, g_ab_planes = i / 8 % 5 == 0;
         b = some(i % 2), bg3_quick_boxes_frame();
         whole(&b);
         if (!g_ab_off) right(&b);
@@ -236,5 +240,33 @@ int main(void) {
     uint32_t out = 0;
     for (uint32_t i = 0; i < b.n; i++) out += expected(&b, i) != 0;
     assert(out && g_did.wrong == out);
+    // Neighbours and many planes, as in a view of the game: do planes get skipped at all? And with BOXES_TIME=1, what that gives.
+    uint32_t skipped = 0, of = 0;
+    for (int i = 0; i < 20000; i++) {
+        b = some(0);
+        if (b.n < 16 || b.n_planes < 6 || b.n_planes > 60) continue;
+        Planes four[MOST_PLANES / 4];
+        lay_out(four, &b, (int)b.n_planes);
+        const uint64_t none = leave_out_none(four, (int)b.n_planes, &b, 0);
+        for (int p = 0; p < b.n_planes; p++) of++, skipped += none >> p & 1;
+        assert(!(none >> ((b.n_planes + 3) / 4 * 4)));
+    }
+    printf("planes skipped for the first sixteen: %u of %u\n", skipped, of);
+    assert(skipped > of / 10);
+    for (int planes = 6; getenv("BOXES_TIME") && planes <= 17; planes += 11) {
+        double ms[2] = {0};
+        for (int k = 0; k < 40; k++) {
+            do b = some(0); while (b.n < 190 || b.n_planes < 1 || b.sized);
+            for (int p = 0; p < planes; p++) for (int j = 0; j < 4; j++) for (int l = 0; l < 4; l++) g_planes[16 * p + 4 * j + l] = j == 3 ? 70 + (float)(p * 5) : (float)((p * 7 + j * 5) % 9 - 4) / 5;
+            b.n_planes = planes;
+            for (int turn = 0; turn < 20; turn++) {
+                g_planes_off = turn & 1;
+                const uint64_t t = os_monotonic_ns();
+                for (int m = 0; m < 500; m++) test(&b);
+                ms[turn & 1] += (double)(os_monotonic_ns() - t) / 1e6;
+            }
+        }
+        printf("%d planes: %.1f ns for sixteen boxes, %.1f with all planes tested\n", planes, ms[0] * 1e6 / (40 * 10 * 500 * 12.), ms[1] * 1e6 / (40 * 10 * 500 * 12.));
+    }
     puts("ok");
 }

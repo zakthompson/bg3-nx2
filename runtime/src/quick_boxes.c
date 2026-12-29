@@ -19,6 +19,10 @@
 // tests all sixteen the game's way in turns if there is an odd one, and all boxes of a view with more than 16 planes. So are all
 // boxes if a plane is infinite (none in Act 3) or if there are fewer than sixteen.
 //
+// Of sixteen that the first plane doesn't leave out, most other planes leave out none: for a plane with n.x >= 0 the corner of each has at least the
+// smallest hi.x of all, else at most the largest lo.x, and so on. If even such a corner is in, all are, to the bit, as rounding keeps the
+// order. That is worked out for four planes at once, and only those that are left are tested. BG3_AB=planes:<seconds> tests all in turns.
+//
 // The game has this as a function (BOXES) and once more in the middle of another (LISTS). Both have checks of ours at the start
 // that do the work and go on behind it.
 #include "quick_boxes.h"
@@ -103,7 +107,7 @@ static uint32x4_t too_small(const Boxes *b, uint32_t i, float32x4_t near, float3
 }
 
 // ---- The quick way
-static int g_odd_off;
+static int g_odd_off, g_planes_off;
 static inline uint32x4_t beyond(float32x4_t x, float32x4_t y, float32x4_t z, float32x4_t d) { return vclezq_f32(vaddq_f32(vaddq_f32(z, d), vaddq_f32(y, x))); }
 static uint32_t g_told, g_most; // the most planes a view had
 static uint64_t g_why[4]; // boxes tested the game's way: few, a view's planes, odd ones; and those of views with more than 16 planes
@@ -120,9 +124,40 @@ static uint32x4_t first_odd(const Boxes *b, uint32_t i, uint32x4_t is[6]) { // f
         fprintf(stderr, "[boxes] an odd one, number %u of %u: %g %g %g to %g %g %g\n", i, b->n, (double)four[0][0], (double)four[1][0], (double)four[2][0], (double)four[3][0], (double)four[4][0], (double)four[5][0]);
     return plain(&one, 0);
 }
+typedef struct { float32x4_t n[3], d; uint32x4_t below[3]; } Planes; // four of them; below: where n is negative
+static void lay_out(Planes *to, const Boxes *b, int planes) {
+    for (int p = 0; p < planes; p += 4) {
+        float n[4][4];
+        for (int m = 0; m < 4; m++) { // behind the last one comes that one again
+            const float *of = b->planes + 16 * (p + m < planes ? p + m : planes - 1);
+            for (int k = 0; k < 3; k++) n[k][m] = of[4 * k];
+            n[3][m] = vminvq_f32(vld1q_f32(of + 12)); // not a number if one of them isn't
+        }
+        for (int k = 0; k < 3; k++) to[p / 4].n[k] = vld1q_f32(n[k]), to[p / 4].below[k] = vcltzq_f32(to[p / 4].n[k]);
+        to[p / 4].d = vld1q_f32(n[3]);
+    }
+}
+static uint64_t leave_out_none(const Planes *of, int planes, const Boxes *b, uint32_t i) { // a bit for each plane for which none of the sixteen from i on is out
+    static const uint32_t bits[4] = {1, 2, 4, 8};
+    const uint32x4_t bit = vld1q_u32(bits);
+    float32x4_t lo[3], hi[3];
+    for (int k = 0; k < 3; k++) {
+        const float32x4x4_t l = vld1q_f32_x4(b->lo[k] + i), h = vld1q_f32_x4(b->hi[k] + i);
+        lo[k] = vdupq_n_f32(vmaxvq_f32(vmaxq_f32(vmaxq_f32(l.val[0], l.val[1]), vmaxq_f32(l.val[2], l.val[3]))));
+        hi[k] = vdupq_n_f32(vminvq_f32(vminq_f32(vminq_f32(h.val[0], h.val[1]), vminq_f32(h.val[2], h.val[3]))));
+    }
+    uint64_t none = 0;
+    for (int p = 0; p < planes; p += 4, of++) {
+        float32x4_t at[3];
+        for (int k = 0; k < 3; k++) at[k] = vmulq_f32(vbslq_f32(of->below[k], lo[k], hi[k]), of->n[k]);
+        none |= (uint64_t)vaddvq_u32(vandq_u32(vcgtzq_f32(vaddq_f32(vaddq_f32(at[2], of->d), vaddq_f32(at[1], at[0]))), bit)) << p;
+    }
+    return none;
+}
 static uint64_t test(const Boxes *b) { // how many were tested the game's way | how many weren't although there was an odd one among their four << 32
     typedef struct { const float *at[3]; float32x4_t n[3], d; } Plane;
     Plane plane[MOST_PLANES];
+    Planes four[MOST_PLANES / 4];
     uint8_t order[MOST_PLANES]; // the one that left out the last sixteen comes first
     const int planes = b->n_planes < 0 ? 0 : (int)(b->n_planes > MOST_PLANES ? 0 : b->n_planes);
     uint32_t slow = b->n_planes > MOST_PLANES;
@@ -141,6 +176,8 @@ static uint64_t test(const Boxes *b) { // how many were tested the game's way | 
         }
         plane[p].d = vld1q_f32(n + 12);
     }
+    const int skips = !slow && planes > 2 && b->n >= 16 && !__atomic_load_n(&g_planes_off, __ATOMIC_RELAXED);
+    if (skips) lay_out(four, b, planes);
     const float32x4_t near = b->sized ? vld1q_f32((const float *)(NEAR + g_bg3_moved)) : vdupq_n_f32(0), least = b->sized ? vld1q_f32((const float *)(LEAST + g_bg3_moved)) : near;
     const float32x4_t half = b->sized ? vld1q_f32((const float *)(HALF + g_bg3_moved)) : near;
     const uint32_t n = (b->n + 3) / 4 * 4; // the arrays and what comes out have room for that
@@ -162,12 +199,17 @@ static uint64_t test(const Boxes *b) { // how many were tested the game's way | 
                 for (int q = 0; q < 4; q++) out[q] = vmvnq_u32(right[q]); // what comes out for these is replaced below
             }
             const int any = !odd || vmaxvq_u32(vorrq_u32(vorrq_u32(right[0], right[1]), vorrq_u32(right[2], right[3])));
+            uint64_t none = 0;
             for (int j = 0; any && j < planes; j++) {
                 const int p = order[j];
+                if (none >> p & 1) continue;
                 const float32x4_t *n = plane[p].n;
                 const float32x4x4_t x = vld1q_f32_x4(plane[p].at[0] + i), y = vld1q_f32_x4(plane[p].at[1] + i), z = vld1q_f32_x4(plane[p].at[2] + i);
                 for (int q = 0; q < 4; q++) out[q] = vorrq_u32(out[q], beyond(vmulq_f32(x.val[q], n[0]), vmulq_f32(y.val[q], n[1]), vmulq_f32(z.val[q], n[2]), plane[p].d));
-                if (!vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))) continue;
+                if (!vminvq_u32(vandq_u32(vandq_u32(out[0], out[1]), vandq_u32(out[2], out[3])))) {
+                    if (!j && skips && !odd) none = leave_out_none(four, planes, b, i);
+                    continue;
+                }
                 if (!odd) for (int q = 0; q < 4; q++) vst1q_u32(b->out + i + 4 * q, out[q]);
                 for (int m = j; m; m--) order[m] = order[m - 1];
                 order[0] = (uint8_t)p;
@@ -404,10 +446,19 @@ int bg3_quick_boxes_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
 void bg3_quick_boxes_frame(void) {
     static uint32_t frame, off;
     if (!g_way) return;
+    static struct { uint64_t ns, boxes; uint32_t frames; } side[2]; // [1]: with all planes tested
+    static uint64_t before[2];
+    const uint64_t ns = __atomic_load_n(&g_did.ns, __ATOMIC_RELAXED) + __atomic_load_n(&g_did.ns_in_lists, __ATOMIC_RELAXED), n = __atomic_load_n(&g_did.boxes, __ATOMIC_RELAXED) + __atomic_load_n(&g_did.boxes_in_lists, __ATOMIC_RELAXED);
+    const int was = __atomic_load_n(&g_planes_off, __ATOMIC_RELAXED);
+    side[was].ns += ns - before[0], side[was].boxes += n - before[1], side[was].frames++, before[0] = ns, before[1] = n;
     const int now = bg3_ab_off("boxes");
-    __atomic_store_n(&g_off, now, __ATOMIC_RELAXED), __atomic_store_n(&g_odd_off, bg3_ab_off("odd"), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_off, now, __ATOMIC_RELAXED), __atomic_store_n(&g_odd_off, bg3_ab_off("odd"), __ATOMIC_RELAXED), __atomic_store_n(&g_planes_off, bg3_ab_off("planes"), __ATOMIC_RELAXED);
     off += (uint32_t)now;
     if (++frame % 300) return;
+    if (side[1].frames && side[0].frames)
+        fprintf(stderr, "[boxes] planes that leave out none skipped: %u frames, %.3f ms each, %.2f ns a box; all tested: %u frames, %.3f ms each, %.2f ns a box\n", side[0].frames, (double)side[0].ns / 1e6 / side[0].frames,
+                (double)side[0].ns / (double)(side[0].boxes + 1), side[1].frames, (double)side[1].ns / 1e6 / side[1].frames, (double)side[1].ns / (double)(side[1].boxes + 1));
+    memset(side, 0, sizeof side), before[0] = before[1] = 0;
 #define TAKE(what) __atomic_exchange_n(&g_did.what, 0, __ATOMIC_RELAXED)
     const uint32_t calls = TAKE(calls), in_lists = TAKE(in_lists), plainly = TAKE(plainly), spared = TAKE(spared);
     const double boxes = TAKE(boxes) / 300.0, more = TAKE(boxes_in_lists) / 300.0, ms = TAKE(ns) / 300e6, ms_in_lists = TAKE(ns_in_lists) / 300e6, out = TAKE(out) / 300.0;
