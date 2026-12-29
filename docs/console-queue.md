@@ -1017,3 +1017,5 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Log 537, the most that keeping shadows could bring** (maps empty in turns, walking, not held): near map 0.34 ± 0.51 ms, far map 0.50 ± 0.51 per picture; of the chip's time 2.3 ± 0.4
   and 3.4 ± 0.4. 538 repeats it with the turns swapped.
 
+- **Log 538, the same with the turns swapped, and both together** (30 pairs, walking): near map 0.47 ± 0.34 ms, far map 0.69 ± 0.34 per picture; of the chip's time 1.9 and 3.5 ± 0.3. As the
+  maps were quite empty, a real cache would save a part of this. Not built.
