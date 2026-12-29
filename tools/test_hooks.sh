@@ -22,7 +22,7 @@ settings=()
 while IFS= read -r s; do settings+=("$s"); done < "$dir/settings"
 [[ ${#settings[@]} -gt 40 ]] || { echo "test_hooks: only ${#settings[@]} settings found in main.c"; exit 1; }
 env "${settings[@]}" BG3_LOAD_ONLY=1 "$BG3NX_FAST/build/mac/bg3-mac" "$dir/game" "$image" "$dir/user" > "$dir/log" 2>&1 || { tail -5 "$dir/log"; echo "test_hooks: the code doesn't load"; exit 1; }
-if grep -E "(isn't|aren't) what was expected|not expected|, left [1-9]" "$dir/log"; then echo "test_hooks: failed: the above don't fit this translation"; exit 1; fi
+if grep -E "(isn't|aren't) what was expected|not expected|not possible|, left [1-9]" "$dir/log"; then echo "test_hooks: failed: the above don't fit this translation"; exit 1; fi
 loads="$(sed -n 's/^\[loads\] \([0-9]*\) ordered.*/\1/p' "$dir/log")"
 [[ ${loads:-0} -gt 200000 ]] || { echo "test_hooks: failed: only ${loads:-0} ordered loads were changed; the translator doesn't write what quick_loads.c looks for"; exit 1; }
 echo "test_hooks: ok: ${#settings[@]} settings, every change fits, $loads ordered loads"

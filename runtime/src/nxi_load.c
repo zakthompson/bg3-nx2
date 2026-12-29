@@ -19,6 +19,7 @@
 #include "timeline_scene.h"
 #include "conversation.h"
 #include "joints.h"
+#include "tile_steps.h"
 #include "physics_step.h"
 #include "cloth_steps.h"
 #include "uploads_along.h"
@@ -101,6 +102,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_cloth_beside_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_render_size_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_sun_reach_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_tile_steps_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_joints_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_physics_step_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_steps_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
