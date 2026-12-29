@@ -3,6 +3,7 @@
 //
 // A frame's times are read three frames later, when the chip has long been done with it; what isn't there then is left out.
 #include "chip_time.h"
+#include "../../platform/os/os.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -41,6 +42,16 @@ uint64_t bg3_chip_covered(uint64_t (*span)[2], uint32_t n) {
     }
     return sum;
 }
+// Too little time: from 90% of a frame on, until it is below 75. What is left out because of it (far shadows, fine smoke) makes up to 3.2 ms, a tenth
+// of a frame, and mustn't bring itself back.
+static int g_busy;
+static int busy(int before, double chip_ms, double frame_ms) { // with each picture
+    static double chip, frame;
+    if (chip_ms <= 0 || frame_ms > 200) return before; // not known; or loading
+    chip += (chip_ms - chip) / 16, frame += (frame_ms - frame) / 16;
+    return chip > (before ? .75 : .9) * frame;
+}
+int bg3_chip_busy(void) { return __atomic_load_n(&g_busy, __ATOMIC_RELAXED); }
 static uint32_t slot(VkCommandBuffer cb, uint32_t k) { return ((uint32_t)((uint64_t)(uintptr_t)cb >> 4) * 2654435761u + k) % KNOWN; }
 
 static VkResult begin(VkCommandBuffer cb, const VkCommandBufferBeginInfo *info) {
@@ -90,6 +101,10 @@ void bg3_chip_frame(void) {
     g_reset(g_dev, g_pool, f * TICKS, TICKS);
     __atomic_store_n(&g_taken[f], 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame, g_frame + 1, __ATOMIC_RELEASE);
+    static uint64_t last;
+    const uint64_t now = os_monotonic_ns();
+    if (last) __atomic_store_n(&g_busy, busy(g_busy, g_us / 1e3, (double)(now - last) / 1e6), __ATOMIC_RELAXED);
+    last = now;
     static const char *log;
     static uint32_t frames;
     static uint64_t sum;

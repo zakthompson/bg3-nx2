@@ -22,8 +22,8 @@ def solve(a, b):
 
 def read(text):
     names, turns = [], []
-    for m in re.finditer(r'\[many\] (\d+) off ([0-9a-f]+): (\d+) frames, ([\d.]+) ms, (\d+) over 35 ms; ?\+(\S+)\+', text):
-        names = m[6].split('+'); turns.append((int(m[2], 16), int(m[3]), float(m[4]), int(m[5])))
+    for m in re.finditer(r'\[many\] (\d+) off ([0-9a-f]+): (\d+) frames, ([\d.]+) ms, (\d+) over 35 ms(?:, chip ([\d.]+) ms)?; ?\+(\S+)\+', text):
+        names = m[7].split('+'); turns.append((int(m[2], 16), int(m[3]), float(m[4]), int(m[5]), float(m[6] or 0)))
     return names, turns
 
 
@@ -45,6 +45,6 @@ if __name__ == '__main__':
     seconds = float((re.search(r'BG3_AB=\S+?:([\d.]+)', open(sys.argv[1], errors='replace').read()) or [0, 3])[1])
     cut = int(stand / (seconds * 1000)) // 2 * 2
     for title, part in (('standing', turns[2:cut]), ('walking', turns[cut + 2:-4])) if cut else (('all', turns[2:]),):
-        n, ms = effects(names, part, lambda t: t[2] / t[1]); _, late = effects(names, part, lambda t: 100 * t[3] / t[1])
+        n, ms = effects(names, part, lambda t: t[2] / t[1]); _, late = effects(names, part, lambda t: 100 * t[3] / t[1]); _, chip = effects(names, part, lambda t: t[4] / t[1])
         print(f'{title}: {n} pairs of turns; what each saves')
-        for i, name in enumerate(names): print(f'  {name:9s} {ms[i][0]:+5.2f} ± {ms[i][1]:.2f} ms   frames over 35 ms {-late[i][0]:+5.1f} ± {late[i][1]:.1f} points')
+        for i, name in enumerate(names): print(f'  {name:9s} {ms[i][0]:+5.2f} ± {ms[i][1]:.2f} ms   frames over 35 ms {-late[i][0]:+5.1f} ± {late[i][1]:.1f} points   chip {chip[i][0]:+5.2f} ± {chip[i][1]:.2f} ms')

@@ -2,7 +2,7 @@
 // several do it.
 //
 //   BG3_SHADOW_PARTS=<2 to 5>  into how many parts at most. With BG3_AB=parts:<seconds> in turns with the game's own way.
-//                              1 changes nothing, but measures these jobs. Not together with BG3_FAR_SHADOW, which wants one pass.
+//                              1 changes nothing, but measures these jobs.
 //
 // The game can do this itself, but only for its fourth shadow map, and we draw two (BG3_SUN_CASCADES=2, tweaks.c). Its object for
 // the sun's shadows has a list of eight jobs. Each has the number of its map and of its part:
@@ -181,11 +181,11 @@ static void jump(uint8_t *from, const char *to) {
     memcpy(from, code, 8), memcpy(from + 8, &at, 8);
 }
 int bg3_shadow_parts_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
-    const char *e = getenv("BG3_SHADOW_PARTS"), *far = getenv("BG3_FAR_SHADOW");
+    const char *e = getenv("BG3_SHADOW_PARTS");
     const int most = e ? atoi(e) : 0;
     if (!e || !*e || !most) return 0;
-    if (most < 1 || most > 5 || (most > 1 && far && atoi(far) > 1)) {
-        fprintf(stderr, "[parts] BG3_SHADOW_PARTS=%s %s; the sun's shadows stay as they were\n", e, most < 1 || most > 5 ? "isn't 1 to 5" : "doesn't go with BG3_FAR_SHADOW");
+    if (most < 1 || most > 5) {
+        fprintf(stderr, "[parts] BG3_SHADOW_PARTS=%s isn't 1 to 5; the sun's shadows stay as they were\n", e);
         return 0;
     }
     const Fn *f = (const Fn *)(meta + HEADER);

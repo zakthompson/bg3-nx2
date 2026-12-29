@@ -3,7 +3,8 @@
 
 uint64_t g_bg3_moved;
 static int g_off;
-int bg3_ab_off(const char *name) { return !strcmp(name, "set") && g_off; }
+static const char *g_which = "set";
+int bg3_ab_off(const char *name) { return !strcmp(name, g_which) && g_off; }
 static struct { float f; uint8_t b[4]; int32_t *p; } g __attribute__((aligned(0x4000)));
 
 int main(void) {
@@ -20,6 +21,10 @@ int main(void) {
     assert(g.f == 1 && g.b[0] == 2 && behind[2] == 3);
     g_off = 0, bg3_game_set_frame();
     assert(g.f == 0.25f && behind[2] == -5);
+    g_which = "set2", g_off = 1, bg3_game_set_frame(); // the second change by itself
+    assert(g.f == 0.25f && g.b[0] == 2 && behind[2] == -5);
+    g_off = 0, bg3_game_set_frame();
+    assert(g.b[0] == 7);
     int32_t *const real = g.p;
     const int64_t bad[] = {-1, 0, 8, -0x10000, INT64_MIN}; // what a pointer holds before there is an object
     for (int i = 0; i < 5; i++) memcpy(&g.p, &bad[i], 8), bg3_game_set_frame();

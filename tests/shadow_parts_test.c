@@ -113,8 +113,7 @@ int main(void) {
     REFUSES(3, SIZE); // nobody asked for it
     setenv("BG3_SHADOW_PARTS", "0", 1), REFUSES(3, SIZE);
     setenv("BG3_SHADOW_PARTS", "6", 1), REFUSES(3, SIZE);
-    setenv("BG3_SHADOW_PARTS", "5", 1), setenv("BG3_FAR_SHADOW", "2", 1), REFUSES(3, SIZE);
-    setenv("BG3_FAR_SHADOW", "1", 1), REFUSES(2, SIZE), REFUSES(3, AT_RECORDS + COUNTED); // a function is missing
+    setenv("BG3_SHADOW_PARTS", "5", 1), REFUSES(2, SIZE), REFUSES(3, AT_RECORDS + COUNTED); // a function is missing
     const struct { uint32_t at, n; } needs[3] = {{AT_ADDS, 5}, {AT_RECORDS, 17}, {AT_RECORDS + COUNTED, 4}};
     for (int k = 0; k < 3; k++) for (uint32_t i = 0; i < needs[k].n; i++) { // or something else is there
         uint8_t *at = code + needs[k].at + 4 * i;

@@ -13,6 +13,7 @@ const Option bg3_options[] = {
     // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
     {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
+    {"Shade in corners", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Softer shadows, less even in large battles"}}},
     {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},

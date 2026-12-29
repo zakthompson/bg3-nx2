@@ -90,16 +90,16 @@ void bg3_ab_frame(double ms, unsigned long long world) {
         const int i = (int)(ms * 4);
         s->bin[i < 0 ? 0 : i < BINS ? i : BINS - 1]++, s->n++, s->sum += ms, s->chip += bg3_chip_us(NULL) / 1000.;
     }
-    static double many_sum;
+    static double many_sum, many_chip;
     static unsigned many_n, many_over;
-    if (g_many && settled > SETTLE) many_sum += ms, many_n++, many_over += ms > 35;
+    if (g_many && settled > SETTLE) many_sum += ms, many_chip += bg3_chip_us(NULL) / 1000., many_n++, many_over += ms > 35;
     if (g_many && turn >= g_turn_ms) {
         static uint32_t chance = 0x9e3779b9;
-        fprintf(stderr, "[many] %d off %x: %u frames, %.1f ms, %u over 35 ms;%s\n", turns, g_many_off, many_n, many_sum, many_over, g_names);
+        fprintf(stderr, "[many] %d off %x: %u frames, %.1f ms, %u over 35 ms, chip %.1f ms;%s\n", turns, g_many_off, many_n, many_sum, many_over, many_chip, g_names);
         chance ^= chance << 13, chance ^= chance >> 17, chance ^= chance << 5;
         const uint32_t all = (1u << g_many) - 1, next = turns++ % 2 ? (chance >> 7 ^ (g_swap ? all : 0)) & all : ~g_many_off & all;
         __atomic_store_n(&g_many_off, next, __ATOMIC_RELAXED);
-        turn = settled = many_sum = 0, many_n = many_over = 0;
+        turn = settled = many_sum = many_chip = 0, many_n = many_over = 0;
         return;
     }
     if (g_many || turn < g_turn_ms) return;

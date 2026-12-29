@@ -3,6 +3,8 @@
 #include "vk_buffer.h"
 #include "conversation.h"
 #include "chip_time.h"
+#include "corners.h"
+#include "vk_effects.h"
 #include "visible.h"
 #include "unseen.h"
 #include "unseen_box.h"
@@ -612,6 +614,7 @@ typedef struct ProfCBInfo {
     VkPipeline game_pipe; /* the graphics pipeline that the game bound last, if unseen.c is on */
     uint64_t old_vertices; /* vertex buffer 0 of the recording before this one, for the log */
     IndexState index;
+    EffectState effects; /* vk_effects.c */
 } ProfCBInfo;
 
 typedef struct ProfPipeInfo {
@@ -1587,12 +1590,22 @@ static inline int vk_vrs_mode(void) {
     return g_vrs_mode;
 }
 
-// BG3_EFFECTS_RATE=2 or 4: in the pass with everything that can be seen through (fire, smoke, magic, glass), one calculation for 2x2 or 4x4
-// pixels. Edges of what is drawn stay as sharp as they are. BG3_AB=rate:<s> compares.
+// BG3_EFFECTS_RATE=2 or 4: fire, smoke and magic are calculated once for 2x2 or 4x4 pixels; hair and glass, which are drawn in the same pass, for each
+// (vk_effects.c). Edges of what is drawn stay as sharp as they are.
+// Only while the graphics chip has too little time, as flames get grainy; BG3_EFFECTS_ALWAYS=1 or BG3_AB=rate:<s>, which compares: always.
 static int vk_effects_rate(void) {
     static int rate = -1;
     if (rate < 0) { const char *e = getenv("BG3_EFFECTS_RATE"); const int v = e ? atoi(e) : 0; rate = v == 2 || v == 4 ? v : 0; }
     return rate;
+}
+
+static int vk_effects_now(void) {
+    static int always = -1;
+    if (always < 0) {
+        const char *e = getenv("BG3_EFFECTS_ALWAYS"), *ab = getenv("BG3_AB");
+        always = e ? atoi(e) > 0 : ab && strstr(ab, "rate") != NULL;
+    }
+    return vk_effects_rate() && !bg3_ab_off("rate") && (always || bg3_chip_busy());
 }
 
 static inline int vk_shad_mode(void) {
@@ -2983,11 +2996,16 @@ static int32_t vk_prof_CreateRenderPass2(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+/* Fire, smoke, magic, hair, glass. */
+static int is_see_through(uint32_t attachments, uint32_t first, uint32_t depth) {
+    return attachments == 2 && first == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(depth);
+}
 static void vk_pipeline_made(VkPipeline p, const VkGraphicsPipelineCreateInfo *in) {
     bg3_vk_index_pipeline(p, in);
-    if (!bg3_unseen_wanted()) return;
     ProfRPInfo r;
     if (!prof_lookup_rp((uint64_t)(uintptr_t)in->renderPass, &r) || r.depth_idx >= r.att_cnt) return;
+    if (is_see_through(r.att_cnt, r.fmts[0], r.fmts[r.depth_idx])) bg3_effects_pipeline(p, in);
+    if (!bg3_unseen_wanted()) return;
     if (is_main_depth(r.fmts[r.depth_idx])) bg3_box_pipeline(p, in, r.att_cnt == 1, r.att_cnt == 6);
     else if (r.att_cnt == 1 && r.fmts[0] == VK_FORMAT_D16_UNORM) bg3_box_pipeline(p, in, 0, 2);
 }
@@ -3204,6 +3222,16 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+/* In the pass with what can be seen through: smoke and fire are shaded more coarsely, hair and glass aren't. */
+static void vk_effects_shading(VkCommandBuffer cb, ProfCBInfo *cbi) {
+    if (!cbi->effects.rate || !cbi->effects.pipe) return;
+    const uint8_t want = bg3_effects_soft(cbi->effects.pipe) ? cbi->effects.rate : 1;
+    if (want == cbi->effects.now) return;
+    const VkExtent2D size = {want, want};
+    const VkFragmentShadingRateCombinerOpKHR ops[2] = {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR};
+    g_vrs_cmd(cb, &size, ops);
+    cbi->effects.now = want;
+}
 static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeline pipe) {
     if (bp == VK_PIPELINE_BIND_POINT_COMPUTE) {
         if (vk_prof_enabled() || vk_cp_opt_active() || vk_vt_amort_enabled() || vk_cvrs_mode() >= 3) {
@@ -3228,6 +3256,10 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
         if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe), cbi->game_pipe = pipe;
+        if (cbi && cbi->effects.in) {
+            cbi->effects.pipe = bg3_effects_about(pipe);
+            vk_effects_shading(cb, cbi);
+        }
         if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = vk_no_zpre_enabled() != 3 && zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
         if (cbi && vk_no_zpre_enabled() == 3) {
             cbi->depth.about = bg3_depth_about((uint64_t)(uintptr_t)pipe);
@@ -3296,7 +3328,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3315,8 +3347,11 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (cbi && vk_unseen_sun() && att_cnt == 1 && w == h && w == 1024 && f0 == VK_FORMAT_D16_UNORM && !bg3_ab_off("behind"))
         cbi->unseen = UNSEEN_SUN, cbi->unseen_map = (uint64_t)(uintptr_t)bi->framebuffer;
     if (cbi && bg3_visible_wanted()) cbi->seen = bg3_visible_wanted() == 2 ? att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM : att_cnt == 6 && w > h && is_main_depth(df);
-    const int see_through = att_cnt == 2 && w > h && w >= 640 && f0 == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(df);
-    if (see_through && g_vrs_cmd && vk_effects_rate() && !bg3_ab_off("rate")) out_vrs->width = out_vrs->height = (uint32_t)vk_effects_rate();
+    const int see_through = w > h && w >= 640 && is_see_through(att_cnt, f0, df);
+    if (cbi && see_through) {
+        cbi->effects = (EffectState){.pipe = bg3_effects_about(cbi->game_pipe), .width = w, .in = 1};
+        if (g_vrs_cmd && vk_effects_now()) cbi->effects.rate = (uint8_t)vk_effects_rate(), cbi->effects.now = 1;
+    }
     if (cbi && __builtin_expect(vk_test_passes(), 0)) {
         const int lamp = att_cnt == 1 && w == h && w <= 512 && f0 == VK_FORMAT_D32_SFLOAT;
         const int sun = att_cnt == 1 && w == h && w >= 1024 && f0 == VK_FORMAT_D16_UNORM;
@@ -3493,6 +3528,7 @@ static void vk_fast_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeg
             VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR
         };
         g_vrs_cmd(cb, &vrs_size, ops);
+        if (cbi && cbi->effects.in) cbi->effects.now = 1, vk_effects_shading(cb, cbi);
     }
 }
 
@@ -3573,6 +3609,7 @@ static void vk_fast_CmdBeginRenderPass2_impl(PFN_vkCmdBeginRenderPass2 fn, VkCom
             VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR
         };
         g_vrs_cmd(cb, &vrs_size, ops);
+        if (cbi && cbi->effects.in) cbi->effects.now = 1, vk_effects_shading(cb, cbi);
     }
 }
 
@@ -3803,7 +3840,9 @@ static void vk_fast_CmdDraw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32
         __atomic_fetch_add(&g_pf_draw, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++;
     }
+    const int timed = __builtin_expect(cbi && cbi->effects.in, 0) && cbi->open_rec < 0 ? bg3_effects_begin(cb, &cbi->effects, vc, ic) : -1;
     ((PFN_vkCmdDraw)g_vkd_vkCmdDraw)(cb, vc, ic, fv, fi);
+    bg3_effects_end(cb, timed);
 }
 
 static int32_t vk_prof_CmdDraw_tramp(SeCpu *c) {
@@ -3976,7 +4015,9 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         const float place[3] = {at.row[0][3], at.row[1][3], at.row[2][3]};
         query = bg3_visible_begin(cb, (uint64_t)(ic / 3) * insc, which, place);
     }
+    const int timed = __builtin_expect(cbi && cbi->effects.in, 0) && cbi->open_rec < 0 ? bg3_effects_begin(cb, &cbi->effects, ic, insc) : -1;
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
+    bg3_effects_end(cb, timed);
     if (__builtin_expect(query >= 0, 0)) bg3_visible_end(cb, query);
     if (__builtin_expect(asked >= 0, 0)) bg3_unseen_end(cb, asked);
 }
@@ -4543,6 +4584,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
+    if (r == VK_SUCCESS && g_prof_counts) bg3_effects_device(g_vk_gdpa, *out_dev, (float)g_prof_ts_period);
     if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev), bg3_unseen_device(g_vk_gdpa, *out_dev);
     if (r == VK_SUCCESS && bg3_unseen_wanted()) bg3_box_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, *out_dev);
     if (r == VK_SUCCESS && bg3_chip_wanted()) {
@@ -5266,6 +5308,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     }
     bg3_shown_present();
     bg3_chip_frame();
+    bg3_effects_frame();
     bg3_visible_frame(), bg3_unseen_frame();
 #endif
     bg3_vk_queue_lock();
@@ -5335,7 +5378,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     t_end_before = t_end;
     bg3_frames_presented = ++frames;
     tile_log();
-    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
+    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_corners_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);

@@ -4,7 +4,8 @@
 //          again every 300 frames when it has changed
 // Example: 7d9df98>7c=f?,1b75318=f0.3,7d6b180>3c=b0
 //
-// With BG3_AB=set:<seconds> the changes come and go, with the old values in between. What the game itself writes there
+// With BG3_AB=set:<seconds> the changes come and go, with the old values in between; with set1/set2/…:<seconds> the first, the second …
+// each by itself. What the game itself writes there
 // meanwhile is lost, so this is for values that stay the same.
 #include "game_set.h"
 #include "vk_ab.h"
@@ -19,7 +20,7 @@ extern uint64_t g_bg3_moved;
 enum { MOST = 24, STEPS = 4 };
 typedef struct {
     uint64_t step[STEPS];
-    int steps, size, ask, saved;
+    int steps, size, ask, saved, told; // told: 1 or 2, what the log says it is, changed or not
     char kind;
     uint32_t to, was;
 } Set;
@@ -73,7 +74,6 @@ static void show(const Set *e, const char *text, uint32_t v) {
     else fprintf(stderr, "%s%u\n", text, v);
 }
 void bg3_game_set_frame(void) {
-    static int off_before = -1;
     static unsigned frame;
     if (g_sets < 0) {
         const char *s = getenv("BG3_SET");
@@ -81,7 +81,7 @@ void bg3_game_set_frame(void) {
         if (g_sets < 0) fprintf(stderr, "[set] can't read number %d of BG3_SET\n", -g_sets), g_sets = 0;
     }
     if (!g_sets) return;
-    const int off = bg3_ab_off("set");
+    const int all_off = bg3_ab_off("set");
     frame++;
     for (int i = 0; i < g_sets; i++) {
         Set *e = &g_set[i];
@@ -98,9 +98,11 @@ void bg3_game_set_frame(void) {
             if (frame % 300 == 0 && v != e->was) e->was = v, show(e, " is ", v);
             continue;
         }
+        char name[8];
+        snprintf(name, sizeof name, "set%d", i + 1);
+        const int off = all_off || bg3_ab_off(name);
         const uint32_t want = off ? e->was : e->to;
         if (v != want) memcpy(p, &want, (size_t)e->size);
-        if (off != off_before) show(e, off ? " back to " : " set to ", want);
+        if (off + 1 != e->told) e->told = off + 1, show(e, off ? " back to " : " set to ", want);
     }
-    off_before = off;
 }

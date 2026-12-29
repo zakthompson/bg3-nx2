@@ -4,6 +4,7 @@
 #include <assert.h>
 
 int bg3_render_docked;
+int bg3_corners_wanted(void) { return 0; }
 static uint64_t g_stack[80];
 static uint8_t g_world[0x200], g_lists[4 * 0x58], g_entries[3][2 * 0x40], g_things[4][0x200];
 static void put(void *at, const void *p) { const uint64_t v = (uint64_t)(uintptr_t)p; memcpy(at, &v, 8); }

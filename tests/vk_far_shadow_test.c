@@ -4,6 +4,7 @@
 #include <assert.h>
 
 int bg3_ab_off(const char *name) { (void)name; return 0; }
+int bg3_chip_busy(void) { return 0; }
 
 static uintptr_t g_next = 0x1000;
 #define NEW(type) ((type)(g_next += 16))
@@ -84,7 +85,7 @@ static void constants(int cascade, const float position[3]) { // as the game wri
 static void place(const float *m, const float p[3], float out[3]) { for (int i = 0; i < 3; i++) out[i] = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]; }
 
 int main(void) {
-    setenv("BG3_FAR_SHADOW", "2", 1);
+    setenv("BG3_FAR_SHADOW", "2", 1), setenv("BG3_FAR_SHADOW_ALWAYS", "1", 1);
     PFN_vkCreateDescriptorSetLayout layout = OF(vkCreateDescriptorSetLayout, t_layout);
     PFN_vkAllocateDescriptorSets sets = OF(vkAllocateDescriptorSets, t_sets);
     PFN_vkUpdateDescriptorSets update = OF(vkUpdateDescriptorSets, t_update);
@@ -117,7 +118,7 @@ int main(void) {
     bind(dev, b, m, 4096);
     void *start;
     map(dev, m, 256, VK_WHOLE_SIZE, 0, &start);
-    const VkDescriptorBufferInfo info[] = {{b, 0, VIEW}, {b, 0, VIEW}, {b, 512, SUN}, {b, 0, 32}};
+    const VkDescriptorBufferInfo info[] = {{b, 0, VIEW}, {b, 0, VIEW + 32}, {b, 512, SUN + 32}, {b, 0, 32}};
     const VkWriteDescriptorSet w[] = {{.dstSet = s[0], .dstBinding = 5, .descriptorCount = 1, .descriptorType = D, .pBufferInfo = &info[0]},
                                       {.dstSet = s[0], .dstBinding = 2, .descriptorCount = 1, .descriptorType = D, .pBufferInfo = &info[1]},
                                       {.dstSet = s[0], .dstBinding = 0, .descriptorCount = 1, .descriptorType = D, .pBufferInfo = &info[3]},
@@ -133,8 +134,9 @@ int main(void) {
         view(dev, &(VkImageViewCreateInfo){.image = depth, .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1}}, NULL, &v);
         framebuffer(dev, &(VkFramebufferCreateInfo){.attachmentCount = 1, .pAttachments = &v}, NULL, &f[i]);
     }
-    VkCommandBuffer cb[4];
+    VkCommandBuffer cb[4], part[2];
     for (int i = 0; i < 4; i++) cb[i] = NEW(VkCommandBuffer); // near, far, the lighting, something else
+    for (int i = 0; i < 2; i++) part[i] = NEW(VkCommandBuffer); // more parts of the far one
     const float texel = 2 / SCALE[1][0] / 1024, point[3] = {3, -7, 11};
     float at[3] = {-101.3697f, -4.645393f, 123.2706f}, drawn_at[3] = {0};
     int taken = 0, drawn = 0;
@@ -152,22 +154,30 @@ int main(void) {
             if (i < 2) bind_sets(cb[i], VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, 0, 1, &s[0], 3, (uint32_t[]){64, i ? 2048 : 1024, 4000}); // bindings 0, 2, 5
             if (i == 2) bind_sets(cb[i], VK_PIPELINE_BIND_POINT_COMPUTE, NULL, 0, 2, s, 6, (uint32_t[]){64, 1024, 4000, 1, 2, 8192});
         }
+        const uint32_t parts = frame % 8 > 3 ? 2 : 0; // how many more parts
+        for (uint32_t i = 0; i < 2; i++) {
+            begin(part[i], &(VkCommandBufferBeginInfo){0});
+            pass(part[i], &(VkRenderPassBeginInfo){.framebuffer = f[1], .renderArea = {{0, 0}, {1024, 1024}}}, VK_SUBPASS_CONTENTS_INLINE);
+            bind_sets(part[i], VK_PIPELINE_BIND_POINT_GRAPHICS, NULL, 0, 1, &s[0], 3, (uint32_t[]){64, 2048, 4000});
+        }
         bg3_vk_far_hold = frame == 11;
         const uint32_t before = g_sent_n = 0;
         (void)before;
         if (frame < 25) {
-            const VkSubmitInfo in[2] = {{.commandBufferCount = 1, .pCommandBuffers = &cb[3]}, {.commandBufferCount = 3, .pCommandBuffers = cb}};
+            const VkCommandBuffer all[5] = {cb[0], cb[1], parts ? part[0] : cb[2], part[1], cb[2]};
+            const VkSubmitInfo in[2] = {{.commandBufferCount = 1, .pCommandBuffers = &cb[3]}, {.commandBufferCount = 3 + parts, .pCommandBuffers = all}};
             submit(NULL, 2, in, VK_NULL_HANDLE);
         } else {
-            VkCommandBufferSubmitInfo c[4];
-            for (int i = 0; i < 4; i++) c[i] = (VkCommandBufferSubmitInfo){.commandBuffer = cb[(i + 3) % 4]};
-            const VkSubmitInfo2 in[2] = {{.commandBufferInfoCount = 1, .pCommandBufferInfos = c}, {.commandBufferInfoCount = 3, .pCommandBufferInfos = c + 1}};
+            const VkCommandBuffer all[6] = {cb[3], cb[0], cb[1], parts ? part[0] : cb[2], part[1], cb[2]};
+            VkCommandBufferSubmitInfo c[6];
+            for (int i = 0; i < 6; i++) c[i] = (VkCommandBufferSubmitInfo){.commandBuffer = all[i]};
+            const VkSubmitInfo2 in[2] = {{.commandBufferInfoCount = 1, .pCommandBufferInfos = c}, {.commandBufferInfoCount = 3 + parts, .pCommandBufferInfos = c + 1}};
             submit2(NULL, 2, in, VK_NULL_HANDLE);
         }
         assert(g_sent[0] == cb[3] && g_sent[1] == cb[0] && g_sent[g_sent_n - 1] == cb[2]);
-        if (strange) assert(g_sent_n == 4 && g_sent[2] == cb[1] && !memcmp(original, g_sun + 32, sizeof original)); // as if we weren't there
+        if (strange) assert(g_sent_n == 4 + parts && g_sent[2] == cb[1] && !memcmp(original, g_sun + 32, sizeof original)); // as if we weren't there
         else if (g_sent[2] == cb[1]) {
-            assert(g_sent_n == 5 && g_sent[3] == g_far.save && !memcmp(original, g_sun + 32, sizeof original));
+            assert(g_sent_n == 5 + parts && g_sent[3 + parts] == g_far.save && (!parts || (g_sent[3] == part[0] && g_sent[4] == part[1])) && !memcmp(original, g_sun + 32, sizeof original));
             memcpy(drawn_at, at, sizeof at), drawn++;
         } else {
             assert(g_sent_n == 4 && g_sent[2] == g_far.restore && frame != 20 && frame != 11 && frame != 31);

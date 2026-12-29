@@ -10,7 +10,14 @@
 // written all constants. We only do so if we recognize everything: a pass that is alone in its command buffer and draws into one
 // layer of a depth image; the constants of its camera (224 bytes, set 0); and among the constants of the sun (544 bytes) a matrix
 // that is that camera's. Else the pass is drawn as ever.
+//
+// What moves then throws a shadow that moves half as often. So this is only done while the graphics chip has too little time: from
+// 90% of a frame on, until it is less than 80. BG3_FAR_SHADOW_ALWAYS=1, or BG3_AB=far:<s>, unless it is 0: whether it has or not.
+//
+// With BG3_SHADOW_PARTS (shadow_parts.c) several passes draw the map one after the other, the later ones on top of the first. Then all
+// of them are left out, and the copy is made after the last.
 #include "vk_far_shadow.h"
+#include "chip_time.h"
 #include "vk_ab.h"
 #include "../../platform/os/os.h"
 #include <math.h>
@@ -19,7 +26,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { VIEW = 224, SUN = 544, CASCADES = 4, FURTHEST = 24 }; // sizes of the constants; texels that the map may have moved
+enum { VIEW = 224, SUN = 544, CASCADES = 4, FURTHEST = 24, PARTS = 8 }; // sizes of the constants; texels that the map may have moved
+// The game rounds these sizes up to what the driver wants: 64 bytes on the console, so 256 and 576 there.
+static int is_size(VkDeviceSize range, VkDeviceSize size) { return range >= size && range <= (size + 63) / 64 * 64; }
 enum { SETS = 1 << 16, BUFFERS = 1 << 14, RECORDINGS = 1 << 12, MEMORIES = 1024, LAYOUTS = 1024, TARGETS = 256, SUNS = 8 };
 volatile int bg3_vk_far_hold;
 
@@ -56,13 +65,23 @@ static struct {
     float view[VIEW / 4]; // the camera with which it was drawn
     uint64_t frame;       // when it was drawn or taken over last
     uint32_t taken, made; // times it was taken over since it was drawn; copies made so far
-    int kept;
+    int kept, took;       // took: the frame `frame` took it over
+    float *corrected[RECORDINGS / 64]; // the light's constants of this frame that have been
+    uint32_t corrected_n;
 } g_far;
-static struct { uint32_t drawn, taken, moved, unknown, first; uint64_t told; } g_count;
+static struct { uint32_t drawn, taken, moved, unknown, parts; uint64_t told; } g_count; // parts: at the most
 
 static int every(void) {
     static int v = -1;
     if (v < 0) v = getenv("BG3_FAR_SHADOW") ? atoi(getenv("BG3_FAR_SHADOW")) : 1;
+    return v;
+}
+static int always(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("BG3_FAR_SHADOW_ALWAYS"), *ab = getenv("BG3_AB");
+        v = e ? atoi(e) > 0 : ab && strstr(ab, "far") != NULL;
+    }
     return v;
 }
 static void broken(const char *what) {
@@ -167,8 +186,8 @@ static void written(const VkWriteDescriptorSet *w) {
         // What was at this place before is gone, whatever comes there now.
         if (s->view.place == place) s->view.buffer = 0;
         if (s->sun.place == place) s->sun.buffer = 0;
-        if (b->range == VIEW && (!s->view.buffer || place < s->view.place)) s->view = c; // the first is the camera of the pass
-        if (b->range == SUN) s->sun = c;
+        if (is_size(b->range, VIEW) && (!s->view.buffer || place < s->view.place)) s->view = c; // the first is the camera of the pass
+        if (is_size(b->range, SUN)) s->sun = c;
     }
 }
 static VKAPI_ATTR void VKAPI_CALL far_update(VkDevice d, uint32_t n, const VkWriteDescriptorSet *w, uint32_t copies, const VkCopyDescriptorSet *c) {
@@ -398,11 +417,15 @@ static int only_moved(const float *a, const float *b) {
 }
 
 // ---- Sending
-typedef struct { VkCommandBuffer pass, instead, after; } Change; // instead: NULL if it is drawn; after: then what follows it
+typedef struct { VkCommandBuffer pass[PARTS], instead, after; uint32_t parts; int out; } Change; // out: isn't drawn, instead comes in place of the first part; else after follows the last
+static int part_of(const Change *c, VkCommandBuffer cb) { // -1: none
+    for (uint32_t i = 0; i < c->parts; i++) if (c->pass[i] == cb) return (int)i;
+    return -1;
+}
 static void tell(void) {
     const uint64_t now = os_monotonic_ns();
     if (now - g_count.told < 10000000000ull) return;
-    if (g_count.told) fprintf(stderr, "[far] far shadows drawn in %u frames, taken over in %u; not taken over: %u moved too far or new, %u not understood; %u sets, %u buffers\n", g_count.drawn, g_count.taken, g_count.moved, g_count.unknown, g_sets_n, g_buffers_n);
+    if (g_count.told) fprintf(stderr, "[far] far shadows drawn in %u frames, taken over in %u; not taken over: %u moved too far or new, %u not understood; at most %u parts; %u sets, %u buffers\n", g_count.drawn, g_count.taken, g_count.moved, g_count.unknown, g_count.parts, g_sets_n, g_buffers_n);
     memset(&g_count, 0, sizeof g_count);
     g_count.told = now;
 }
@@ -412,12 +435,12 @@ static Change decide(const VkCommandBuffer *cb, uint32_t n) {
     pthread_mutex_lock(&g_lock);
     float *sun[RECORDINGS / 64];
     uint32_t suns = 0;
-    const Recording *candidate[8];
+    const Recording *candidate[32];
     uint32_t candidates = 0;
     for (uint32_t i = 0; i < n; i++) {
         const Recording *r = recording(cb[i]);
         if (!r) continue;
-        if (r->passes == 1 && r->target.image && r->view.buffer && candidates < 8) candidate[candidates++] = r;
+        if (r->passes == 1 && r->target.image && r->view.buffer && candidates < 32) candidate[candidates++] = r;
         for (uint32_t k = 0; k < r->suns; k++) {
             float *p = start_of(&r->sun[k]);
             uint32_t j = 0;
@@ -436,22 +459,35 @@ static Change decide(const VkCommandBuffer *cb, uint32_t n) {
             if (of > cascade) far = candidate[i], view = v, cascade = of;
         }
     }
+    for (uint32_t i = 0; far && i < candidates; i++) {
+        const float *v = start_of(&candidate[i]->view);
+        if (!v || candidate[i]->target.image != far->target.image || candidate[i]->target.layer != far->target.layer || memcmp(v, view, VIEW)) continue;
+        if (c.parts == PARTS) { broken("too many parts"), c.parts = 0, far = NULL; break; }
+        c.pass[c.parts++] = (VkCommandBuffer)candidate[i]->cb;
+    }
+    if (c.parts > g_count.parts) g_count.parts = c.parts;
     if (candidates && !far) g_count.unknown++;
     if (far) {
         const Target *t = &far->target;
         const int same = g_far.kept && g_far.of.image == t->image && g_far.of.layer == t->layer;
-        const int may = g_far.frame + 1 == g_frame && g_far.taken + 1 < (uint32_t)every() && !bg3_vk_far_hold && !bg3_ab_off("far");
-        c.pass = (VkCommandBuffer)far->cb;
-        if (same && may && only_moved(g_far.view, view)) {
+        const int may = g_far.frame + 1 == g_frame && g_far.taken + 1 < (uint32_t)every() && !bg3_vk_far_hold && !bg3_ab_off("far") && (bg3_chip_busy() || always());
+        const int again = same && g_far.took && g_far.frame == g_frame; // the rest of a map that was taken over in this frame
+        if ((again || (same && may)) && only_moved(g_far.view, view)) {
             const float by[3] = {(g_far.view[12] - view[12]) * view[16] * 0.5f, (g_far.view[13] - view[13]) * view[21] * -0.5f, (g_far.view[14] - view[14]) * view[26]};
+            if (!again) g_far.corrected_n = 0;
             for (uint32_t k = 0; k < suns; k++) {
                 float *m = sun[k] + 16 + 16 * cascade;
+                uint32_t j = 0;
+                while (j < g_far.corrected_n && g_far.corrected[j] != sun[k]) j++;
+                if (j < g_far.corrected_n || j == sizeof sun / sizeof *sun) continue;
+                g_far.corrected[g_far.corrected_n++] = sun[k];
                 for (int i = 0; i < 3 && cascade_of(sun[k], view) == cascade; i++) m[12 + i] += by[i];
             }
-            c.instead = g_far.restore, g_far.taken++, g_far.frame = g_frame, g_count.taken++;
+            c.out = 1;
+            if (!again) c.instead = g_far.restore, g_far.taken++, g_far.frame = g_frame, g_far.took = 1, g_count.taken++;
         } else {
             g_count.moved += same && may, g_count.drawn++;
-            g_far.kept = 0;
+            g_far.kept = g_far.took = 0;
             if ((g_far.of.image == t->image && g_far.of.layer == t->layer && g_far.save) || make_copy(t)) {
                 c.after = g_far.save, g_far.kept = 1, g_far.taken = 0, g_far.frame = g_frame;
                 memcpy(g_far.view, view, sizeof g_far.view);
@@ -476,12 +512,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL far_submit(VkQueue q, uint32_t n, const Vk
             s[i] = in[i], s[i].pCommandBuffers = out, s[i].commandBufferCount = 0;
             for (uint32_t j = 0; j < in[i].commandBufferCount; j++) {
                 const VkCommandBuffer b = in[i].pCommandBuffers[j];
-                const int it = c.pass && b == c.pass;
-                *out++ = it && c.instead ? c.instead : b, s[i].commandBufferCount++;
-                if (it && c.after) *out++ = c.after, s[i].commandBufferCount++;
+                const int part = part_of(&c, b);
+                const VkCommandBuffer send = part < 0 || !c.out ? b : part ? NULL : c.instead;
+                if (send) *out++ = send, s[i].commandBufferCount++;
+                if (part >= 0 && part + 1 == (int)c.parts && c.after) *out++ = c.after, s[i].commandBufferCount++;
             }
         }
-        r = g_submit(q, n, c.pass ? s : in, fence);
+        r = g_submit(q, n, c.parts ? s : in, fence);
     } else r = g_submit(q, n, in, fence);
     free(cb), free(s);
     return r;
@@ -500,14 +537,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL far_submit2(VkQueue q, uint32_t n, const V
         for (uint32_t i = 0; i < n; i++) {
             s[i] = in[i], s[i].pCommandBufferInfos = out, s[i].commandBufferInfoCount = 0;
             for (uint32_t j = 0; j < in[i].commandBufferInfoCount; j++) {
-                const int it = c.pass && in[i].pCommandBufferInfos[j].commandBuffer == c.pass;
-                *out = in[i].pCommandBufferInfos[j];
-                if (it && c.instead) out->commandBuffer = c.instead;
-                out++, s[i].commandBufferInfoCount++;
-                if (it && c.after) *out = in[i].pCommandBufferInfos[j], out->commandBuffer = c.after, out++, s[i].commandBufferInfoCount++;
+                const int part = part_of(&c, in[i].pCommandBufferInfos[j].commandBuffer);
+                const VkCommandBuffer send = part < 0 || !c.out ? in[i].pCommandBufferInfos[j].commandBuffer : part ? NULL : c.instead;
+                if (send) *out = in[i].pCommandBufferInfos[j], out->commandBuffer = send, out++, s[i].commandBufferInfoCount++;
+                if (part >= 0 && part + 1 == (int)c.parts && c.after) *out = in[i].pCommandBufferInfos[j], out->commandBuffer = c.after, out++, s[i].commandBufferInfoCount++;
             }
         }
-        r = g_submit2(q, n, c.pass ? s : in, fence);
+        r = g_submit2(q, n, c.parts ? s : in, fence);
     } else r = g_submit2(q, n, in, fence);
     free(cb), free(all), free(s);
     return r;

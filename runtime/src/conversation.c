@@ -12,6 +12,7 @@
 //   BG3_QUERIES=<address>[,<address>…]   to find out what follows what: logs how many things are in these lists, whenever that changes.
 //                                        Addresses of the numbers, in hex, without the game's base.
 #include "conversation.h"
+#include "corners.h"
 #include "keep.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
@@ -79,7 +80,7 @@ int bg3_conversation_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint
     }
     const char *fps = getenv("BG3_SCENE_FPS");
     g_fps = fps && atoi(fps) >= 15 ? atoi(fps) : 0;
-    if (!g_asks && !g_fps) return 0;
+    if (!g_asks && !g_fps && !bg3_corners_wanted()) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     uint32_t i = 0;
     while (i < fns && f[i].va != SYSTEM) i++;
