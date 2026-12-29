@@ -1004,5 +1004,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     **The gain is still there (log 523, one walk): 5,801 ns per draw in the depth-only pass and 7,403 in the picture,** 4.3 and 6% less than with the driver as it is (481, 484); before the fix it was 7.8 and 4.6% (482, 483).
     Ruled out on the way: memory that is gone for a moment while the kernel changes what lies beside it (log 508: 15,000 to 89,000 changes in each of six cases, no fault).
   - **"Processor speed: higher" (`BG3_CPU_MHZ=1200`) works docked (log 524):** 998 to 1190 MHz once the world is played, the graphics chip and the memory as before; the system takes it back at HOME, on return it is set again, and after quitting it is 998.
-    Not tried yet: handheld mode (does the system keep it, heat, battery) and what it brings with today's version.
+    Not tried yet: handheld mode (does the system keep it, heat, battery).
+  - **What it brings (logs 525 to 530, walk in Act 3, two walks each, in the order 1100, 1292, 1190, 1190, 1292, 1100): 62 and 44 late pictures of about 4,000 at 1100 MHz, 29 and 31 at 1190, none at 1292.**
+  - **The shares given for this walk so far (`same.py`, "0 to 340 s") count the loading, too:** about 170 late pictures each time. In play alone (`play.py`, from second 205 on): 3.5% in log 457, 2.2 in 472, 1.6 in 493, 1.5 in 523, 1.6 and 1.1 in 525 and 530.
   - The log is written to the card only every 15 s, so its last lines say nothing about where a crash was. `BG3_LOG_SOON=1` writes at once.
