@@ -269,3 +269,14 @@ Now the system's window is asked for 30 per second (`nwindowSetFrameRates`) and 
 picture is free. With the three pictures that were there already: 4.7% shown too long while walking instead of 7.7, and hardly any too short instead of 5.4% (log 135, measured on the screen). It costs up to 33 ms
 of delay for each picture in reserve, which Zak accepts. It can't hide long stretches that take more than 33 ms on average.
 Open: the game measures its own frame times for its movements, and those no longer match the even distances on the screen. Whether that can be seen, only a person can tell.
+
+## Work done once, at installation (Zak's question, 2026-12-29)
+
+What takes the space: virtual textures 84.3 of 155 GB, levels and story 15.2, speech 15.0, other textures 13.8, sounds 10.9, models 8.9, the rest 6.9.
+
+| Idea | Gain | State |
+|---|---|---|
+| The few thousand functions that run most through a real optimizer (LLVM) instead of our direct translator | not known; 90% of the samples in the game's code are in 811 KB of it (log 139) | open. First a trial on the Mac with some of them: time against today's translation. Our hooks sit in some, those stay as they are. Must fit the decision that the Switch translates by itself: at most a longer first start, or a part made once by us can't be shipped (it is the game's code) |
+| Fewer objects in the levels: take out decoration without a role in the crowded parts of Act 3, or join what stands still into larger models | not known; unlike smaller textures it could help GameThread and the recording of draws, which are what is late | open. Against it: leaving small things undrawn (`DetailDistance`) gained nothing for the processor. First count what the slow stretch consists of. Joined pieces must still fade when the camera is behind walls |
+| Virtual textures without their finest level | space: up to about 60 GB (calculated: the finest level is three quarters of a texture's pixels); speed: next to nothing | open, as a choice at installation; blurrier close up, above all docked |
+| Faster loading through better compression | small: the card is waited for in about 20 of the first 135 s (log 499, all threads added up) | the rest is the game's own work |
