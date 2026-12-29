@@ -3,7 +3,8 @@
 // The game keeps lists of all things that have certain parts, one for each question that its systems ask. A list is found by its number, and that
 // at an address of its own. This counts such lists in every frame, at the start of ecl::TimelineCameraSystem (1421e7010), when nobody changes them.
 //
-// Scenes with cameras of their own are there while a conversation or a cutscene runs, and in the main menu, which has no party.
+// Scenes with cameras of their own are there while a conversation or a cutscene runs, and in the main menu, which has no party. But also in a battle,
+// for all of its time: the end battle has two. So it doesn't count while the character that is being steered is in combat.
 //
 //   BG3_SCENE_FPS=<rate>  with BG3_FPS_CAP below 60: so many pictures per second in conversations and cutscenes, in handheld mode. Close-ups cost the
 //                         graphics chip 31 to 40 ms at 480p: too much for 30, enough for 24, the rate of films. Docked the chip is faster, so
@@ -26,7 +27,8 @@ extern char bg3_conversation_hook[];
 static uint64_t g_moved;
 static struct { uint32_t at; int was; } g_ask[MOST];
 static int g_asks;
-static const uint32_t CAMERAS = 0x7c385f0 /* what has a SceneCameraBehavior */, PARTY = 0x7c253b8 /* members of the party, with the state of their dialogue */;
+static const uint32_t CAMERAS = 0x7c385f0 /* what has a SceneCameraBehavior */, PARTY = 0x7c253b8 /* members of the party, with the state of their dialogue */,
+                      FIGHTING = 0x7c33930 /* the character that is being steered, in combat */;
 static const uint64_t LINGER = 500000000; // one scene may follow the other; ns
 static int g_fps;
 static uint64_t g_until; // so long it counts as a conversation
@@ -56,7 +58,8 @@ int bg3_conversation_rate(int cap) {
     return bg3_conversation_on() ? g_fps : cap;
 }
 __attribute__((used)) void bg3_conversation_look(uint64_t world) {
-    if (count(world, 0x140000000 + g_moved + CAMERAS) > 0 && count(world, 0x140000000 + g_moved + PARTY) > 0)
+    if (count(world, 0x140000000 + g_moved + CAMERAS) > 0 && count(world, 0x140000000 + g_moved + PARTY) > 0 &&
+        count(world, 0x140000000 + g_moved + FIGHTING) <= 0)
         __atomic_store_n(&g_until, os_monotonic_ns() + LINGER, __ATOMIC_RELAXED);
     char text[400];
     int n = 0;
