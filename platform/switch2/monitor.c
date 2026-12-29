@@ -166,6 +166,34 @@ static void hand_check(void) { // every 100 ms
     }
     mutexUnlock(&g_clock_lock);
 }
+// BG3_CPU_MHZ, see clock_plan.h. Not together with the clocks for measuring.
+static ClockChoice g_choice;
+static u32 g_choice_hz;
+static void choice_check(void) { // every 100 ms
+    static unsigned calls, said;
+    static int want = -1, docked = -1;
+    if (want < 0) {
+        const char *s = getenv("BG3_CPU_MHZ");
+        want = s && (atoi(s) == 1200 || atoi(s) == 1300) && !getenv("BG3_HANDHELD_CLOCKS") && !getenv("BG3_CPU_TEST");
+        if (want && !allowed(PcvModuleId_CpuBus, clock_processor(atoi(s)))) want = 0;
+        if (want) g_choice_hz = clock_processor(atoi(s));
+    }
+    if (!want || ++calls % 10) return;
+    const int dock = appletGetOperationMode() == AppletOperationMode_Console, moved = dock != docked;
+    docked = dock;
+    const int active = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load && appletGetFocusState() == AppletFocusState_InFocus;
+    mutexLock(&g_clock_lock);
+    const int over = g_choice.over;
+    const u32 is = hertz(PcvModuleId_CpuBus), to = clock_choice(&g_choice, g_choice_hz, is, active, moved, os_monotonic_ns());
+    if (to) {
+        const Result rc = set_clock(PcvModuleId_CpuBus, to);
+        const u32 now = hertz(PcvModuleId_CpuBus);
+        if (active && !clock_is(now, to)) g_choice.over = 1;
+        if (said++ < 40) fprintf(stderr, "[clock] processor %u to %u MHz, as chosen: 0x%x; now CPU %u, GPU %u, memory %u MHz\n", is / 1000000, to / 1000000, rc, now / 1000000, mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
+    }
+    if (g_choice.over && !over) fprintf(stderr, "[clock] the system wants its own rate: the choice is over for this run\n");
+    mutexUnlock(&g_clock_lock);
+}
 extern int bg3_render_docked; // render_size.c
 static void docked_check(void) {
     static unsigned calls;
@@ -178,6 +206,9 @@ void switch2_clock_end(void) { // also after a crash, so it doesn't wait for a l
     for (int i = 0; i < 20 && !(locked = mutexTryLock(&g_clock_lock)); i++) svcSleepThread(10000000);
     g_plan.over = 1, g_hand.over = 1;
     cpu_clock(0), hand_back();
+    const u32 usual = clock_choice(&g_choice, g_choice_hz, hertz(PcvModuleId_CpuBus), 0, 0, 0);
+    if (usual) set_clock(PcvModuleId_CpuBus, usual), fprintf(stderr, "[clock] the processor's usual rate again: %u MHz\n", mhz(PcvModuleId_CpuBus));
+    g_choice.over = 1;
     if (locked) mutexUnlock(&g_clock_lock);
 }
 static void monitor(void *unused) {
@@ -191,7 +222,7 @@ static void monitor(void *unused) {
     uint64_t frames = 0, idle[CORES] = {0}, then = os_monotonic_ns();
     int lists = 0;
     for (;;) {
-        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check(), hand_check(), docked_check();
+        for (int i = 0; i < EVERY * 10; i++) os_sleep_ns(100000000), fast_load_check(), clock_check(), hand_check(), choice_check(), docked_check();
         uint64_t now = os_monotonic_ns(), shown = bg3_frames_presented;
         double seconds = (double)(now - then) / 1e9;
         char busy[CORES * 6 + 1] = "";

@@ -46,6 +46,7 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
 | Sun shadows: far | 6.5% | 29.1 |
 | Distant characters: always move | 1.8% | 29.8 |
 
+- "Processor speed" isn't in the table: with an older version, docked at handheld clocks, about 5% late pictures at the normal 1100 MHz, 3.1% at 1190 and 1.6% at 1292 (2026-12-27). What it costs in battery life and heat in handheld mode has not been measured yet.
 - "Shade in corners: always" came later and wasn't measured on this walk. In the end battle it takes 1.3 to 1.6 ms of the graphics chip's time per frame (logs 431 to 433).
 - 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.
 - 360p is no better than the size by the load here: what is late then isn't late because of the resolution.

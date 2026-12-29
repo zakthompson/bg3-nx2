@@ -31,5 +31,21 @@ int main(void) {
     // Going back: to what was there, but never to a handheld rate that a crashed run left behind
     assert(clock_docked(2, 3200000000u) == 3200000000u && clock_docked(2, 2133000000) == 3200000000u && clock_docked(2, 2132800000) == 3200000000u);
     assert(clock_docked(0, 998400000) == 998400000 && clock_docked(0, 1100800000) == 998400000 && clock_docked(1, 561000000) == 1007250000);
+    // The player's choice
+    const uint32_t hand = 1100800000, dock = 998400000, high = clock_processor(1200);
+    ClockChoice c = {0};
+    assert(!clock_choice(&c, 0, hand, 1, 0, s) && !clock_choice(&c, high, hand, 0, 0, s) && !clock_choice(&c, high, 0, 1, 0, s)); // not chosen, not playing, not known
+    assert(clock_choice(&c, high, hand, 1, 0, s) == high && !clock_choice(&c, high, high, 1, 0, s));
+    assert(clock_choice(&c, high, high, 0, 0, s) == hand && !clock_choice(&c, high, hand, 0, 0, s)); // loading or HOME: back, once
+    assert(clock_choice(&c, high, hand, 1, 0, s) == high && clock_choice(&c, high, dock, 1, 1, s) == high && clock_choice(&c, high, high, 0, 0, s) == dock); // docked meanwhile
+    c = (ClockChoice){0};
+    assert(clock_choice(&c, high, hand, 1, 0, s) == high && !clock_choice(&c, high, 800000000, 1, 0, s) && !clock_choice(&c, high, 1523000000, 1, 0, s)); // slowed down, or faster already
+    assert(!clock_choice(&c, high, 800000000, 0, 0, s)); // and that isn't ours to take back
+    c = (ClockChoice){0};
+    assert(clock_choice(&c, high, hand, 1, 0, s) == high);
+    for (int i = 1; i < CLOCK_TAKEN_BACK; i++) assert(clock_choice(&c, high, hand, 1, 0, i * s) == high);
+    assert(!clock_choice(&c, high, hand, 1, 0, 9 * s) && c.over && !clock_choice(&c, high, hand, 1, 0, 999 * s)); // the system insists
+    c = (ClockChoice){0};
+    for (int i = 0; i < 50; i++) assert(clock_choice(&c, high, hand, 1, 0, (uint64_t)i * 30 * s) == high); // now and then is no insisting
     puts("ok");
 }

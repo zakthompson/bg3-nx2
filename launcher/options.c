@@ -15,6 +15,9 @@ const Option bg3_options[] = {
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
     {"Shade in corners", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Softer shadows, less even in large battles"}}},
     {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"}}},
+    // Normal is 1100 MHz in handheld mode and 998 docked. What the steps are: platform/os/clock_plan.h
+    {"Processor speed", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities; warmer, shorter battery life"},
+                         {"Highest", "BG3_CPU_MHZ=1300", "Steadiest; warmest, shortest battery life"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},
 };

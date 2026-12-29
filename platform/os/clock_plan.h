@@ -30,6 +30,33 @@ static inline int clock_is(uint32_t is, uint32_t wanted) { return is && (is > wa
 // BG3_HANDHELD_CPU=<1200 or 1300>, with BG3_HANDHELD_CLOCKS: a processor a little faster than in handheld mode, for a measurement only (Zak,
 // 2026-12-27). Nothing else is taken, and it is the chip's step below, never one above.
 static inline uint32_t clock_processor(int mhz) { return mhz == 1200 ? 1190400000 : mhz == 1300 ? 1292800000 : handheld_hz[0]; }
+// BG3_CPU_MHZ=<1200 or 1300>, the player's own choice in the launcher (Zak, 2026-12-29), in handheld mode and docked. The system comes first: only
+// from one of its two usual rates upwards. If it has another one, for heat or a low battery, that stays; and if it keeps taking ours back, it is over.
+enum { CLOCK_TAKEN_BACK = 5 };              // times
+#define CLOCK_TAKEN_WITHIN 60000000000ull   // ns
+typedef struct {
+    uint32_t usual;    // the system's rate that ours replaced; 0: ours isn't set
+    uint64_t since;    // ns: the first of the times below
+    int taken, over;
+} ClockChoice;
+// The rate to set now; 0: none. `active`: the world is shown, no loading mode, the game in front. `moved`: just docked or taken out
+static inline uint32_t clock_choice(ClockChoice *c, uint32_t wanted, uint32_t is, int active, int moved, uint64_t now) {
+    if (!wanted || !is) return 0;
+    if (!active) {
+        const uint32_t back = clock_is(is, wanted) ? c->usual : 0;
+        c->usual = 0;
+        return back;
+    }
+    if (c->over || clock_is(is, wanted)) return 0;
+    const int taken = c->usual && !moved;
+    c->usual = 0;
+    if (!clock_is(is, handheld_hz[0]) && !clock_is(is, docked_hz[0])) return 0;
+    if (taken) {
+        if (!c->taken || now - c->since > CLOCK_TAKEN_WITHIN) c->taken = 0, c->since = now;
+        if (++c->taken >= CLOCK_TAKEN_BACK) return c->over = 1, 0;
+    }
+    return c->usual = is, wanted;
+}
 // What to go back to: the rate found before, unless that was one we had left behind
 static inline uint32_t clock_docked(int what, uint32_t found) { return clock_is(found, handheld_hz[what]) ? docked_hz[what] : found; }
 #endif
