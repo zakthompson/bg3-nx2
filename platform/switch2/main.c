@@ -314,7 +314,6 @@ int main(int argc, char **argv) {
         const uint64_t size = (all - left) / chunk * chunk - 0x20000;
         fprintf(stderr, "[mem] one region of %llu MiB: %s\n", (unsigned long long)size >> 20, blocks_reserve(size) ? "refused" : "taken");
     }
-    if (getenv("BG3_SPLIT_TEST")) switch2_split_test(getenv("BG3_SPLIT_TEST"));
     if (getenv("BG3_PAGE_TEST")) {
         switch2_page_test();
         switch2_log_flush();

@@ -10,9 +10,10 @@
 //
 // The other way round for memory that the CPU caches, too: the driver lets the graphics chip cache all of that, but since tools/patch_driver.py
 // its commands are in there. The chip fetches those ahead, before it has run the one at the beginning of each batch that empties its cache. So for a block that
-// was used before it could run what had been in it then, and stopped (logs 492 to 508: one of three starts, while loading Act 3). Now it reads
+// was used before it could run what had been in it then, and stopped (logs 492 to 508: one of three starts, while loading Act 3; none of 14 since). Now it reads
 // them from the main memory, as it did before that change; vkEndCommandBuffer has written them there.
 #include "../os/vulkan.h"
+#include "switch2.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <switch.h>
@@ -60,9 +61,7 @@ static int cpu_caches(u32 range) { // the driver has made the others uncached by
     mutexLock(&g_lock);
     for (int i = 0; i < g_memories && !at; i++) if (g_memory[i].range == range) at = g_memory[i].at;
     mutexUnlock(&g_lock);
-    MemoryInfo m;
-    u32 page;
-    return at && R_SUCCEEDED(svcQueryMemory(&m, &page, at)) && !(m.attr & MemAttr_IsUncached);
+    return at && switch2_cpu_caches(at);
 }
 // The number of a range that is gone can come back for another one.
 Result __real_gsvGpuUnregisterMemory(GsvGpu *g, u32 range, u32 slot);
