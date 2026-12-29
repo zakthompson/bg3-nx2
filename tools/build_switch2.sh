@@ -22,8 +22,12 @@ if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
     'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC -ffunction-sections -fdata-sections $CPPFLAGS -I"$DEVKITPRO/portlibs/switch/include" -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
 fi
+# Rust's library brings plain versions of these, 8 bytes at a time, and maths functions, and would come first for the whole program
+# and for the game. So the console's own go before it.
+libc="$(aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" $ARCH $LDFLAGS -print-file-name=libc.a)"
+mkdir -p "$out/libc" && (cd "$out/libc" && aarch64-none-elf-ar x "$libc" libc_a-{memcpy,memmove,memset,memcmp,strlen}.o)
 aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=gsvGpuMap,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=calloc,--wrap=memalign,--wrap=aligned_alloc,--wrap=posix_memalign,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_memalign_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=heapGetFreeSize -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
-  "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
+  "$out"/libc/*.o -lm "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 "$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "0.1.0" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" >/dev/null
 echo "$out/bg3-nx2.nro"
