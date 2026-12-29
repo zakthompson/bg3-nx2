@@ -1001,5 +1001,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     (499 to 507, `BG3NX_DRIVER_AS_IS=1`). Log 508 has what comes first: the graphics chip stops (`completion join failed`, channel error 8), and the program goes down 52 s later. The other three logs don't show that, so that they had the same cause is assumed.
     Most likely (not seen directly): the driver lets the graphics chip cache all memory that the processor caches. The chip fetches commands ahead, before it has run the one that empties its cache, so for a block used before it could get the old commands.
     `gpu_cache.c` now maps such memory uncached for the chip. **Logs 509 to 522: 14 of 14 loads reach the world, no graphics error in any log.** With one failure in three starts that would be luck in 1 of 290 series.
+    **The gain is still there (log 523, one walk): 5,801 ns per draw in the depth-only pass and 7,403 in the picture,** 4.3 and 6% less than with the driver as it is (481, 484); before the fix it was 7.8 and 4.6% (482, 483).
     Ruled out on the way: memory that is gone for a moment while the kernel changes what lies beside it (log 508: 15,000 to 89,000 changes in each of six cases, no fault).
   - The log is written to the card only every 15 s, so its last lines say nothing about where a crash was. `BG3_LOG_SOON=1` writes at once.
