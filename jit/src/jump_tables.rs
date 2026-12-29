@@ -184,51 +184,85 @@ impl<'a> Flow<'a> {
 
     /// The error says why a table couldn't be worked out. None: it is no `switch`.
     fn table(&self, pe: &MappedPe, f: &DecodedFunction, jump: u64, referenced: &[u64]) -> Result<JumpTable, Option<&'static str>> {
-        let target = self.code[&jump].op0_register();
-        let mut pc = jump;
-        let mut parts = None; // the two registers that are added up
+        let (mut target, mut pc) = (self.code[&jump].op0_register(), jump);
+        // The address can be worked out far from the jump: once before a loop, for instance, that jumps in every round.
+        let mut copies = 0;
+        let (a, b) = loop {
+            copies += 1;
+            if copies > 8 {
+                return Err(None);
+            }
+            let set = self.set_by(target, pc);
+            let sum = |pc: &u64| {
+                let ins = &self.code[pc];
+                let whole = ins.op0_kind() == OpKind::Register && ins.op0_register() == target;
+                match ins.mnemonic() {
+                    Mnemonic::Add if whole && ins.op1_kind() == OpKind::Register => Some((target, ins.op1_register())),
+                    Mnemonic::Lea if whole && ins.memory_index_scale() == 1 && ins.memory_displacement64() == 0
+                        && ins.memory_index() != Register::None => Some((ins.memory_base(), ins.memory_index())),
+                    _ => None,
+                }
+            };
+            match set[..] {
+                [at] => {
+                    pc = at;
+                    if let Some(two) = sum(&at) {
+                        break two;
+                    }
+                    let ins = &self.code[&at];
+                    if ins.mnemonic() != Mnemonic::Mov || ins.op0_register() != target || ins.op1_kind() != OpKind::Register || ins.op1_register() == target {
+                        return Err(None);
+                    }
+                    target = ins.op1_register();
+                }
+                _ => return Err(set.iter().any(|pc| sum(pc).is_some()).then_some("worked out in several places")),
+            }
+        };
         for _ in 0..24 {
-            let ins = self.only_before(pc).ok_or(parts.map(|_| "several ways into it"))?;
+            let ins = self.only_before(pc).ok_or(Some("several ways into it"))?;
             if matches!(ins.flow_control(), FlowControl::Call | FlowControl::IndirectCall) {
-                return Err(parts.map(|_| "a call inside"));
+                return Err(Some("a call inside"));
             }
             pc = ins.ip();
             let to = if ins.op0_kind() == OpKind::Register { ins.op0_register() } else { Register::None };
-            match parts {
-                None if to == target && ins.mnemonic() == Mnemonic::Add && ins.op1_kind() == OpKind::Register => {
-                    parts = Some((target, ins.op1_register()));
+            let other = if to == a { b } else { a };
+            if ins.mnemonic() == Mnemonic::Movsxd && (to == a || to == b) && ins.op1_kind() == OpKind::Memory {
+                if ins.memory_index_scale() != 4 || !ins.memory_index().is_gpr64() || ins.memory_displacement64() != 0 {
+                    return Err(Some("another form of read"));
                 }
-                None if to == target && ins.mnemonic() == Mnemonic::Lea && ins.memory_index_scale() == 1
-                    && ins.memory_displacement64() == 0 && ins.memory_index() != Register::None => {
-                    parts = Some((ins.memory_base(), ins.memory_index()));
+                // `other` can't change between here and the addition: that would have ended the search.
+                let base = self.constant(ins.memory_base(), pc, 0).ok_or(Some("base not constant"))?.0;
+                if self.constant(other, pc, 0).map(|c| c.0) != Some(base) {
+                    return Err(Some("adds something else"));
                 }
-                None if writes(ins, target) => return Err(None),
-                None => {}
-                Some((a, b)) => {
-                    let other = if to == a { b } else { a };
-                    if ins.mnemonic() == Mnemonic::Movsxd && (to == a || to == b) && ins.op1_kind() == OpKind::Memory {
-                        if ins.memory_index_scale() != 4 || !ins.memory_index().is_gpr64() || ins.memory_displacement64() != 0 {
-                            return Err(Some("another form of read"));
-                        }
-                        // `other` can't change between here and the addition: that would have ended the search.
-                        let base = self.constant(ins.memory_base(), pc, 0).ok_or(Some("base not constant"))?.0;
-                        if self.constant(other, pc, 0).map(|c| c.0) != Some(base) {
-                            return Err(Some("adds something else"));
-                        }
-                        let count = self.count(ins.memory_index(), pc, &mut HashSet::new()).filter(|&n| n > 0);
-                        if let Some(targets) = count.and_then(|_| read(pe, f, base, count, referenced)) {
-                            return Ok(JumpTable { read: pc, targets, guessed: false });
-                        }
-                        let targets = read(pe, f, base, None, referenced).ok_or(Some("entries that aren't code"))?;
-                        return Ok(JumpTable { read: pc, targets, guessed: true });
-                    }
-                    if writes(ins, a) || writes(ins, b) {
-                        return Err(Some("changed after the read"));
-                    }
+                let count = self.count(ins.memory_index(), pc, &mut HashSet::new()).filter(|&n| n > 0);
+                if let Some(targets) = count.and_then(|_| read(pe, f, base, count, referenced)) {
+                    return Ok(JumpTable { read: pc, targets, guessed: false });
+                }
+                let targets = read(pe, f, base, None, referenced).ok_or(Some("entries that aren't code"))?;
+                return Ok(JumpTable { read: pc, targets, guessed: true });
+            }
+            if writes(ins, a) || writes(ins, b) {
+                return Err(Some("changed after the read"));
+            }
+        }
+        Err(Some("no read found"))
+    }
+
+    /// The instructions that can have set `reg` last before `pc`. None of them if it can be from outside the function.
+    fn set_by(&self, reg: Register, pc: u64) -> Vec<u64> {
+        let (mut seen, mut todo, mut out) = (HashSet::new(), vec![pc], Vec::new());
+        while let Some(pc) = todo.pop() {
+            if pc == self.entry {
+                return Vec::new();
+            }
+            for &p in self.before.get(&pc).into_iter().flatten() {
+                if seen.insert(p) {
+                    if writes(&self.code[&p], reg) { out.push(p) } else { todo.push(p) }
                 }
             }
         }
-        Err(parts.map(|_| "no read found"))
+        out
     }
 
     /// How many values `reg` can have at `pc`, going by the comparisons and masks on every way there. 0: no way there

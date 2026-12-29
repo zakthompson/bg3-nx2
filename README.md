@@ -88,7 +88,8 @@ DepotDownloader -app 1086940 -depot 2378501 -manifest 2237837045496325922 -os li
 The first gets the program (90 MB), the second the data (128 GB to download, 155 GB on the disk). The long numbers stand for
 the version that this port is made for, 4.1.1.7854485. It doesn't work with any other. A download that was interrupted goes
 on when you run the command again. Scan the code within a minute: after that the program may stop with "Unable to get
-steam3 credentials". Then, too, just run the command again.
+steam3 credentials". Then, too, just run the command again. DepotDownloader keeps the sign-in on the computer; to end it,
+remove that device in your Steam account's list of authorized devices.
 
 **2. Copy everything to the SD card**, so that it looks like this:
 

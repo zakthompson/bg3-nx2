@@ -208,6 +208,53 @@ fn a_switch() {
     assert_eq!(count(), compiled, "a case was translated on its own");
 }
 
+/// The address of the case is worked out once before a loop, and the jump is far behind, in the loop. The game's inventory has one.
+#[test]
+fn a_switch_worked_out_before_the_loop() {
+    if std::env::var_os("SE64_JIT_NO_DYNAREC").is_some() { return; }
+    let _g = LOCK.lock().unwrap();
+    let mut mem = vec![0xCCu8; 0x1200];
+    let mut put = |at: usize, b: &[u8]| mem[at..at + b.len()].copy_from_slice(b);
+    const TABLE: usize = 0x800;
+    put(0x1000, &[0x41, 0x54]);                       // push r12
+    put(0x1002, &[0x48, 0x8D, 0x05]);                 // lea rax, [rip + TABLE]
+    put(0x1005, &(TABLE as i32 - 0x1009).to_le_bytes());
+    put(0x1009, &[0x83, 0xFF, 0x02]);                 // cmp edi, 2
+    put(0x100C, &[0x77, 0x52]);                       // ja 0x1060
+    put(0x100E, &[0x4C, 0x63, 0x24, 0xB8]);           // movsxd r12, [rax + rdi*4]
+    put(0x1012, &[0x49, 0x01, 0xC4]);                 // add r12, rax
+    put(0x1015, &[0x31, 0xC0]);                       // xor eax, eax
+    put(0x1017, &[0xBE, 3, 0, 0, 0]);                 // mov esi, 3
+    put(0x101C, &[0x90; 30]);                         // again: 30 times nop
+    put(0x103A, &[0x41, 0xFF, 0xE4]);                 // jmp r12
+    let cases = [0x1040usize, 0x1048, 0x1050];
+    for i in 0..3 { put(cases[i], &[0x83, 0xC0, 10 + i as u8, 0xEB, (0x1070 - cases[i] - 5) as u8]); } // add eax, 10 + i; jmp 0x1070
+    put(0x1060, &[0xB8, 99, 0, 0, 0, 0x41, 0x5C, 0xC3]); // mov eax, 99; pop r12; ret
+    put(0x1070, &[0xFF, 0xCE, 0x75, 0xA8]);           // dec esi; jne again
+    put(0x1074, &[0x41, 0x5C, 0xC3]);                 // pop r12; ret
+    for i in 0..4 { put(TABLE + i * 4, &(cases[i % 3] as i32 - TABLE as i32).to_le_bytes()); }
+
+    let base = mem.as_ptr() as u64;
+    let pe = unsafe { decoder::MappedPe::from_memory(base, mem.as_ptr(), mem.len()) };
+    let mut d = decoder::decode_function(&pe, base + 0x1000, 0).unwrap();
+    assert!(bg3jit::jump_tables::resolve(&pe, &mut d, &[], &|_| None).is_empty());
+    assert_eq!(d.jump_tables[&(base + 0x103A)].targets, cases.map(|c| base + c as u64));
+
+    unsafe { w64_jit_init(base, mem.as_ptr(), mem.len(), core::ptr::null()); }
+    let mut stack = vec![0u64; 512];
+    for (case, result) in [(0u64, 30u64), (1, 33), (2, 36), (3, 99)] {
+        let mut c = cpu();
+        let sp = (stack.as_mut_ptr() as u64 + 2048) & !15;
+        unsafe { *(sp as *mut u64) = RET; }
+        c.r[4] = sp;
+        c.r[7] = case;
+        c.r[12] = 0x1234;
+        c.call_limit = 64;
+        assert_eq!(unsafe { w64_jit_call(&mut *c, base + 0x1000) }, SE_OK);
+        assert_eq!((c.rip, c.r[0], c.r[12]), (RET, result, 0x1234), "case {case}");
+    }
+}
+
 /// Runs `code` with these registers; returns the registers after it.
 fn regs(c: &mut Code, i: usize, set: &[(usize, u64)]) -> [u64; 16] {
     let mut s = cpu();
