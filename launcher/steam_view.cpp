@@ -210,7 +210,7 @@ class Steam : public std::enable_shared_from_this<Steam> {
             SteamSignIn in;
             if (!steam_signin_begin(line, &in)) { state = -1; break; }
             do {
-                say("Sign in", "Scan this with the Steam app on your phone and confirm there.", false, in.url);
+                say("Sign in", "Scan this with the Steam app on your phone and confirm there.\nYour saves are then synced with the Steam cloud.\nThis launcher isn't made by Valve; more in the README.", false, in.url);
                 rest(in.every);
                 if (steam_stopped(&stop)) return;
                 state = steam_signin_poll(line, &in, &key);
