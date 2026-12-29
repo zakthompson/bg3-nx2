@@ -22,3 +22,5 @@ No copyrighted game binaries, shaders, scripts, textures, audio, or other game a
 
 - **`baldurs-gate-3-android`** by zwaetschge — MIT. This project is a fork of it.
 - Console programs link **libounce**, **OunceVK / Mesa NVK** and **libkaihen** from the ounce-devkit. They are not included in this repository.
+- **LZMA SDK** (`launcher/lzma`, from 7-Zip 24.09) by Igor Pavlov — public domain. Only the decoder.
+- **Zstandard** (`launcher/zstd`, 1.5.7) by Meta Platforms, Inc. — BSD-3-Clause, see `launcher/zstd/LICENSE`. Only the decoder, put into one file with its own script.

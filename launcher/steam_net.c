@@ -188,6 +188,12 @@ int steam_call(SteamLine *s, const char *method, const Bytes *ask, Bytes *answer
     if (!send_packet(s, s->session ? STEAM_CALL : STEAM_CALL_SIGNED_OUT, s->job, method, ask)) return -1;
     return wait_for(s, seconds);
 }
+int steam_ask(SteamLine *s, uint32_t kind, uint32_t answer_kind, const Bytes *ask, Bytes *answer, int seconds) {
+    if (s->gone) return -1;
+    s->want = answer_kind, s->have = false, s->answer = answer;
+    if (!send_packet(s, kind, ++s->job, NULL, ask)) return -1;
+    return wait_for(s, seconds) == -1 ? -1 : 1;
+}
 #define PROTOCOL 65581
 int steam_logon(SteamLine *s, const char *account, uint64_t steamid, const char *token) {
     if (s->gone) return -1;
@@ -266,11 +272,12 @@ static int servers(char names[][128], int most, const bool *stop, char *error, s
     bytes_free(&b);
     return n;
 }
+static bool host_ok(const char *h) { return *h && strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:") == strlen(h); }
 // One request to a file server. method NULL: fetches into `out`; else sends p, and the answer is dropped
 static bool transfer(SteamLine *s, const char *host, const char *path, char lines[][512], int count, const char *method, const void *p, size_t n, size_t most, Bytes *out) {
     Bytes none = {0};
     char url[2048];
-    if (!*host || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:") != strlen(host) || *path != '/' ||
+    if (!host_ok(host) || *path != '/' ||
         snprintf(url, sizeof url, "https://%s%s", host, path) >= (int)sizeof url) { snprintf(s->error, sizeof s->error, "Steam names no usable address"); return false; }
     CURL *c = begin(url, s->stop);
     struct curl_slist *extra = NULL;
@@ -312,6 +319,29 @@ bool steam_fetch(SteamLine *s, const char *host, const char *path, char lines[][
 bool steam_send(SteamLine *s, const char *host, const char *path, char lines[][512], int count, const char *method, const void *p, size_t n) {
     return transfer(s, host, path, lines, count, method, p, n, 0, NULL);
 }
+struct SteamPipe { CURL *curl; char error[200]; };
+SteamPipe *steam_pipe_open(const bool *stop) {
+    SteamPipe *p = calloc(1, sizeof *p);
+    if (p && !(p->curl = begin("", stop))) free(p), p = NULL;
+    if (!p) return NULL;
+    curl_easy_setopt(p->curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(p->curl, CURLOPT_LOW_SPEED_LIMIT, 1000L);
+    curl_easy_setopt(p->curl, CURLOPT_LOW_SPEED_TIME, 15L);
+    curl_easy_setopt(p->curl, CURLOPT_WRITEFUNCTION, keep);
+    return p;
+}
+bool steam_pipe_get(SteamPipe *p, const char *host, const char *path, size_t most, Bytes *out) {
+    char url[2048];
+    out->len = 0, out->failed = false;
+    if (!host_ok(host) || *path != '/' || snprintf(url, sizeof url, "https://%s%s", host, path) >= (int)sizeof url) { snprintf(p->error, sizeof p->error, "no usable address"); return false; }
+    curl_easy_setopt(p->curl, CURLOPT_URL, url);
+    curl_easy_setopt(p->curl, CURLOPT_WRITEDATA, (&(Keep){out, most}));
+    const CURLcode r = curl_easy_perform(p->curl);
+    if (r) snprintf(p->error, sizeof p->error, "%s", curl_easy_strerror(r));
+    return !r;
+}
+const char *steam_pipe_error(const SteamPipe *p) { return p->error; }
+void steam_pipe_close(SteamPipe *p) { if (p) curl_easy_cleanup(p->curl), free(p); }
 static bool greet(SteamLine *s, const char *name) {
     char url[160];
     snprintf(url, sizeof url, "https://%.127s", name);
