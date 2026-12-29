@@ -82,7 +82,7 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
 
     auto *header = new Header();
     header->setTitle("Picture and speed");
-    header->setSubtitle("The first choice of each is what runs best");
+    header->setSubtitle("The first choice of each is what we recommend");
     header->setMarginTop(24);
     list->addView(header);
 
