@@ -10,6 +10,11 @@
 #define SAVES "sdmc:/bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public"
 #define COPIES "sdmc:/bg3-nx2/save-copies"
 #define SYNCED "sdmc:/bg3-nx2/sync.txt"
+#ifdef BG3_PAGE_TRY // the page with a folder of its own, to try the download beside a game that is there
+#define GAME_DIR "sdmc:/bg3-nx2/load-try"
+#else
+#define GAME_DIR "sdmc:/bg3-nx2"
+#endif
 #ifdef BG3_LOAD_TRY
 void load_try(const char *key, int sessions);
 #endif
@@ -47,7 +52,7 @@ int main() {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
-        const auto game = std::make_shared<Game>(GamePlace{"sdmc:/bg3-nx2/game", "sdmc:/bg3-nx2/game/bin", "sdmc:/bg3-nx2/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, "sdmc:/bg3-nx2/download.bin"});
+        const auto game = std::make_shared<Game>(GamePlace{GAME_DIR "/game", GAME_DIR "/game/bin", GAME_DIR "/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, GAME_DIR "/download.bin"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
             play = true;
             brls::Application::quit();
