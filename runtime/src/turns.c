@@ -30,6 +30,7 @@
 // With BG3_HOLD_FIRST and BG3_AB=first:<seconds> each report is of one of the two ways.
 #include "turns.h"
 #include "hold_first.h"
+#include "vk_ab.h"
 #include "../../platform/os/os.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -154,6 +155,10 @@ static Way g_ways[WAYS];
 static uint32_t g_other_ways;
 static double g_steps[STEPS], g_busy[THREADS], g_servers[THREADS];
 static uint32_t g_frames, g_lost;
+// With BG3_AB, the longest jobs in the turns that are on and off: what they work per frame, whether GameThread waits for them or not.
+enum { WATCHED = 6 };
+static const uint64_t WATCH[WATCHED] = {0x1424e8540, 0x1423970d0, 0x142884800, 0x1423aae30, 0x1424d4b00, 0x142450da0};
+static struct { uint32_t frames; double until, work[WATCHED]; } g_side[2];
 // The groups of the views, looked up anew for every frame. is: the number of the view times 0x100 and the place; holds: GameThread waits for it.
 static struct { uint64_t group; int is, holds; } g_names[NAMES];
 static uint32_t g_named;
@@ -342,7 +347,8 @@ static void look(const Frame *f) {
     const uint64_t a = f->signal, z = f->goes_on, at[STEPS] = {f->draws, f->draws_on, f->collects, f->opens, f->seen, f->last_ready, f->last_begins, f->last_ends, z};
     for (int i = 0; i < STEPS; i++) if (at[i] < a) return; // cut short, or the game drew it in another way
     for (int i = 0; i < STEPS; i++) g_steps[i] += ms(a, at[i]);
-    g_frames++, follow(a, f->opens);
+    const int side = bg3_ab_side() != 0;
+    g_frames++, g_side[side].frames++, g_side[side].until += ms(a, z), follow(a, f->opens);
     g_named = 0, name((unsigned char *)(uintptr_t)global(SEEN), 0, SEEN_GROUP, 1, NULL), name((unsigned char *)(uintptr_t)global(LAST), 0, LAST_GROUP, 1, NULL);
     bg3_view_groups(name, NULL);
     uint64_t last = 0, last_run = 0;
@@ -357,6 +363,7 @@ static void look(const Frame *f) {
             const double all = ms(from, to), inside = j.end > j.begin ? (double)j.inner / (double)(j.end - j.begin) : 0; // of a job cut off here, the same part
             if (!j.depth) g_busy[t] += all, g_servers[t] += j.by && !strncmp(j.by, "Server", 6) ? all : 0;
             if (j.group == global(SEEN) && j.end > last && j.end <= z) last = j.end, last_run = j.run;
+            for (int w = 0; w < WATCHED; w++) if (j.run == WATCH[w]) g_side[side].work[w] += all * (1 - inside);
             Kind *k = kind(&j);
             if (!k) continue;
             k->n++, k->begin += ms(a, j.begin), k->end += ms(a, j.end), k->work += all * (1 - inside);
@@ -473,6 +480,12 @@ static void tell(void) {
     for (uint32_t t = 0; t < g_count && t < THREADS && l < 1100; t++)
         if (g_busy[t] / n >= 0.01) l += snprintf(text + l, sizeof text - (size_t)l, " %s %.2f (%.2f);", g_threads[t].name, g_busy[t] / n, g_servers[t] / n);
     fprintf(stderr, "%s%s\n", text, g_lost ? " too many kinds of jobs" : g_other_ways ? " more ways than there is room for" : "");
+    for (int s = 0; s < 2 && g_side[0].frames && g_side[1].frames; s++) {
+        l = snprintf(text, sizeof text, "[turns] %s: %u frames, GameThread goes on %.2f", s ? "off" : "on", g_side[s].frames, g_side[s].until / g_side[s].frames);
+        for (int w = 0; w < WATCHED; w++) l += snprintf(text + l, sizeof text - (size_t)l, ", %llx %.3f", (unsigned long long)WATCH[w], g_side[s].work[w] / g_side[s].frames);
+        fprintf(stderr, "%s\n", text);
+    }
+    memset(g_side, 0, sizeof g_side);
     forget();
 }
 void bg3_turns_frame(void) {

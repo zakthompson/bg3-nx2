@@ -8,6 +8,7 @@
 volatile uint64_t bg3_played_from = 1;
 uint64_t g_bg3_moved;
 static int g_first, g_views;
+int bg3_ab_side(void) { return 0; }
 int bg3_hold_first_off(void) { return !g_first; }
 static __thread const char *t_name = "main";
 const char *bg3_thread_name(void) { return t_name; }

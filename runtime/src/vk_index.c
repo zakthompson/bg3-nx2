@@ -19,6 +19,7 @@
 // BG3_INDEX_STATS=1: how many of the triangles in shadow maps are drawn with which model, and why not with a simpler one.
 // BG3_SHADOW_MODELS=<mm> is how far the surface may move, on average around a vertex; 0 leaves the shadows as they are.
 #include "vk_index.h"
+#include "depth_pass.h"
 #include "index_order.h"
 #include "order_cache.h"
 #include "shadow_model.h"
@@ -87,6 +88,7 @@ static const char *const g_reason[REASONS] = {"simpler", "not yet", "changed", "
 enum { MAPS = 3 }; // the sun's, large ones of lamps, small ones: IndexState.shadow - 1
 static const char *const g_map[MAPS] = {"1024", "2048", "small"};
 static uint64_t g_stat[MAPS][REASONS], g_stat_draws[MAPS][REASONS], g_stat_saved[MAPS];
+static uint64_t g_followed, g_not_followed; // binds that came as in the last frame, and others (BG3_BIND_AHEAD)
 static int stats_on(void) {
     static int on = -1;
     if (on < 0) on = getenv("BG3_INDEX_STATS") && atoi(getenv("BG3_INDEX_STATS"));
@@ -136,6 +138,8 @@ static void tell_stats(void) {
         if (n > longest) longest = n;
     }
     pthread_mutex_unlock(&g_lock);
+    const uint64_t right = __atomic_exchange_n(&g_followed, 0, __ATOMIC_RELAXED), wrong = __atomic_exchange_n(&g_not_followed, 0, __ATOMIC_RELAXED);
+    if (right + wrong) fprintf(stderr, "[index] in the order of the last frame: %.1f%% of the binds in both large passes\n", 100. * (double)right / (double)(right + wrong));
     fprintf(stderr, "[index] %llu buffers known in %d lists; %.2f looked at to find one on average, %llu at most\n", (unsigned long long)known, BUCKETS, known ? (double)looks / (double)known : 0, (unsigned long long)longest);
     told = now, since = frame;
 }
@@ -158,6 +162,14 @@ static Indices *find(uint64_t buffer) {
 // astray reads old numbers but nothing foreign.
 static uint32_t g_changes;
 static int g_quick;
+// Most of the time goes into waiting for memory: for the list, for what is known of the buffer, and in depth_pass.c for what is known of the model. But
+// the game draws nearly the same things in the same order in each frame. So with BG3_BIND_AHEAD=1 the two passes that draw most are written down, and
+// what came two draws later in the last frame is fetched already. If something else comes, it is looked for a little further on in what was written
+// down, and otherwise as always. With BG3_AB=ahead:<s> in turns.
+enum { BOUND = 4096, NEARBY = 12 };
+typedef struct { Indices *x; uint64_t buffer, model; } Bound;
+static struct { Bound of[2][BOUND]; uint32_t n[2], now, frame; } g_order[2]; // now: which of the two is being written
+static int g_ahead;
 static void change_begins(void) { // with the lock
     __atomic_store_n(&g_changes, g_changes + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -403,8 +415,82 @@ uint64_t bg3_vk_index_about(VkPipeline p) {
 }
 
 // ---- Drawing
+// BG3_PASS_TIME=1: how long the two passes take to record, for each index buffer that is bound; so it doesn't matter as much as in the time of a job how much there
+// is to draw. With BG3_AB apart for each way: [1] without what BG3_AB=ahead leaves out, [2] draws, [3] both.
+static struct { uint64_t ns, binds; uint32_t passes; } g_pass_time[2][4];
+static int pass_time(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BG3_PASS_TIME"); on = e && atoi(e) > 0; }
+    return on;
+}
+void bg3_vk_index_pass_ends(IndexState *s) {
+    if (!s->timed) return;
+    const int way = (bg3_ab_off("ahead") ? 1 : 0) | (bg3_ab_off("draws") ? 2 : 0);
+    __atomic_fetch_add(&g_pass_time[s->timed - 1][way].ns, os_monotonic_ns() - s->since, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_pass_time[s->timed - 1][way].binds, s->binds, __ATOMIC_RELAXED), __atomic_fetch_add(&g_pass_time[s->timed - 1][way].passes, 1, __ATOMIC_RELAXED);
+    s->timed = 0;
+}
+static void tell_pass_time(void) { // with each frame
+    static uint32_t frames;
+    if (!pass_time() || ++frames % 300) return;
+    for (int o = 0; o < 2; o++) {
+        char line[400];
+        int n = snprintf(line, sizeof line, "[pass] %s:", o ? "picture" : "depth");
+        for (int w = 0; w < 4; w++) {
+            const uint64_t ns = __atomic_exchange_n(&g_pass_time[o][w].ns, 0, __ATOMIC_RELAXED), binds = __atomic_exchange_n(&g_pass_time[o][w].binds, 0, __ATOMIC_RELAXED);
+            const uint32_t passes = __atomic_exchange_n(&g_pass_time[o][w].passes, 0, __ATOMIC_RELAXED);
+            if (binds) n += snprintf(line + n, sizeof line - (size_t)n, " way %d: %u passes, %.0f binds each, %.1f ns a bind;", w, passes, (double)binds / passes, (double)ns / (double)binds);
+        }
+        fprintf(stderr, "%s\n", line);
+    }
+}
+void bg3_vk_index_pass(IndexState *s, int order) {
+    s->order = 0, s->place = s->next = 0;
+    if (pass_time()) s->timed = (uint8_t)order, s->binds = 0, s->since = os_monotonic_ns();
+    if (!order || !__atomic_load_n(&g_ahead, __ATOMIC_RELAXED)) return;
+    const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED) + 1;
+    if (__atomic_exchange_n(&g_order[order - 1].frame, frame, __ATOMIC_ACQ_REL) == frame) return; // only the first of its kind in a frame
+    const uint32_t now = __atomic_load_n(&g_order[order - 1].now, __ATOMIC_RELAXED) ^ 1;
+    __atomic_store_n(&g_order[order - 1].n[now], 0, __ATOMIC_RELAXED), __atomic_store_n(&g_order[order - 1].now, now, __ATOMIC_RELEASE);
+    s->order = (uint8_t)order;
+}
+void bg3_vk_index_drawn(IndexState *s, uint64_t model) {
+    if (s->first && s->order) __atomic_store_n(&g_order[s->order - 1].of[g_order[s->order - 1].now][s->place - 1].model, model, __ATOMIC_RELAXED);
+    s->first = 0;
+}
+static int bind_in_order(IndexState *s, uint64_t buffer) { // 0: something was changing
+    const uint32_t now = __atomic_load_n(&g_order[s->order - 1].now, __ATOMIC_RELAXED), n = __atomic_load_n(&g_order[s->order - 1].n[now ^ 1], __ATOMIC_RELAXED);
+    Bound *to = g_order[s->order - 1].of[now], *last = g_order[s->order - 1].of[now ^ 1];
+    Indices *x = NULL;
+    const uint32_t was = s->next;
+    for (uint32_t i = s->next; i < n && i < s->next + NEARBY; i++) {
+        if (__atomic_load_n(&last[i].buffer, __ATOMIC_RELAXED) != buffer) continue;
+        x = __atomic_load_n(&last[i].x, __ATOMIC_RELAXED), s->next = i + 1;
+        break;
+    }
+    const uint32_t changes = __atomic_load_n(&g_changes, __ATOMIC_ACQUIRE);
+    int right = x && !(changes & 1) && __atomic_load_n(&x->buffer, __ATOMIC_RELAXED) == buffer;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    right = right && __atomic_load_n(&g_changes, __ATOMIC_RELAXED) == changes; // what has a buffer is in the lists
+    if (stats_on() && (x || s->next == was)) __atomic_fetch_add(right ? &g_followed : &g_not_followed, 1, __ATOMIC_RELAXED);
+    if (!right && !find_without_lock(buffer, &x)) return 0;
+    s->of = x;
+    if (s->place < BOUND) { // also what isn't in the lists, as too small ones aren't
+        __atomic_store_n(&to[s->place].x, x, __ATOMIC_RELAXED), __atomic_store_n(&to[s->place].buffer, buffer, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_order[s->order - 1].n[now], ++s->place, __ATOMIC_RELAXED), s->first = x != NULL;
+    }
+    if (s->next + 1 < n) { // the next one was fetched with the bind before
+        const Bound *then = last + s->next + 1;
+        const Indices *it = __atomic_load_n(&then->x, __ATOMIC_RELAXED);
+        if (it) __builtin_prefetch(it), __builtin_prefetch((const char *)it + 64), bg3_depth_fetch(__atomic_load_n(&then->model, __ATOMIC_RELAXED));
+        else __builtin_prefetch(&g_bucket[hash_of(__atomic_load_n(&then->buffer, __ATOMIC_RELAXED)) % BUCKETS]);
+    }
+    return 1;
+}
 void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType type) {
+    s->first = 0, s->binds++;
     s->ours = 0, s->of = NULL, s->bytes = type == VK_INDEX_TYPE_UINT32 ? 4 : type == VK_INDEX_TYPE_UINT16 ? 2 : 0;
+    if (!at && s->bytes && s->order && __atomic_load_n(&g_quick, __ATOMIC_RELAXED) && bind_in_order(s, (uint64_t)b)) return;
     if (at || !s->bytes || (__atomic_load_n(&g_quick, __ATOMIC_RELAXED) && find_without_lock((uint64_t)b, &s->of))) return;
     pthread_mutex_lock(&g_lock);
     s->of = find((uint64_t)b);
@@ -1127,4 +1213,8 @@ void bg3_vk_index_frame(void) {
         if (quick) fprintf(stderr, "[index] index buffers are looked up without a lock\n");
     }
     __atomic_store_n(&g_quick, quick && !bg3_ab_off("bind"), __ATOMIC_RELAXED);
+    static int ahead = -1;
+    if (ahead < 0) { const char *e = getenv("BG3_BIND_AHEAD"); ahead = e && atoi(e) > 0; }
+    __atomic_store_n(&g_ahead, ahead && !bg3_ab_off("ahead"), __ATOMIC_RELAXED);
+    tell_pass_time();
 }

@@ -241,6 +241,7 @@ static struct { uint64_t model; uint32_t now, before; } g_model[MODELS]; // fram
 static struct { uint64_t model; int state; ModelBox box; } g_box[BOXES]; // 1: being written, 2: there
 static uint32_t g_frame = 1;
 static uint64_t g_count[8], g_left; // triangles by kind, and how many were left out
+static uint64_t g_looks, g_places, g_full; // draws looked up, places looked at for that, and draws for which no place was left
 static int logging(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("BG3_DEPTH_LOG"); on = e && atoi(e) > 0; }
@@ -269,7 +270,10 @@ const ModelBox *bg3_depth_box(uint64_t model, const IndexState *s, uint32_t firs
 }
 // Notes this draw, and tells the kinds of the frame before; 0: not known
 static uint32_t drawn(uint64_t model, int kind, uint32_t frame) {
+    const int counts = logging();
+    if (counts) __atomic_fetch_add(&g_looks, 1, __ATOMIC_RELAXED);
     for (uint32_t i = 0, at = mix(model); i < NEAR; i++) {
+        if (counts) __atomic_fetch_add(&g_places, 1, __ATOMIC_RELAXED);
         uint64_t m = __atomic_load_n(&g_model[(at + i) % MODELS].model, __ATOMIC_ACQUIRE);
         uint32_t *now = &g_model[(at + i) % MODELS].now, *before = &g_model[(at + i) % MODELS].before, v = __atomic_load_n(now, __ATOMIC_RELAXED), next;
         if (m != model && (!m || ((frame - (v >> 8)) & 0xffffff) > 600) && __atomic_compare_exchange_n(&g_model[(at + i) % MODELS].model, &m, model, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -283,8 +287,10 @@ static uint32_t drawn(uint64_t model, int kind, uint32_t frame) {
         const uint32_t b = __atomic_load_n(before, __ATOMIC_ACQUIRE);
         return b >> 8 == ((frame - 1) & 0xffffff) ? b & 255 : 0;
     }
+    if (counts) __atomic_fetch_add(&g_full, 1, __ATOMIC_RELAXED);
     return 0;
 }
+void bg3_depth_fetch(uint64_t model) { if (model) __builtin_prefetch(&g_model[mix(model) % MODELS], 1); } // nearly always the first place (Act 3: 1.00 looked at for each)
 int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles, int off) {
     if (kind == DEPTH_NONE) return 0;
     const uint32_t frame = __atomic_load_n(&g_frame, __ATOMIC_RELAXED) & 0xffffff;
@@ -301,6 +307,11 @@ int bg3_depth_draw(uint64_t model, int kind, uint32_t triangles, int off) {
 void bg3_depth_frame(void) {
     const uint32_t frame = __atomic_add_fetch(&g_frame, 1, __ATOMIC_RELAXED);
     if (!logging() || frame % 300) return;
+    uint32_t used = 0;
+    for (int i = 0; i < MODELS; i++) used += __atomic_load_n(&g_model[i].model, __ATOMIC_RELAXED) != 0;
+    const uint64_t looks = __atomic_exchange_n(&g_looks, 0, __ATOMIC_RELAXED), places = __atomic_exchange_n(&g_places, 0, __ATOMIC_RELAXED);
+    fprintf(stderr, "[depth] models: %u of %d places taken; %.0f draws per frame looked up, %.2f places looked at for each; no place left for %.1f per frame\n", used, MODELS, (double)looks / 300,
+            looks ? (double)places / (double)looks : 0, (double)__atomic_exchange_n(&g_full, 0, __ATOMIC_RELAXED) / 300);
     uint64_t k[8];
     for (int i = 0; i < 8; i++) k[i] = __atomic_exchange_n(&g_count[i], 0, __ATOMIC_RELAXED) / 300000;
     fprintf(stderr, "[depth] k triangles per frame: depth only: solid %llu, cut out now %llu, with other holes %llu; left out %llu; picture: needs the depth %llu, either way %llu, writes it %llu; %llu strange values\n",

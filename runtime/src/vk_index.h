@@ -7,6 +7,11 @@ typedef struct { // of a command buffer
     struct Indices *of;
     uint64_t pipeline;            // what bg3_vk_index_about says of it
     uint8_t bytes, ours, shadow;  // shadow: this pass draws a shadow map
+    uint8_t order, first;         // order: 1: the pass with the depth alone, 2: that with the picture, 0: any other; first: no draw yet since the last bind
+    uint8_t timed;                // the order, whether it is used or not (BG3_PASS_TIME)
+    uint32_t binds;
+    uint64_t since;
+    uint32_t place, next;         // how much was bound in such a pass, and where in that of the last frame the next is expected
     struct { uint64_t buffer, at; } vertices[8];
 } IndexState;
 int bg3_vk_index_on(void);
@@ -20,6 +25,9 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *inf
 uint64_t bg3_vk_index_about(VkPipeline p); // whether the order of the triangles doesn't matter with it, and where it finds positions
 void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType type);
 void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at);
+void bg3_vk_index_pass(IndexState *s, int order); // a pass begins
+void bg3_vk_index_pass_ends(IndexState *s);
+void bg3_vk_index_drawn(IndexState *s, uint64_t model); // of a draw in a pass with an order
 // Before a draw; returns how many indices to draw.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance);
 typedef struct { float row[3][4]; } Placement; // of an instance: a point p in the model is at row[i][0..2] * p + row[i][3], counted from the camera

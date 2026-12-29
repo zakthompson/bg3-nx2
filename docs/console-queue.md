@@ -978,3 +978,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     The box test's own "in the first job" in the log only has the boxes within the lists, not the calls of the whole function; so it looks smaller there than it is.
   - **Planes that leave out none of sixteen boxes are skipped (`quick_boxes.c`, log 477, in turns of 3 s): 2.82 instead of 3.34 ms per frame for all box tests (-0.52 +- 0.06, 14 blocks),** 14.6 instead of 20.0% of frames over 35 ms (23 turns each). Same
     result to the bit. Part of `BG3_QUICK_BOXES=1`; `BG3_AB=planes:3` compares.
+  - **Index buffers in the order of the last frame (`BG3_BIND_AHEAD=1`, off):** the two largest passes write down which buffers were bound, and the next frame fetches the entry two draws ahead. Guessing "what came after this one last time" was right only
+    half the time, as a buffer occurs several times per pass (log 478, nothing gained); with the list it is 95 to 100% (Mac, Act 3). Log 479, 13 blocks: longest recording job -0.09 +- 0.19 ms, the second -0.10 +- 0.15: **not proven**. Time per job depends
+    too much on how much there is to draw, so `BG3_PASS_TIME=1` now measures the time per bind.

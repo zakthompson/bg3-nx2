@@ -68,6 +68,7 @@
 #include "system_rate.h"
 #include "prefer.h"
 #include "fetch_ahead.h"
+#include "draws_ahead.h"
 #include "cloth_mesh.h"
 #include "turns.h"
 #include "overlap.h"
@@ -1532,6 +1533,7 @@ static inline int vk_half_fog_enabled(void) {
 
 /* The scene's depth; the game takes the second format where the first doesn't exist, as on the Mac. */
 static inline int is_main_depth(VkFormat f) { return f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_D32_SFLOAT_S8_UINT; }
+static int g_depth_off; // BG3_AB=depth: asked once per frame, as every draw needs it
 static inline int vk_no_zpre_enabled(void) {
     if (g_no_zpre < 0) {
         const char *e = getenv("BG3_NO_ZPRE");
@@ -3032,6 +3034,8 @@ static void vk_old_vertices(const ProfCBInfo *cbi) { /* how often one from befor
 }
 /* The G-buffer pass or a shadow map of the sun is about to end: now the boxes around what was left out of it. */
 static inline void vk_unseen_pass_end(VkCommandBuffer cb) {
+    ProfCBInfo *of = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
+    if (of && of->index.timed) bg3_vk_index_pass_ends(&of->index);
     if (__builtin_expect(!bg3_unseen_wanted(), 1)) return;
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (cbi && bg3_unseen_asks(cbi->unseen) && bg3_unseen_on()) {
@@ -3329,7 +3333,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = cbi->index.order = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3434,11 +3438,11 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
 
     /* 2b. Skip opaque Depth Prepass draws (opt-in BG3_NO_ZPRE>=1 only). With FSR 2 the scene is 640x360. */
     if (cbi && vk_no_zpre_enabled() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
-        cbi->depth.both = att_cnt == 1 || att_cnt == 6;
+        cbi->depth.both = att_cnt == 1 || att_cnt == 6, bg3_vk_index_pass(&cbi->index, !cbi->depth.both ? 0 : att_cnt == 1 ? 1 : 2);
     if (vk_no_zpre_enabled() && fidx >= 12 && w >= 640 && h >= 360 &&
         att_cnt == 1 && is_main_depth(f0) &&
         rpi->load_ops[0] == VK_ATTACHMENT_LOAD_OP_LOAD) {
-        if (cbi) cbi->in_zpre_rp = !bg3_ab_off("depth");
+        if (cbi) cbi->in_zpre_rp = !__atomic_load_n(&g_depth_off, __ATOMIC_RELAXED);
         return;
     }
 
@@ -3960,12 +3964,13 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         int without = cbi->skip_gpipe;
         if (__builtin_expect(cbi->depth.both && vk_no_zpre_enabled() == 3, 0) && insc) {
             const uint64_t model = bg3_vk_index_model(&cbi->index, fi, vo);
+            if (cbi->index.first) bg3_vk_index_drawn(&cbi->index, model);
             int kind = bg3_depth_kind(&cbi->depth, cbi->depth.about);
             Placement at[DEPTH_INSTANCES];
             const ModelBox *box;
             if (kind == DEPTH_CUT && insc <= DEPTH_INSTANCES && (box = bg3_depth_box(model, &cbi->index, fi, ic, vo)) &&
                 bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, DEPTH_INSTANCES) && !bg3_depth_near(&cbi->depth, box, at, insc)) kind = DEPTH_SOLID;
-            without = own_depth = bg3_depth_draw(model, kind, ic / 3 * insc, bg3_ab_off("depth"));
+            without = own_depth = bg3_depth_draw(model, kind, ic / 3 * insc, __atomic_load_n(&g_depth_off, __ATOMIC_RELAXED));
         }
         if (__builtin_expect(cbi->in_zpre_rp, 0)) {
             if (without) {
@@ -5245,7 +5250,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     vk_trace_present();
     bg3_vk_room_frame();
     bg3_vk_index_frame();
-    if (vk_no_zpre_enabled()) bg3_depth_frame();
+    bg3_draws_ahead_frame();
+    if (vk_no_zpre_enabled()) __atomic_store_n(&g_depth_off, bg3_ab_off("depth"), __ATOMIC_RELAXED), bg3_depth_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
 #ifdef __ANDROID__
     if (__atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED) == 0) {
