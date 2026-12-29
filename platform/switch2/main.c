@@ -204,6 +204,7 @@ int main(int argc, char **argv) {
     setenv("BG3_SHOT_EVERY", "20", 0);
     setenv("BG3_SHOW_FPS", "1", 0); // while we measure
     setenv("BG3_SUN_CASCADES", "2", 0); // of four: the others cost 1.5 million triangles per frame; see tweaks.c
+    setenv("BG3_JOINT_WORK", "2000", 0);  // large heaps of bodies with joints: fewer rounds of the solver, 18000 at the helm of the Nautiloid (log 444)
     setenv("BG3_CORNERS", "2", 0);      // shade in corners only close up, in conversations: 1.3 to 1.6 ms of the graphics chip (logs 431, 432)
     setenv("BG3_FAR_SHADOW", "2", 0);   // while that chip has too little time, the sun's far map only every second frame: 1.4 ms (432)
     setenv("BG3_EFFECTS_RATE", "2", 0); // and smoke and fire only for 2x2 pixels at once: 0.7 ms, 1.7 in heavy views (433); 4x4 shows as blocks (435)

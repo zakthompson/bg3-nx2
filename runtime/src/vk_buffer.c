@@ -67,15 +67,17 @@ static void seen(uint64_t now, int side) { // the next picture is on the screen
     before = now;
     if (!ms) return;
     Tally *t = &g_tally[side];
-    const double more = bg3_buffer_rate() ? 30. / bg3_buffer_rate() : 1;
-    t->n++, t->sum += ms, t->brief += ms < 28 * more, t->late += ms > 39 * more, t->later += ms > 56 * more; // two refreshes are 33.3 ms, three 50, four 66.7
+    // Two refreshes are 33.3 ms, three 50, four 66.7. At 30 per second each picture stays for two, at 24 for two and three in turn.
+    const int rate = bg3_buffer_rate() ? bg3_buffer_rate() : 30, least = 60 / rate, most = (59 + rate) / rate;
+    const double refresh = 1000. / 60;
+    t->n++, t->sum += ms, t->brief += ms < (least - 0.32) * refresh, t->late += ms > (most + 0.34) * refresh, t->later += ms > (most + 1.36) * refresh;
     n += snprintf(line + n, sizeof line - (size_t)n, " %u", (unsigned)(ms > 9999 ? 99990 : ms * 10));
     if (++count % 100) return;
     fprintf(stderr, "[shown] to %d:%s\n", count, line);
     n = 0;
     if (count % 1000) return;
     for (int s = 0; s < 2; s++)
-        if (g_tally[s].n) fprintf(stderr, "[shown] %s: %u pictures, mean %.2f ms; under 28 ms %.2f%%, over 39 ms %.2f%%, over 56 ms %.2f%%\n", s ? "off" : "on ", g_tally[s].n,
+        if (g_tally[s].n) fprintf(stderr, "[shown] %s: %u pictures, mean %.2f ms; too short %.2f%%, late %.2f%%, by more than a refresh %.2f%%\n", s ? "off" : "on ", g_tally[s].n,
                                   g_tally[s].sum / g_tally[s].n, 100. * g_tally[s].brief / g_tally[s].n, 100. * g_tally[s].late / g_tally[s].n, 100. * g_tally[s].later / g_tally[s].n);
 }
 static int look(uint64_t *before, uint64_t now_free, uint64_t now, int side) { // 1: another picture is on the screen

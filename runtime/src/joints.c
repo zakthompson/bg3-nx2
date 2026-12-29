@@ -4,8 +4,12 @@
 //   BG3_JOINT_ROUNDS=<n>  the solver goes over the contacts and joints of an island at most n times per step. The game asks for 10 to 20, PhysX's own
 //                         default is 4. Fewer leave joints a little softer. BG3_AB=joints:<s> compares. Only where one thread solves an island, which
 //                         is nearly always.
-//   BG3_AWAKE_LOG=1  every 10 s, for each that is awake: its parts, the steps it has been awake without a break, threshold and time left, how far it
-//                    has moved since the last report; and what the solver was given: islands, bodies, contacts, iterations.
+//   BG3_JOINT_WORK=<n>  a limit for large islands only: groups of contacts times rounds is at most n, but no island gets fewer than 4 rounds because of
+//                         it. In the battle at the helm of the Nautiloid the game asks for 64 rounds for the fallen, and up to 17 of them touch, with 290
+//                         groups: 50 to 80 ms per frame until they rest (log 444). An ordinary island has 10 rounds and under 100 groups.
+//   BG3_AWAKE_LOG=<s>  every so many seconds, for each that is awake: its parts, the steps it has been awake without a break, threshold and time left, how far it
+//                    has moved since the last report; and what the solver was given: islands, bodies, contacts, iterations,
+//                    the largest island (by contacts times rounds).
 //
 // Read in physx::Sc::ArticulationSim::sleepCheck (14574c490), which is called once per step for each that is awake, and at the start of
 // physx::Dy::SolverCoreGeneral::solveV_Blocks (145718e80), once per island that one thread solves.
@@ -19,14 +23,14 @@
 #include <string.h>
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
-enum { HEADER = 64, MOST = 256, HIST = 65 };
+enum { HEADER = 64, MOST = 256, HIST = 65, LEAST = 4 /* PhysX's own default */ };
 static const uint64_t CHECK = 0x14574c490 /* (rdi: the body, xmm0: the step's length) */, SOLVE = 0x145718e80 /* (rsi: what is to be solved) */;
 static const uint32_t check_is[4] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xb94030f6 /* ldr w22, [x7, #48] */, 0x710002df /* cmp w22, #0 */, 0x54000fa0 /* b.eq +0x1f4 */},
                       solve_is[4] = {0xa9bf7bfd, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14 */, 0xa9bf3083 /* stp x3, x12 */};
 uint64_t bg3_joints_check_on, bg3_joints_check_out, bg3_joints_solve_on;
 extern char bg3_joints_check_hook[], bg3_joints_solve_hook[];
 static int g_log;
-static uint32_t g_most, g_most_now; // rounds; 0: as the game wants
+static uint32_t g_most, g_work, g_as_game; // rounds; groups times rounds; 0: no limit. g_as_game: a turn without either
 
 __asm__(".text\n.p2align 4\n.globl " SYM("bg3_joints_check_hook") "\n" SYM("bg3_joints_check_hook") ":\n"
         KEEP "mov x0, x7\n bl " SYM("bg3_joints_check") "\n" BRING_BACK
@@ -40,7 +44,7 @@ typedef struct { uint64_t body; uint32_t steps, last, parts; float threshold, le
 static Body g_body[MOST];
 static uint32_t g_step, g_full; // counted by the first body of a step: the same one again means a new step
 static uint32_t g_islands, g_jointed, g_groups, g_iterations[HIST], g_frames;
-static uint32_t g_lock;
+static uint32_t g_lock, g_largest[3]; // contacts, bodies, rounds
 
 static uint64_t at64(uint64_t p) { uint64_t v; memcpy(&v, (const void *)(uintptr_t)p, 8); return v; }
 static uint32_t at32(uint64_t p) { uint32_t v; memcpy(&v, (const void *)(uintptr_t)p, 4); return v; }
@@ -66,11 +70,16 @@ __attribute__((used)) void bg3_joints_check(uint64_t body) {
     unlock();
 }
 __attribute__((used)) void bg3_joints_solve(uint64_t what) {
-    const uint32_t n = at32(what), most = __atomic_load_n(&g_most_now, __ATOMIC_RELAXED);
-    if (most && n > most) memcpy((void *)(uintptr_t)what, &most, 4);
+    const uint32_t n = at32(what), groups = at32(what + 0x40), jointed = at32(what + 0x28);
+    if (!__atomic_load_n(&g_as_game, __ATOMIC_RELAXED)) {
+        uint32_t most = g_most ? g_most : n;
+        if (g_work && groups && most > g_work / groups) most = g_work / groups > LEAST ? g_work / groups : most < LEAST ? most : LEAST;
+        if (n > most) memcpy((void *)(uintptr_t)what, &most, 4);
+    }
     if (!g_log) return;
     __atomic_fetch_add(&g_iterations[n < HIST ? n : HIST - 1], 1, __ATOMIC_RELAXED), __atomic_fetch_add(&g_islands, 1, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&g_jointed, at32(what + 0x28), __ATOMIC_RELAXED), __atomic_fetch_add(&g_groups, at32(what + 0x40), __ATOMIC_RELAXED);
+    if (groups * n > g_largest[0] * g_largest[2]) g_largest[0] = groups, g_largest[1] = jointed, g_largest[2] = n; // two threads at once: one of them
+    __atomic_fetch_add(&g_jointed, jointed, __ATOMIC_RELAXED), __atomic_fetch_add(&g_groups, groups, __ATOMIC_RELAXED);
 }
 static const Fn *find(const uint8_t *meta, uint32_t fns, uint64_t va) {
     const Fn *f = (const Fn *)(meta + HEADER);
@@ -83,28 +92,29 @@ static void put(uint8_t *at, const char *hook) {
     memcpy(at, jump, 8), memcpy(at + 8, &to, 8);
 }
 int bg3_joints_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint64_t code_size, uint64_t runs_at) {
-    const char *e = getenv("BG3_AWAKE_LOG"), *r = getenv("BG3_JOINT_ROUNDS");
-    const int log = e && atoi(e) > 0, most = r ? atoi(r) : 0;
-    if (!log && most <= 0) return 0;
+    const char *e = getenv("BG3_AWAKE_LOG"), *r = getenv("BG3_JOINT_ROUNDS"), *w = getenv("BG3_JOINT_WORK");
+    const int log = e ? atoi(e) : 0, most = r ? atoi(r) : 0, work = w ? atoi(w) : 0;
+    if (log <= 0 && most <= 0 && work <= 0) return 0;
     const Fn *c = find(meta, fns, CHECK), *s = find(meta, fns, SOLVE);
     if (!c || !s || (uint64_t)c->off + 16 > code_size || (uint64_t)s->off + 16 > code_size || memcmp(code + c->off, check_is, 16) || memcmp(code + s->off, solve_is, 16)) {
         fprintf(stderr, "[joints] the solver isn't what was expected; it stays as it was\n");
         return 0;
     }
     bg3_joints_check_on = runs_at + c->off + 16, bg3_joints_check_out = runs_at + c->off + 0x200, bg3_joints_solve_on = runs_at + s->off + 16;
-    if (log) put(code + c->off, bg3_joints_check_hook);
+    if (log > 0) put(code + c->off, bg3_joints_check_hook);
     put(code + s->off, bg3_joints_solve_hook);
-    g_log = log, g_most = g_most_now = most > 0 ? (uint32_t)most : 0;
+    g_log = log > 0 ? log : 0, g_most = most > 0 ? (uint32_t)most : 0, g_work = work > 0 ? (uint32_t)work : 0;
+    if (g_most || g_work) fprintf(stderr, "[joints] at most %u rounds, %u groups times rounds per island (0: no limit)\n", g_most, g_work);
     return 1;
 }
 void bg3_joints_frame(void) {
     static uint64_t next;
-    if (g_most) __atomic_store_n(&g_most_now, bg3_ab_off("joints") ? 0 : g_most, __ATOMIC_RELAXED);
+    if (g_most || g_work) __atomic_store_n(&g_as_game, (uint32_t)bg3_ab_off("joints"), __ATOMIC_RELAXED);
     if (!g_log) return;
     g_frames++;
     const uint64_t now = os_monotonic_ns();
     if (now < next) return;
-    next = now + 10000000000ull;
+    next = now + (uint64_t)g_log * 1000000000ull;
     static Body b[MOST];
     lock();
     memcpy(b, g_body, sizeof b);
@@ -113,10 +123,11 @@ void bg3_joints_frame(void) {
     unlock();
     int n = 0;
     for (int i = 0; i < MOST; i++) n += b[i].body && step - b[i].last < 2;
-    fprintf(stderr, "[awake] %d with joints awake, %u frames; per frame: %.2f islands with %.1f of them and %.0f groups of contacts; iterations:", n, g_frames, (double)g_islands / g_frames,
+    fprintf(stderr, "[awake] %.1f s: %d with joints awake, %u frames; per frame: %.2f islands with %.1f of them and %.0f groups of contacts; iterations:", (double)now / 1e9, n, g_frames, (double)g_islands / g_frames,
             (double)g_jointed / g_frames, (double)g_groups / g_frames);
     for (int i = 0; i < HIST; i++) if (g_iterations[i]) fprintf(stderr, " %d: %ux", i, g_iterations[i]);
-    fprintf(stderr, "%s\n", g_full ? "; more than fit" : "");
+    fprintf(stderr, "; largest: %u groups, %u with joints, %u rounds%s\n", g_largest[0], g_largest[1], g_largest[2], g_full ? "; more than fit" : "");
+    memset(g_largest, 0, sizeof g_largest);
     for (int i = 0; i < MOST; i++) {
         if (!b[i].body || step - b[i].last >= 2) continue;
         const float d[3] = {b[i].at[0] - b[i].told[0], b[i].at[1] - b[i].told[1], b[i].at[2] - b[i].told[2]};
