@@ -6,7 +6,7 @@ Each answer says how it is known. "Unproven" means no console has confirmed it.
 - **Base project.** `zwaetschge/baldurs-gate-3-android` returns 404 (2026-12-23). We build on the MIT copy at
   `Russianranger/baldurs-gate-3-android` (18 commits, v0.2.13). A full mirror clone is in
   `$BG3NX_STORE/upstream/bg3-android.git`. The code has not been audited yet.
-- **Getting the Linux build.** Steam's `download_depot 1086940 2330359` works on a Mac and gives `bin/`. Data is depot
+- **Getting the Linux build.** Steam's `download_depot 1086940 2330359` works on a Mac and gives `bin/` (we have version 7214081855074270273). Data is depot
   2378501 (155 GB). Checksums of our copy: `$BG3NX_STORE/linux-bin.sha256`.
 - **PIE (§2.4 #4).** Yes: `bg3` is a PIE; `libOsiris.so` and `libBink2x64.so` are shared objects. No TEXTREL. The fixed
   addresses in upstream's loader are its own choice, not the game's need.

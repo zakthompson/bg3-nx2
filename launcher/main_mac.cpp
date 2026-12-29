@@ -1,4 +1,5 @@
 // The launcher on the Mac, to work on the page: launcher-mac <settings.txt>. The sign-in to Steam goes beside it, into <settings.txt>.steam, and the saves into the folder <settings.txt>.saves, which it syncs both ways. "Play" only says so and ends.
+// BG3_LAUNCHER_GAME=<folder with bin and Data>, BG3_LAUNCHER_BIN=<folder with the three program files>: the game, and the translation goes into <settings.txt>.nxi.
 // BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, x, y, u, d, l, r ...>: presses these, one every half second; anything else is a pause.
 #include "page.hpp"
 #include <chrono>
@@ -14,7 +15,9 @@ int main(int argc, char **argv) {
     brls::Application::createWindow("bg3-nx2 launcher");
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
     const auto steam = bg3_steam_start({settings + ".steam", settings + ".saves/Public", settings + ".saves/copies", settings + ".saves/sync.txt", settings + ".log"});
-    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, steam, [] {
+    const auto from = [](const char *name) { const char *v = getenv(name); return std::string(v ? v : ""); };
+    const auto game = std::make_shared<Game>(GamePlace{from("BG3_LAUNCHER_GAME"), from("BG3_LAUNCHER_BIN"), settings + ".nxi", settings + ".log"});
+    brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(settings, steam, game, [] {
         printf("play\n");
         brls::Application::quit();
     })));

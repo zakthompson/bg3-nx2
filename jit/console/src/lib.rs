@@ -29,6 +29,8 @@ pub mod lower;
 pub mod lower_ext;
 #[path = "../../src/nxi.rs"]
 pub mod nxi;
+#[path = "../../src/sha256.rs"]
+pub mod sha256;
 #[path = "../../src/trampolines.rs"]
 pub mod trampolines;
 

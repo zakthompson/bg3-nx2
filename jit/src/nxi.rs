@@ -1,7 +1,7 @@
 //! Layout of a linked image (`.nxi`), written by `bg3-link` and loaded by the console engine (`rt/`).
 //!
 //! `Header`, then `fn_count` × `FnEntry`, `reloc_count` × `Reloc`, `import_count` × `Import`, `pad_count` × `Pad`, then the code at the next
-//! 64 KiB boundary. Every branch inside the code is already linked. The code starts with `TRAMP_SIZE` bytes for the
+//! 64 KiB boundary. The 8 bytes before the code are the fingerprint of the translator that made it. Every branch inside the code is already linked. The code starts with `TRAMP_SIZE` bytes for the
 //! engine's trampolines and `LATE_SLOTS` × `SLOT_SIZE` bytes for host functions registered at run time.
 
 pub const MAGIC: [u8; 8] = *b"BG3NXI\0\0";

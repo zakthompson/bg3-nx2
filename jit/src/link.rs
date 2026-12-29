@@ -102,6 +102,8 @@ fn adr_x16(from: u64, to: u64) -> [u32; 2] {
     [0x9000_0010 | lo << 29 | hi << 5, 0x9100_0210 | ((to & 0xfff) as u32) << 10]
 }
 
+include!(concat!(env!("OUT_DIR"), "/fingerprint.rs"));
+
 /// `elfs`: bg3, libOsiris.so and libBink2x64.so, as they are in the files. Returns the two parts of the image, and a line about it.
 pub fn link(bundle: &[u8], elfs: [&[u8]; 3]) -> (Vec<u8>, Vec<u8>, String) {
     let (mut recs, pad_recs, main_span) = read_records(bundle);
@@ -275,8 +277,10 @@ pub fn link(bundle: &[u8], elfs: [&[u8]; 3]) -> (Vec<u8>, Vec<u8>, String) {
     push(&mut meta, &relocs);
     push(&mut meta, &imports);
     push(&mut meta, &pads);
-    meta.resize((meta.len() + FILE_ALIGN - 1) & !(FILE_ALIGN - 1), 0);
+    meta.resize((meta.len() + 8 + FILE_ALIGN - 1) & !(FILE_ALIGN - 1), 0);
     let off = meta.len() as u64;
+    let end = meta.len() - 8;
+    meta[end..].copy_from_slice(&FINGERPRINT.to_le_bytes());
     meta[core::mem::offset_of!(Header, code_offset)..][..8].copy_from_slice(&off.to_le_bytes());
     let text = format!(
         "[bg3-link] {} functions, {} exception handlers ({} of them functions by themselves), {} imports, {} helper slots; calls: {direct} direct, {relayed} relayed, {to_import} to imports, {unlinked} unlinked; {} crowded; {:.1} MiB",

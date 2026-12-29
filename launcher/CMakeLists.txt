@@ -28,14 +28,14 @@ if(NOT TARGET SDL3::SDL3)
   add_library(SDL3::SDL3 ALIAS SDL3-static)
 endif()
 add_subdirectory("${BG3_DEPS}/borealis/library" borealis EXCLUDE_FROM_ALL)
-set(page page.cpp steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
+set(page page.cpp game_view.cpp game_files.c translate_host.c ../runtime/src/translate.c steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
 if(NINTENDO_SWITCH2)
-  add_executable(launcher-nx2 main_switch2.cpp ${page})
-  target_link_libraries(launcher-nx2 PRIVATE borealis SDL3::SDL3 curl z nx) # this curl uses the system's TLS and its certificates
+  add_executable(launcher-nx2 main_switch2.cpp ../platform/switch2/spread.c ${page})
+  target_link_libraries(launcher-nx2 PRIVATE borealis SDL3::SDL3 "${BG3_RT}" curl z nx) # this curl uses the system's TLS and its certificates
   target_include_directories(launcher-nx2 PRIVATE "${DEVKITPRO}/portlibs/switch/include")
   target_link_directories(launcher-nx2 PRIVATE "${DEVKITPRO}/portlibs/switch/lib")
 else()
   add_executable(launcher-mac main_mac.cpp ${page})
-  target_link_libraries(launcher-mac PRIVATE borealis SDL3::SDL3 curl z "-framework CoreWLAN") # that of borealis' desktop platform
+  target_link_libraries(launcher-mac PRIVATE borealis SDL3::SDL3 "${BG3_RT}" curl z "-framework CoreWLAN") # that of borealis' desktop platform
 endif()
 set_source_files_properties(main_mac.cpp main_switch2.cpp ${page} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")

@@ -14,7 +14,7 @@ use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 #[allow(unused_imports)]
 use std::prelude::v1::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub const BG3_BASE: u64 = 0x1_4000_0000;
@@ -273,6 +273,10 @@ fn explain(pe: &MappedPe, referenced: &Vec<u64>) -> Result<bool, String> {
     Ok(true)
 }
 
+/// For who waits: how many functions are done. And to end it early, with an error.
+pub static DONE: AtomicUsize = AtomicUsize::new(0);
+pub static STOP: AtomicBool = AtomicBool::new(false);
+
 /// Translates the modules and writes a bundle to `out`, which comes back with what was counted.
 pub fn compile_modules_aot<W: Write + Send>(
     modules: &[VirtualElf64],
@@ -358,7 +362,7 @@ pub fn compile_modules_aot<W: Write + Send>(
                         let mut batch: Vec<(u64, u32, CompiledCode)> = Vec::with_capacity(64);
                         loop {
                             let i = next_idx.fetch_add(1, Ordering::Relaxed);
-                            if i >= targets.len() {
+                            if i >= targets.len() || STOP.load(Ordering::Relaxed) {
                                 break;
                             }
                             let va = targets[i];
@@ -440,6 +444,7 @@ pub fn compile_modules_aot<W: Write + Send>(
                                     }
                                     batch.push((va, flags, cc));
                                     code_bytes.fetch_add(len, Ordering::Relaxed);
+                                    DONE.fetch_add(1, Ordering::Relaxed);
                                     let done = compiled_dynarec.load(Ordering::Relaxed)
                                         + compiled_cranelift.load(Ordering::Relaxed);
                                     if done % 100_000 == 0 {
@@ -475,6 +480,9 @@ pub fn compile_modules_aot<W: Write + Send>(
                     });
                 }
             });
+            if STOP.load(Ordering::Relaxed) {
+                return Err("stopped".into());
+            }
             targets = found.into_inner().unwrap().into_iter().filter(|&va| known.insert(va)).collect();
             round += 1;
         }

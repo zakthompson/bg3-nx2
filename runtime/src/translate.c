@@ -5,12 +5,35 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 typedef struct { const uint8_t *data; size_t size; } File;
 uintptr_t bg3_rt_translate(const File files[3], size_t threads, File parts[2]);
 void bg3_rt_translate_free(uintptr_t done);
+size_t bg3_rt_translate_done(void);
+void bg3_rt_translate_stop(int stop);
+uint64_t bg3_rt_translator(void);
+enum { FUNCTIONS = 376337 };
+
+int bg3_translate_percent(void) { // the rest is for linking and writing
+    const size_t n = bg3_rt_translate_done();
+    return (int)((n < FUNCTIONS ? n : FUNCTIONS) * 95 / FUNCTIONS);
+}
+void bg3_translate_stop(int stop) { bg3_rt_translate_stop(stop); }
+int bg3_translation_fits(const char *nxi) {
+    struct { char magic[8]; uint32_t numbers[6]; uint64_t code_offset, code_size, main_span, pads; } h; // nxi.rs: Header
+    uint64_t made_by = 0;
+    struct stat st;
+    const int f = open(nxi, O_RDONLY);
+    if (f < 0) return 0;
+    const int fits = read(f, &h, sizeof h) == (ssize_t)sizeof h && !memcmp(h.magic, "BG3NXI\0", 8) && !fstat(f, &st) && h.code_offset > sizeof h &&
+        (uint64_t)st.st_size == h.code_offset + h.code_size && lseek(f, (off_t)h.code_offset - 8, SEEK_SET) >= 0 &&
+        read(f, &made_by, 8) == 8 && made_by == bg3_rt_translator();
+    close(f);
+    return fits;
+}
 
 void bg3_rt_yield(void) { os_sleep_ns(20000); } // not only to threads of the same priority: the one with the lock may have a lower one
 typedef struct { void (*f)(void *, size_t); void *to; size_t next; int left; } Threads;

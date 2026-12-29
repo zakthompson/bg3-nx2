@@ -65,24 +65,26 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 
 **Tests use copies: nothing is written to a real Steam cloud without the owner's explicit yes.**
 
-## 3. Installing and updating (2026-12-28; translating on the console is decided and being built)
+## 3. Installing and updating (2026-12-28; translating on the console works)
 
 **Goal: no builder on a computer, and two ways that the player can choose from:**
 
 1. **All on the Switch 2:** copy our program, sign in to Steam, the launcher downloads the game and translates it.
 2. **Files from a computer:** download the Linux files there, copy them over; the launcher finds them and only translates. The README has detailed steps for both.
 
-**The first release needs a card with exFAT.** The launcher checks that before anything else and says so. FAT32 (files split at 4 GB) is for a later release.
+**The first release needs a card with exFAT.** The launcher says so when only files over 4 GB are missing. FAT32 (files split at 4 GB) is for a later release.
 
 
 - **What stands in the way is one file:** `bg3.nxi`, the game's code translated for the console (236 MB). It comes from the game's program, so it can't be handed out with ours. Today a computer makes it.
-- **It can be made on the console, once, at the first start.** The translation needs nothing but the game's three program files and no hand work. The translator (Rust) builds for the console without an operating system, as part of `rt/`, from the same source files (`jit/console`). **On the Mac this version makes the same file as the usual one, byte for byte** (`tools/test_translate.sh`): 6 s with 3 threads, 20 s with one, 1.0 GB of memory. **On the console, too: the same SHA-256, in 27 s with 5 threads and 38 s with 3** (docked, 998 MHz, log 391; `BG3_TRANSLATE_TEST=5,3`). Next: the launcher starts it when it is needed.
+- **It can be made on the console, once, at the first start.** The translation needs nothing but the game's three program files and no hand work. The translator (Rust) builds for the console without an operating system, as part of `rt/`, from the same source files (`jit/console`). **On the Mac this version makes the same file as the usual one, byte for byte** (`tools/test_translate.sh`): 6 s with 3 threads, 20 s with one, 1.0 GB of memory. **On the console, too: the same SHA-256, in 27 s with 5 threads and 38 s with 3** (docked, 998 MHz, log 391; `BG3_TRANSLATE_TEST=5,3`). **The launcher does it by itself since 2026-12-28:** Play checks names and sizes of the 59 files, translates if there is no translation or one by another translator (each carries its fingerprint, `jit/fingerprint.rs`), shows the progress, and starts the game. Tried on the console: about 30 s, then the title screen (log 392).
 - This doesn't go against `decisions/002`: nothing is translated while playing.
 - **The game's version is fixed.** Our changes name about 180 addresses in the game, so the program must check the version and say so if it is another. Steam still hands out the older version by its number (`tools/fetch_linux_data.sh`).
 - **Getting the Linux files is the harder part for a player:** Steam on Windows or a Mac doesn't install them by itself. Today it takes DepotDownloader (128 GB to download, 155 GB on the card). The same steps go into the README in any case.
-- **The launcher could download the game itself** (wished for if it isn't too much; after the translation). It signs in already. The Linux depot is 57 files in 147,146 pieces of about 1 MB, 127.8 GB to download, 155.0 GB on the card.
+- **The launcher could download the game itself** (wished for if it isn't too much; after the translation). It signs in already. The data depot (2378501) is 57 files in 147,146 pieces of about 1 MB, 127.8 GB to download, 155.0 GB on the card.
+  The three program files are in a second depot, 2330359 (version 7214081855074270273; 13 files, 90 MB to download).
   Missing: asking Steam for the depot's key and the list of files, fetching pieces from Steam's content servers, decrypting and unpacking them (LZMA or zstd; neither library is there for the console yet), checking each piece, and going on after a break.
   Four files are over 4 GB, the largest 15.0 GB, so a card with FAT32 can't hold them (see above). The console mustn't go to sleep meanwhile. How fast the console can load isn't measured: at 10 MB/s it takes 3.6 hours, at 30 MB/s 1.2.
   It would always fetch exactly the version we support, for as long as Steam hands it out. Valve's terms: the open question of section 2 weighs more here.
   First step: a small program on the Mac that fetches one small file of the depot and compares it.
+- To be tried before the release: the README's two commands of DepotDownloader into the same folder, one after the other, on a computer that has neither depot yet. The data command is what `tools/fetch_linux_data.sh` ran; the program came through Steam's own `download_depot`.
 - **An update** replaces our program. Only if the translator has changed is the translation made again, by itself.

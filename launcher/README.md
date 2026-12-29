@@ -49,3 +49,11 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
 - 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.
 - 360p is no better than "Dynamic" here: what is late then isn't late because of the resolution.
 - That distant characters always move can't be told from the defaults on this walk. In the end battle it can: 0.9% late with fewer updates, 2.6 to 3.5 without (`docs/console-queue.md`).
+
+## The first start
+
+"Play" looks at the game first (`game_files.c`: names and sizes of the 59 files it needs) and says what is missing. Then at `bg3.nxi`:
+if there is none, if it is cut short or if another translator made it, the launcher makes a new one (`runtime/src/translate.c`, `rt/`)
+and starts the game after it. About 30 s on the console and 1 GB of memory. The program files are compared by SHA-256 before that. Leaving
+the launcher meanwhile stops it, and an older translation stays until the new one is complete.
+On the Mac: `BG3_LAUNCHER_GAME` and `BG3_LAUNCHER_BIN`, see `main_mac.cpp`.

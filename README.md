@@ -2,10 +2,11 @@
 
 An experimental port of Baldur's Gate 3 to the Nintendo Switch 2, as homebrew.
 
-**It does not run the game on the console yet.** There is nothing to install. See [Status](#status).
+**It runs, but there is no release yet.** Acts 1 to 3 are playable on a real console, at 30 fps most of the time. See
+[Status](#status).
 
 It starts from the game's own Linux (Steam Deck) build. The game's x86-64 code is translated to ARM64 ahead of time, on
-your computer, from your own copy. A small runtime on the console then stands in for Linux: it loads the game and gives
+the console itself and from your own copy, which takes half a minute, once. A small runtime on the console then stands in for Linux: it loads the game and gives
 it memory, threads, files, graphics, sound and input. The game already draws with Vulkan, and so does the console's
 homebrew driver, so graphics calls are passed on instead of being emulated.
 
@@ -22,20 +23,54 @@ translator and most of the runtime are that project's work.
 
 | Part | State |
 |---|---|
-| Console checks: running translated code, memory, Vulkan, SD card | Passed on a real console |
-| Translating the game | All 376,281 functions and 215,662 C++ exception handlers; the only unsupported instructions are AVX/BMI variants, which the runtime doesn't offer to the game |
-| Running the game's code in the Mac test harness | Reaches the first menu screen, with sound and controller; 60 fps while loading, about 39 on that screen (limited by the Mac's GPU) |
-| Console program | Builds; the game hasn't been run with it yet |
-| Gameplay | Not yet |
+| The game | Starts, loads and saves; tried in places of all three acts, including the final battle. Nobody has played it from start to end yet |
+| Speed, handheld | Held at 30 fps. Walking through the city of Act 3, about 1 to 2% of the pictures come late; in the final battle about 1%. Measured at handheld clocks |
+| Picture | Drawn at 360p to 480p, depending on the scene, and enlarged by FSR 2. Fixed sizes can be chosen |
+| Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
+| Translating the game | On the console, at the first start: 27 seconds |
+| Downloading the game with the launcher | Planned |
 
-The biggest open question is speed: the console's CPU runs at about 1.1 GHz in handheld mode. The target is a steady
-30 fps in handheld for Acts 1 and 2. Measurements are in [docs/feasibility.md](docs/feasibility.md).
-
-## What you would need
+## What you need
 
 - A Switch 2 that runs homebrew through [kaiHEN](https://github.com/ouncebrew/kaihen)
-- Baldur's Gate 3 on Steam, in its Linux build (about 155 GB)
-- That much free space on the console's SD card
+- Baldur's Gate 3 on Steam
+- An SD card **formatted as exFAT**, with about 156 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
+
+## Installing
+
+There is no release to download yet; [Building and testing](docs/building.md) says how to make the two programs. The steps
+for the game's files are already these:
+
+**1. Get the game's Linux files on a computer.** Steam on Windows or a Mac doesn't install the Linux version by itself.
+[DepotDownloader](https://github.com/SteamRE/DepotDownloader), a free program by the SteamRE project, fetches it with your
+own Steam account. Run these two commands in an empty folder on a disk with 156 GB free. Each shows a QR code to scan with
+the Steam app on your phone:
+
+```sh
+DepotDownloader -app 1086940 -depot 2330359 -manifest 7214081855074270273 -os linux -osarch 64 -qr -remember-password -dir game
+DepotDownloader -app 1086940 -depot 2378501 -manifest 2237837045496325922 -os linux -osarch 64 -qr -remember-password -dir game
+```
+
+The first gets the program (90 MB), the second the data (128 GB to download, 155 GB on the disk). The long numbers stand for
+the version that this port is made for, 4.1.1.7854485. It doesn't work with any other. A download that was interrupted goes
+on when you run the command again.
+
+**2. Copy everything to the SD card**, so that it looks like this:
+
+```
+switch/bg3-nx2/bg3-launcher.nro     the launcher, which you start
+switch/bg3-nx2/bg3-nx2.nro          the port itself
+bg3-nx2/game/bin/bg3                and libOsiris.so, libBink2x64.so; the rest of bin isn't needed
+bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folders
+```
+
+**3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
+time it translates the game's program for the console, which takes about half a minute; then the game starts.
+
+**4. Your saves, if you like:** choose "Steam cloud" in the launcher and scan the code with the Steam app. From then on, saves
+are synced by themselves whenever the console is online.
+
+**Updating:** replace the two `.nro` files. If the translation has to be made again, the launcher does it.
 
 ## Documentation
 

@@ -27,7 +27,8 @@ int main() {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
-        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, [&play] {
+        const auto game = std::make_shared<Game>(GamePlace{"sdmc:/bg3-nx2/game", "sdmc:/bg3-nx2/game/bin", "sdmc:/bg3-nx2/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt"});
+        brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
             play = true;
             brls::Application::quit();
         })));

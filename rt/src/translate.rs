@@ -2,7 +2,7 @@
 //! It has its own copy of the files that it shares with the engine; nothing goes from one to the other but the finished image.
 
 use alloc::vec::Vec;
-use bg3_translate::{aot, arm64_dynarec, link};
+use bg3_translate::{aot, arm64_dynarec, link, sha256::sha256};
 use core::sync::atomic::Ordering;
 
 #[repr(C)]
@@ -15,6 +15,13 @@ pub struct Image {
     /// To be written one after the other.
     part: [File; 2],
 }
+/// The game's version that everything here is made for: 4.1.1.7854485, `tools/linux-bin.sha256`. An address in `runtime/` means
+/// something else in any other.
+const FILES: [&str; 3] = [
+    "ba6ca8d5fc5568aeb4f3cdca96759fc9dc31dd70d3341cda1d919cadcc5a899b",
+    "d7aefbe34130acfd11e1fe037fbc902b40013b3f99889d72e2f964cac5d76d79",
+    "9cb56aeacdd74ae7de8abaf3d36962e572f87bf16381e00a6309393ee407a896",
+];
 struct Done {
     _parts: (Vec<u8>, Vec<u8>),
 }
@@ -24,6 +31,13 @@ struct Done {
 #[no_mangle]
 pub unsafe extern "C" fn bg3_rt_translate(files: *const [File; 3], threads: usize, out: *mut Image) -> usize {
     let raw = (*files).each_ref().map(|f| core::slice::from_raw_parts(f.data, f.size));
+    aot::DONE.store(0, Ordering::Relaxed);
+    for (raw, sum) in raw.iter().zip(FILES) {
+        if !sha256(raw).iter().enumerate().all(|(i, b)| u8::from_str_radix(&sum[2 * i..2 * i + 2], 16) == Ok(*b)) {
+            crate::log(format_args!("[translate] a file of {} bytes isn't the one of the game's version that this is made for", raw.len()));
+            return 0;
+        }
+    }
     let mut modules = Vec::new();
     for (name, raw, base) in [("bg3", raw[0], aot::BG3_BASE), ("libOsiris.so", raw[1], aot::OSIRIS_BASE), ("libBink2x64.so", raw[2], aot::BINK_BASE)] {
         match aot::map_elf64(name, raw, base) {
@@ -64,4 +78,19 @@ pub unsafe extern "C" fn bg3_rt_translate_free(done: usize) {
     if done != 0 {
         drop(alloc::boxed::Box::from_raw(done as *mut Done));
     }
+}
+/// How many functions are translated; there are 376,337.
+#[no_mangle]
+pub extern "C" fn bg3_rt_translate_done() -> usize {
+    aot::DONE.load(Ordering::Relaxed)
+}
+/// 1: ends a translation early, and 0: allows the next one.
+#[no_mangle]
+pub extern "C" fn bg3_rt_translate_stop(stop: i32) {
+    aot::STOP.store(stop != 0, Ordering::Relaxed)
+}
+/// The translator's own number, the 8 bytes before the code in its images.
+#[no_mangle]
+pub extern "C" fn bg3_rt_translator() -> u64 {
+    link::FINGERPRINT
 }
