@@ -4,7 +4,9 @@
 
 static int g_off, g_rate, g_calls, g_no;
 int bg3_ab_off(const char *name) { return !strcmp(name, "buffer") && g_off; }
-int plat_vk_frame_rate(int fps) { return g_calls++, g_rate = fps, g_no ? -1 : 0; }
+int plat_vk_frame_rate(int fps) { return g_calls++, g_rate = fps, g_no && fps != 60 ? -1 : 0; }
+static int g_refreshes, g_times;
+int plat_vk_refreshes(int n) { assert(n == 2 || n == 3); return g_refreshes += n, g_times++, 0; }
 int plat_vk_free_images(uint64_t *set) { return (void)set, -1; }
 int main(void) {
     setenv("BG3_BUFFER", "2", 1);
@@ -13,8 +15,14 @@ int main(void) {
     assert(bg3_buffer_holds(30) && g_rate == 30 && bg3_buffer_holds(30) && g_calls == 1);
     g_off = 1, assert(!bg3_buffer_holds(30) && g_rate == 60 && g_calls == 2);
     g_off = 0, assert(bg3_buffer_holds(30) && g_rate == 30 && g_calls == 3);
+    assert(bg3_buffer_holds(24) && g_rate == 24 && bg3_buffer_rate() == 24 && bg3_buffer_holds(30) && g_rate == 30 && bg3_buffer_rate() == 30); // a conversation
+    g_refreshes = g_times = 0;
+    for (int i = 0; i < 240; i++) assert(bg3_buffer_holds(24) && g_times == i + 1);
+    assert(g_refreshes == 600), bg3_buffer_holds(30), assert(g_times == 240 && g_rate == 30); // 240 pictures in 10 s
+    g_no = 1, assert(!bg3_buffer_holds(20) && g_rate == 60 && !bg3_buffer_rate()); // one rate refused: the others are asked for all the same
+    g_no = 0, assert(bg3_buffer_holds(30) && g_rate == 30 && !bg3_buffer_holds(20) && g_rate == 60);
     g_off = 1, bg3_buffer_holds(30), g_off = 0, g_no = 1;
-    assert(!bg3_buffer_holds(30)); // refused: the pacer goes on, and nobody asks again
+    assert(!bg3_buffer_holds(30) && g_rate == 60); // refused: the pacer goes on, and nobody asks again
     const int calls = g_calls; assert(!bg3_buffer_holds(30) && g_calls == calls);
 
     const double two = 1e9 / 30, three = 5e7;

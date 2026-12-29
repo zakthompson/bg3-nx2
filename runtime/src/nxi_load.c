@@ -17,6 +17,7 @@
 #include "render_size.h"
 #include "sun_reach.h"
 #include "timeline_scene.h"
+#include "conversation.h"
 #include "physics_step.h"
 #include "cloth_steps.h"
 #include "uploads_along.h"
@@ -104,6 +105,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_uploads_along_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_ui_loop_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_timeline_scene_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_conversation_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_system_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);
         bg3_fetch_ahead_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_save_picture_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);

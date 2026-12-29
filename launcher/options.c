@@ -7,10 +7,11 @@
 
 // What each costs was measured on a walk through Act 3 (README.md, "What the options cost").
 const Option bg3_options[] = {
-    {"Render resolution", {{"Dynamic", NULL, "360p to 480p, by the load"},
-                           {"360p", "BG3_RENDER_SIZE=2:28", "Softer picture"},
-                           {"480p", "BG3_RENDER_SIZE=0:28", "Sharper, a little less even in cities"},
+    {"Render resolution", {{"480p", NULL, "Docked up to 600p"},
+                           {"360p to 480p", "BG3_RENDER_SIZE=2,1,0:28/0,4:27", "By the load: softer, more even"},
                            {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, about 27 frames in cities instead of 30"}}},
+    // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
+    {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
     {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.

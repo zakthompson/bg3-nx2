@@ -148,6 +148,8 @@ static void finish_saves(void) { save_sender_finish(40); } // a save of 15 MB ta
 static void player_defaults(void) {
     static const char *const own[][2] = {
         {"BG3_FPS_CAP", "30"}, {"BG3_BUFFER", "1"}, // held at 30, with one finished picture in reserve
+        {"BG3_SCENE_FPS", "24"},                     // conversations, whose close-ups are too much for 30
+        {"BG3_SERVER_HURRY", "3000"},                // what the player asks for isn't kept waiting by the rare ticks below
         {"BG3_PIECES", "1"},
         {"BG3_SETTINGS", "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"}, // Act 3 doesn't fit into the memory with larger ones
         {"BG3_TILE_CACHE_MB", "128"},
@@ -238,9 +240,9 @@ int main(int argc, char **argv) {
     setenv("BG3_CLOTH_STEPS", "1", 0); // GameThread waits 0.95 instead of 2.0 ms for clothes in a battle (logs 266, 269, 284)
     setenv("BG3_NO_RECORDS", "1", 0); // up to 28 ms when somebody goes down in a battle (log 260)
     setenv("BG3_LUA_LAZY", "1", 0); // 0.7 ms standing, 0.3 +- 0.25 walking (log 147)
-    // The size at which the world is drawn follows the graphics chip's time per frame, with FSR 2: 360p to 480p in handheld mode, 480p or
+    // The size at which the world is drawn follows the graphics chip's time per frame, with FSR 2: always 480p in handheld mode (360p is too soft there: Zak, 2026-12-29), 480p or
     // 600p docked (logs 158 to 164). Not in comparisons (BG3_AB) that don't ask for it: their two halves are to have the same size.
-    if (!getenv("BG3_AB") && !getenv("BG3_RENDER_TURNS")) setenv("BG3_RENDER_SIZE", "2,1,0:28/0,4:27", 0);
+    if (!getenv("BG3_AB") && !getenv("BG3_RENDER_TURNS")) setenv("BG3_RENDER_SIZE", "0:28/0,4:27", 0);
     // Large things without a pixel in the picture aren't drawn, where the graphics chip is what the game waits for: 1.4 ms walking on the
     // Nautiloid with handheld clocks (logs 180 and 184), nothing in Act 3 (logs 178 and 182), where it is off most of the time.
     setenv("BG3_UNSEEN", "3000", 0);

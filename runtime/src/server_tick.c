@@ -3,6 +3,8 @@
 // (0.2 s at most). In Act 3 that thread is the busiest of all.
 //
 //   BG3_SERVER_US=<µs>  the shortest time between two ticks. With BG3_AB=server:<seconds> in turns with the game's own.
+//   BG3_SERVER_HURRY=<ms> so long after a press of A, X or Y it ticks as often as the game wants. What the player asks for goes through the
+//                       server and back, for a conversation more than once, and each way waits for a tick.
 //   BG3_SERVER_LOG=1    every 300 frames how many ticks there were, and how far apart, as seen once per frame. With BG3_AB apart for
 //                       both ways: does the server still get its share when others go first?
 //
@@ -51,6 +53,15 @@ int bg3_server_tick_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     memcpy(code + f[i].off, jump, 8), memcpy(code + f[i].off + 8, &to, 8);
     return 1;
 }
+static uint64_t g_hurry_until;
+void bg3_server_asked(void) { // the player wants something
+    static int64_t hurry = -1;
+    if (hurry < 0) {
+        const char *e = getenv("BG3_SERVER_HURRY");
+        hurry = e && atoi(e) > 0 ? atoi(e) * 1000000ll : 0;
+    }
+    if (hurry) __atomic_store_n(&g_hurry_until, os_monotonic_ns() + (uint64_t)hurry, __ATOMIC_RELAXED);
+}
 typedef struct { uint32_t n, late; double sum, most; } Gaps; // ms; late: over 200, where the game's time runs slower
 static Gaps g_gaps[2]; // with BG3_AB: off, on. The second one without
 static void note_gap(uint32_t count, uint64_t now) {
@@ -86,9 +97,10 @@ void bg3_server_frame(void) {
         fprintf(stderr, "[server] shortest time between ticks: %lld us, to be %lld%s\n", (long long)was, (long long)want, fits ? "" : ": out of bounds, stays as it was");
         if (!fits) want = was;
     }
-    const int64_t now = bg3_ab_off("server") ? was : want;
-    if (*shortest != now) *shortest = now;
     const uint64_t t = os_monotonic_ns();
+    const int hurry = t < __atomic_load_n(&g_hurry_until, __ATOMIC_RELAXED) && was < want;
+    const int64_t now = hurry || bg3_ab_off("server") ? was : want;
+    if (*shortest != now) *shortest = now;
     if (getenv("BG3_SERVER_LOG")) note_gap(*count, t);
     if (++frame % 300) return;
     if (getenv("BG3_SERVER_LOG")) fprintf(stderr, "[server] %.1f ticks per second, %.1f frames\n", (*count - ticks) * 1e9 / (double)(t - then), 300e9 / (double)(t - then));

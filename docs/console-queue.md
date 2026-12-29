@@ -395,6 +395,18 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 
 # Done
 
+- **Logs 411 to 413 (Zak, handheld, 2026-12-29): the first long play in handheld.** 411: 360p to 480p by the load, mostly 30, 2.11% of the frames over 35 ms. 412: 600p, 22 to 30 fps. 413: fixed 480p, 35.5% over 35 ms, nearly all of that in conversations. At least 1081 MiB of memory left. Sleep, HOME, docking and undocking work; the battery lost about 20%.
+  What Zak saw: **360p is too blurred even on the small screen, 480p is the least**; the clothes' rare steps can be seen even on one's own character at medium distance, but are bearable; light in close-ups and effects of magic look better than they need to; things popping up far away don't bother. **What bothers: at the start of a conversation clothes are flat for some seconds until their texture arrives. And it takes long from the press on a person to the conversation**, similar with some actions in battle. Below 30 in conversations hardly mattered: 24, held, is enough. New goal: **480p with 30 frames, 24 in conversations.**
+- **Conversations cost the graphics chip 31 to 40 ms at 480p (log 413, reports 41 to 56).** G-buffer 6.1 ms (1.0 million triangles), light 2.6, depth 2.4, hair and what else is see-through 2.3, lamps' shadow maps 2.3 (5.3 per frame), sun 2.8, FSR 2's largest pass 2.2, motion 1.5. Too much for 33.3 ms, enough for 41.7. A quiet one (Withers in the camp, log 415) costs 23 ms.
+- **The inventory beside a Traveller's Chest works on the console (log 415):** opened, items moved both ways, closed; that crashed log 410. The launcher translated the game again by itself after its update (log 414).
+- **From the press on a person to the first camera of the conversation: 1.50 s on average with the server ticking every 150 ms (`BG3_SERVER_US`; log 418, five conversations, 1.27 to 1.90), 0.96 s with `BG3_SERVER_HURRY=3000` (logs 416 and 417, three, 0.72 to 1.20).** For so long after A, X or Y it ticks as often as the game wants. The first picture comes about 0.7 s after that camera in both cases. The Mac took 1.47 s once.
+
+- **24 frames in conversations (`BG3_SCENE_FPS=24`, `conversation.c`) hold, and the screen stays on (log 418).** A rate that doesn't divide 60 makes the system change the screen to 120 Hz (`nwindowSetFrameRates`): the television was black for 2.5 s at the start and the end of the conversation, and darker in between (log 416). Told to stay at 60, the system rounds 24 to 20 (log 417). So each picture now gets its own interval, two and three refreshes in turn, as television shows films: 33.3 and 50.0 ms, measured.
+  A conversation is there while the game has cameras for a scene (list `7c385f0`: 0 in the world, 37 with Withers, 58 in the main menu) and a party (`7c253b8`: 4, none in the main menu).
+- **`FogQuality=0` is the finest, not the coarsest (log 416 against 415, both with Withers):** its volume passes take 2.99 instead of 0.80 ms. The 2 that we have is the cheap end. `DOF=0` saves 1.2 ms of the chip's time (0.73 and 0.44), but only in close-ups. `CloudsQuality=0` changed nothing there.
+
+- **Textures at the start of a conversation (`BG3_TILE_LOG=1`, log 417):** after the cut exactly 128 pieces of streamed textures arrive in each frame, for about ten frames: a limit of the game. Then up to 4 s of whole textures, up to 100 million texels in one frame. Neither Withers nor Volo had flat clothes in any picture; that was in places with more people.
+
 ## Not on the list any more
 In turns on the last save, for a later list: `BG3_ASK_FENCES=1` (`fences`), `BG3_LUA_LAZY=1` (`lua`), `BG3_SERVER_US=66666` (`server`: do movement or
 clicks feel different?).

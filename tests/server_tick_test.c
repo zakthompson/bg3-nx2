@@ -7,6 +7,7 @@ static int g_off;
 int bg3_ab_off(const char *name) { return !strcmp(name, "server") && g_off; }
 
 int main(void) {
+    setenv("BG3_SERVER_HURRY", "20", 1);
     static uint8_t meta[HEADER + 2 * sizeof(Fn)];
     const Fn f[2] = {{0x140001000, 0, 0}, {TICK, 0x40, 0}};
     memcpy(meta + HEADER, f, sizeof f);
@@ -40,6 +41,9 @@ int main(void) {
     bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
     g_off = 1, bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 33333);
     g_off = 0, bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
+    // A press lets it tick as often as the game wants, for a while.
+    bg3_server_asked(), bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 33333);
+    os_sleep_ns(30000000), bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
     // Each game that is loaded has a server of its own. The longest that is allowed, and one beyond it.
     static uint8_t others[2][0x128];
     static const char *const us[2] = {"150000", "150001"};

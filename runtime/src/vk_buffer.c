@@ -35,14 +35,22 @@ uint32_t bg3_buffer_images(uint32_t asked, uint32_t most) { // one on the screen
 static int g_rate_held;
 int bg3_buffer_rate(void) { return __atomic_load_n(&g_rate_held, __ATOMIC_RELAXED); }
 int bg3_buffer_holds(int cap) {
-    static int now, refused;
-    const int want = !refused && pictures() && cap > 0 && cap < 60 && !bg3_ab_off("buffer") ? cap : 0;
+    static int now;
+    static uint64_t refused; // a bit for each rate
+    const int want = cap > 0 && cap < 60 && !(refused >> cap & 1) && pictures() && !bg3_ab_off("buffer") ? cap : 0;
     if (want != now) {
-        refused = plat_vk_frame_rate(want ? want : 60);
-        static int said;
-        if (!said++) fprintf(stderr, "[buffer] the screen shows %d per second, up to %d finished pictures wait: %s\n", want, pictures(), refused ? "refused" : "yes");
-        now = refused ? 0 : want;
+        const int no = plat_vk_frame_rate(want ? want : 60);
+        static uint64_t said;
+        if (!(said >> want & 1)) fprintf(stderr, "[buffer] the screen shows %d per second, up to %d finished pictures wait: %s\n", want ? want : 60, pictures(), no ? "refused" : "yes");
+        said |= 1ull << want;
+        if (no && want) refused |= 1ull << want, plat_vk_frame_rate(60); // the pacer sleeps for it
+        now = no ? 0 : want;
         __atomic_store_n(&g_rate_held, now, __ATOMIC_RELAXED);
+    }
+    if (now && 60 % now) { // 24: two and three refreshes in turn, as television shows films
+        static int over;
+        over += 60;
+        plat_vk_refreshes(over / now), over %= now;
     }
     return now != 0;
 }
@@ -59,7 +67,8 @@ static void seen(uint64_t now, int side) { // the next picture is on the screen
     before = now;
     if (!ms) return;
     Tally *t = &g_tally[side];
-    t->n++, t->sum += ms, t->brief += ms < 28, t->late += ms > 39, t->later += ms > 56; // two refreshes are 33.3 ms, three 50, four 66.7
+    const double more = bg3_buffer_rate() ? 30. / bg3_buffer_rate() : 1;
+    t->n++, t->sum += ms, t->brief += ms < 28 * more, t->late += ms > 39 * more, t->later += ms > 56 * more; // two refreshes are 33.3 ms, three 50, four 66.7
     n += snprintf(line + n, sizeof line - (size_t)n, " %u", (unsigned)(ms > 9999 ? 99990 : ms * 10));
     if (++count % 100) return;
     fprintf(stderr, "[shown] to %d:%s\n", count, line);

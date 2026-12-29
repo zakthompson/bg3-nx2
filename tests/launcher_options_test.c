@@ -42,8 +42,10 @@ int main(void) {
     // A value of the player's own is no choice of ours; the last line counts; choices that don't exist are the default
     put("BG3_RENDER_SIZE=1:20\n"), options_read(path, q);
     CHECK(!q[0]);
-    put("BG3_RENDER_SIZE=0:28\nBG3_RENDER_SIZE=2:28\n"), options_read(path, q);
-    CHECK(q[0] == 1);
+    put("BG3_RENDER_SIZE=0:28\n"), options_read(path, q); // what an older launcher wrote for 480p, and what is the default now
+    CHECK(!q[0]);
+    put("BG3_RENDER_SIZE=0:28\nBG3_RENDER_SIZE=4:28\n"), options_read(path, q);
+    CHECK(q[0] == 2);
     p[0] = 99;
     CHECK(!options_write(path, p) && is(""));
     // It broke off between taking the old file away and putting the new one in its place
@@ -52,7 +54,7 @@ int main(void) {
     put("BG3_RENDER_SIZE=4:28\n");
     CHECK(!rename(path, aside));
     options_read(path, q);
-    CHECK(q[0] == 3 && is("BG3_RENDER_SIZE=4:28\n") && access(aside, F_OK));
+    CHECK(q[0] == 2 && is("BG3_RENDER_SIZE=4:28\n") && access(aside, F_OK));
     // Where nothing can be written the old file stays
     put("A=1\n");
     CHECK(options_write("/nowhere/settings.txt", p) == -1 && is("A=1\n"));

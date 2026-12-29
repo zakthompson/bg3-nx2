@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "spv_index.h"
 #include "vk_buffer.h"
+#include "conversation.h"
 #include "chip_time.h"
 #include "visible.h"
 #include "unseen.h"
@@ -359,6 +360,25 @@ static int32_t vk_dir_vkWaitForFences(SeCpu *c) {
 }
 DEF_VK_DIR6(vkCmdDrawIndexed)
 DEF_VK_DIR6(vkCmdPushConstants)
+/* BG3_TILE_LOG=1: how many pieces of textures arrive in each frame, to see how long the streamed ones take after a change of scene.
+ * A line for every 30 frames in which some did: "pieces/thousands of texels" each. 2: also who sends the hundredth piece of a frame, four times. */
+static uint32_t g_tiles, g_tile_texels;
+void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp); /* threads.c */
+static int tile_log_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("BG3_TILE_LOG"); v = e ? atoi(e) : 0; }
+    return v;
+}
+static void tile_log(void) {
+    static char line[30 * 24];
+    static int n, count, any;
+    if (!tile_log_on()) return;
+    const uint32_t c = __atomic_exchange_n(&g_tiles, 0, __ATOMIC_RELAXED), t = __atomic_exchange_n(&g_tile_texels, 0, __ATOMIC_RELAXED);
+    n += snprintf(line + n, sizeof line - (size_t)n, c ? " %u/%u" : " 0", c, t / 1000), any |= c != 0;
+    if (++count % 30) return;
+    if (any) fprintf(stderr, "[tiles] to %.2f s:%s\n", (double)vk_now_ns() / 1e9, line);
+    n = any = 0;
+}
 static VkFn6 g_vkd_vkCmdCopyBufferToImage = NULL;
 static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
     const VkBufferImageCopy *r = (const VkBufferImageCopy *)(uintptr_t)SYSV_ARG5(c);
@@ -367,6 +387,15 @@ static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
         texels += (uint64_t)r[i].imageExtent.width * r[i].imageExtent.height * r[i].imageExtent.depth * r[i].imageSubresource.layerCount;
     __atomic_fetch_add(&g_copied_image, texels, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_copied_ever, texels, __ATOMIC_RELAXED);
+    if (tile_log_on()) {
+        const uint32_t n = (uint32_t)SYSV_ARG4(c), was = __atomic_fetch_add(&g_tiles, n, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&g_tile_texels, (uint32_t)texels, __ATOMIC_RELAXED);
+        static int said;
+        if (tile_log_on() == 2 && was < 100 && was + n >= 100 && texels < 1000000 && __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 4) {
+            fprintf(stderr, "[tiles] piece %u of this frame, %u at once, %ux%u texels, comes from\n", was + n, n, r->imageExtent.width, r->imageExtent.height);
+            bg3_print_stack(bg3_current_thread(), c->r[R_RSP]);
+        }
+    }
     return sysv_ret(c, g_vkd_vkCmdCopyBufferToImage(SYSV_ARG0(c), SYSV_ARG1(c), SYSV_ARG2(c), SYSV_ARG3(c), SYSV_ARG4(c), SYSV_ARG5(c)));
 }
 DEF_VK_DIR6(vkCmdCopyImageToBuffer)
@@ -5269,9 +5298,11 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     uint64_t t_end = t_post;
     static uint64_t t_end_before = 0;
     pace_log(frames + 1, t_end_before ? t_post - t_end_before : 0);
-    if (pace_period_ns > 0 && !bg3_buffer_holds((int)((1000000000ULL + pace_period_ns / 2) / pace_period_ns))) {
+    const int cap_now = pace_period_ns ? bg3_conversation_rate((int)((1000000000ULL + pace_period_ns / 2) / pace_period_ns)) : 0;
+    const uint64_t period_now = cap_now ? 1000000000ULL / (uint64_t)cap_now : 0;
+    if (cap_now > 0 && !bg3_buffer_holds(cap_now)) {
         if (next_pace_ns == 0 || t_post >= next_pace_ns) {
-            next_pace_ns = t_post + pace_period_ns;
+            next_pace_ns = t_post + period_now;
         } else {
             struct timespec ts;
             ts.tv_sec = (time_t)(next_pace_ns / 1000000000ULL);
@@ -5281,15 +5312,16 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             if (t_end > t_post) {
                 pace_acc_ns += (t_end - t_post);
             }
-            next_pace_ns += pace_period_ns;
+            next_pace_ns += period_now;
             if (t_end > next_pace_ns) {
-                next_pace_ns = t_end + pace_period_ns;
+                next_pace_ns = t_end + period_now;
             }
         }
     }
 
     t_end_before = t_end;
     bg3_frames_presented = ++frames;
+    tile_log();
     if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);

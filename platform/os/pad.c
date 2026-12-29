@@ -1,9 +1,12 @@
 #include "devices.h"
 #include "os.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void bg3_sdl_push_event(const void *event);
 void bg3_shot_film(void); // vk_shot.c
+void bg3_server_asked(void); // server_tick.c
 
 extern volatile uint64_t bg3_world_frames;
 volatile uint64_t bg3_played_from; // with how many frames of the world the player first did something; 0: not yet
@@ -30,7 +33,12 @@ void pad_update(const Pad *now) {
     static Pad last;
     for (int i = 0; i < PAD_BUTTONS; i++) {
         int down = now->buttons >> i & 1;
-        if (down != (int)(last.buttons >> i & 1)) send(down ? 0x651 : 0x652, (uint8_t)i, down);
+        if (down == (int)(last.buttons >> i & 1)) continue;
+        send(down ? 0x651 : 0x652, (uint8_t)i, down);
+        if (down && (i == 0 || i == 2 || i == 3)) bg3_server_asked(); // A, X, Y
+        static int log = -1; // to see how long the game takes to react (conversation.c)
+        if (log < 0) log = getenv("BG3_QUERIES") != NULL;
+        if (log && down) fprintf(stderr, "[pad] %.2f s: button %d\n", (double)os_monotonic_ns() / 1e9, i);
     }
     for (int i = 0; i < PAD_AXES; i++)
         if (now->axis[i] != last.axis[i]) send(0x650, (uint8_t)i, now->axis[i]);
