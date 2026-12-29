@@ -109,6 +109,13 @@ __attribute__((used)) void bg3_tiles_take(uint64_t list, uint64_t stack) {
     if (n) fprintf(stderr, "[steps] %.1f take: %u asked for, %u ready, %u given up; budget %u; from %llx\n", ms(), n, ready, dropped, at32(at64(list) + 0x16f8), (unsigned long long)at64(stack));
 }
 __attribute__((used)) void bg3_tiles_flush(uint64_t queue, uint64_t stack) {
+    static int said; // what takes the pieces: the function that says how many fit (the library offers 128 and takes no more)
+    if (!said++) {
+        const uint64_t side = at64(at64(queue + 8) + 8), up = at64(side + 0x48), t = at64(up);
+        fprintf(stderr, "[steps] the game's side: %llx, what uploads for it: %llx with", (unsigned long long)at64(side), (unsigned long long)t);
+        for (uint32_t i = 0; i < 8; i++) fprintf(stderr, " %llx", (unsigned long long)at64(t + 8 * i));
+        fprintf(stderr, "\n");
+    }
     const uint32_t n = at32(queue + 0x20);
     if (n) fprintf(stderr, "[steps] %.1f flush: %u of at most %u, %u of at most %u rectangles; from %llx\n", ms(), n, at32(queue + 0x10), at32(queue + 0x40), at32(queue + 0x30), (unsigned long long)at64(stack));
 }

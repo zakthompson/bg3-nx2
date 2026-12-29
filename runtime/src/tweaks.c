@@ -31,9 +31,13 @@ static const struct {
     // when the last ones are through, once per frame, so it is also the most that arrive in a frame. The library (Granite) says 64 if the
     // game doesn't say anything, and it doesn't: too few for a camera cut at 24 or 30 frames per second.
     {"BG3_TILES_AT_ONCE", 0x14322d960, 0x3bc, 0x52800816 /* mov w22, #64 */, 0x52800016 /* mov w22, #n */, 64, 1024, 1},
+    // How many of them go to the graphics chip per frame. The library says 128 and asks the game's side, which says nothing. What has arrived
+    // beyond that is thrown away and read again: with 256 on their way, 1953 of 4739 in the 1.6 s around a camera cut (log 455). The cap after it takes
+    // the same register, so this one instruction sets both.
+    {"BG3_TILES_A_FRAME", 0x142ebcf50, 0x10c, 0x5280100c /* mov w12, #128 */, 0x5280000c /* mov w12, #n */, 128, 1024, 1},
     // The finest level that is asked for ahead of time. For the figures of a scene the game keeps a list of textures, and every frame it asks for
-    // all of their pieces from level 1 on, seen or not: whole bodies under clothes. They take the places on the way from what the picture
-    // shows. A level coarser is a quarter of the pieces; the finer ones come when they are seen.
+    // all of their pieces from level 1 on, seen or not: whole bodies under clothes. And only until the
+    // scene begins: what hasn't come by then comes when the picture asks for it, 2 s later (log 455). A level coarser is a quarter of the pieces; the finer ones come when they are seen.
     {"BG3_TILES_AHEAD", 0x142eb4cd0, 0x59c, 0x39405002 /* ldrb w2, [x0, #20] */, 0x52800002 /* mov w2, #n */, 1, 4, 1},
     // How hard libwebp tries to make that picture small: its "method", 0 to 6. The game says 2.
     {"BG3_SAVE_METHOD", 0x14321da80, 0xb8, 0x52800056 /* mov w22, #2 */, 0x52800016 /* mov w22, #n */, 0, 6, 1},
