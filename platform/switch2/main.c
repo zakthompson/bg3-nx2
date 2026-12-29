@@ -256,6 +256,7 @@ int main(int argc, char **argv) {
     setenv("BG3_UNSEEN", "3000", 0);
     // And what is hidden from the sun isn't drawn into its shadow maps: 0.5 ms standing, 0.2 +- 0.3 walking on the Nautiloid (log 189).
     setenv("BG3_UNSEEN_SUN", "1", 0);
+    setenv("BG3_BIND_STAGES", "1", 0); // sets are bound for vertices and pixels only: 2.5% less per draw (log 485)
     setenv("BG3_QUICK_FSR", "1", 0); // FSR 2's largest step with fewer reads: 0.2 ms standing, 0.35 +- 0.4 walking (log 194)
     // The pass that draws depth only leaves out what the picture's pass can draw with its own depth. The chip's time, handheld clocks: 0.5 ms
     // standing, 1.3 +- 0.4 walking in Act 3 (log 212), 1.2 and 0.65 +- 0.15 on the Nautiloid (log 217).
