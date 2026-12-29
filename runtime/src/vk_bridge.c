@@ -3,6 +3,7 @@
 #include "vk_buffer.h"
 #include "conversation.h"
 #include "chip_time.h"
+#include "joints.h"
 #include "corners.h"
 #include "vk_effects.h"
 #include "visible.h"
@@ -5378,7 +5379,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     t_end_before = t_end;
     bg3_frames_presented = ++frames;
     tile_log();
-    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_corners_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
+    if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_corners_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_joints_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_ls_idx, 0, __ATOMIC_RELAXED);
