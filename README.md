@@ -124,6 +124,7 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
   in the launcher changes that to the letters on the console's own buttons.
 - For names, of your character or of a save, the console's keyboard opens.
 - The opening film can be skipped: hold B (on the right, as on an Xbox controller).
+- English only for now: the texts of the other languages are separate downloads on Steam, which the launcher doesn't know yet.
 - One player only: the game has no network here. Its menus for multiplayer, the Larian account and the Mod Manager open, but nothing
   can be reached with them.
 - "Quit Game" ends on the HOME menu, not in the homebrew menu.
