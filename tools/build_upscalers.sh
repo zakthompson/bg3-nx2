@@ -20,7 +20,55 @@ one() { # one <source> <flags...>
   "$cxx" "${common[@]}" "$@" $warn -c "$s" -o "$o" & jobs+=($!)
 }
 if [[ -d $asr/src/backends/vk ]]; then
-  f=(-DFFXM_FSR -include cstddef -include cwchar)
+  # Arm's shaders come compiled. In "performance" the picture is kept in 8 bits, tone mapped: 509 times the usual brightness and more become 1.0, and
+  # that is undone with 1/65504, so a small bright light came back as up to 65504 times it. The game sees that and closes its eye: black, then slowly
+  # back. So 1.0 now stands for 511. And what they write into the picture stays a number from 0 to 64000, whatever the 16 bits have made of it.
+  if [[ ! -e $out/asr/done || tools/build_upscalers.sh -nt $out/asr/done ]]; then
+    rm -rf "$out/asr"; mkdir -p "$out/asr"
+    cp "$asr"/src/backends/shared/blob_accessors/prebuilt_shaders/ffxm_fsr2_{accumulate,rcas}_pass_fs_16bit_*.h "$out/asr/"
+    python3 -I - "$out/asr" >&2 <<'PATCH'
+import glob, re, struct, sys
+word = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+def patched(w): # words of SPIR-V; returns them, and how many places of both kinds
+    i, body, types, out, eps, stores = 5, 0, {}, set(), [], []
+    while i < len(w):
+        n, op = w[i] >> 16, w[i] & 0xffff
+        if op == 11: ext = w[i + 1]                                                  # OpExtInstImport
+        elif op == 22 and w[i + 2] == 32: f32 = w[i + 1]                             # OpTypeFloat
+        elif op == 23 and w[i + 2] == f32 and w[i + 3] == 3: v3 = w[i + 1]           # OpTypeVector
+        elif op == 32: types[w[i + 1]] = w[i + 3]                                    # OpTypePointer
+        elif op == 59 and w[i + 3] == 3 and types[w[i + 1]] == v3: out.add(w[i + 2]) # OpVariable, an output: of those only the pictures have three parts
+        elif op == 43 and w[i + 1] == f32 and w[i + 3] == word(1 / 65504): eps.append(i + 3)
+        elif op == 54 and not body: body = i                                         # the first OpFunction; constants go before it
+        elif op == 62 and w[i + 1] in out: stores.append(i)
+        i += n
+    if not stores: return w, 0, 0
+    w, new = list(w), w[3]
+    for at in eps: w[at] = word(1 / 511)
+    for k, at in enumerate(reversed(stores)): # NClamp, which also makes 0 of what is no number
+        w[at:at + 3] = [8 << 16 | 12, v3, new + 4 + k, ext, 81, w[at + 2], new + 2, new + 3, 3 << 16 | 62, w[at + 1], new + 4 + k]
+    w[body:body] = [4 << 16 | 43, f32, new, 0, 4 << 16 | 43, f32, new + 1, word(64000), 6 << 16 | 44, v3, new + 2, new, new, new, 6 << 16 | 44, v3, new + 3, new + 1, new + 1, new + 1]
+    w[3] = new + 4 + len(stores)
+    return w, len(eps), len(stores)
+done = [0, 0, 0]
+for name in glob.glob(sys.argv[1] + '/*.h'):
+    t = open(name).read()
+    m = re.search(r'(_data\[\] = \{)([^}]*)(\};)', t)
+    if not m: continue # a table of them
+    b = bytes(int(x, 16) for x in re.findall(r'0x[0-9a-f]+', m[2]))
+    w, a, c = patched(struct.unpack(f'<{len(b) // 4}I', b))
+    b2 = struct.pack(f'<{len(w)}I', *w)
+    t = t[:m.start(2)] + ','.join(f'0x{x:02x}' for x in b2) + t[m.end(2):]
+    t, sized = re.subn(rf'(_size = ){len(b)};', rf'\g<1>{len(b2)};', t)
+    if sized != 1: sys.exit(f'{name}: not as expected')
+    open(name, 'w').write(t)
+    done = [done[0] + bool(c), done[1] + a, done[2] + c]
+if not done[1] or not done[2]: sys.exit("Arm's shaders have changed")
+print(f'ASR: {done[0]} shaders, {done[2]} outputs kept in bounds, {done[1]} constants')
+PATCH
+    touch "$out/asr/done"
+  fi
+  f=(-DFFXM_FSR -include cstddef -include cwchar -isystem "$out/asr")
   for i in include include/host include/gpu . src src/components src/components/fsr2 src/backends/vk src/backends/shared src/backends/shared/blob_accessors src/backends/shared/blob_accessors/prebuilt_shaders; do f+=(-isystem "$asr/$i"); done
   for s in $src/upscale_asr.cpp "$asr"/src/{backends/vk/ffxm_vk,backends/vk/ffxm_hash,backends/shared/ffxm_shader_blobs,backends/shared/blob_accessors/ffxm_fsr2_shaderblobs,components/fsr2/ffxm_fsr2,shared/ffxm_object_management,shared/ffxm_assert}.cpp; do one "$s" "${f[@]}"; done
   defines+=(-DBG3_ASR)

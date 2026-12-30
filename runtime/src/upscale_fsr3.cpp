@@ -56,7 +56,7 @@ static Own *make(const Bg3Frame *f) {
     Own *o = (Own *)calloc(1, sizeof *o);
     if (!o) return nullptr;
     o->to[0] = f->to_wide, o->to[1] = f->to_high;
-    o->most[0] = (f->to_wide * 5 + 5) / 6, o->most[1] = (f->to_high * 5 + 5) / 6; // the largest size there is, 1067x600 for 1280x720
+    o->most[0] = f->to_wide < 1280 ? f->to_wide : 1280, o->most[1] = f->to_high < 720 ? f->to_high : 720; // the largest size that render_size.c has
     if (o->most[0] < f->wide) o->most[0] = f->wide;
     if (o->most[1] < f->high) o->most[1] = f->high;
     FfxFsr3UpscalerContextDescription d = {};

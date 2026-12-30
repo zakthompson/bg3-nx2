@@ -58,7 +58,7 @@ int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGe
         static const char *const name[4] = {"quality", "balanced", "performance", "ultra performance"};
         FfxmFsr2ContextDescription d = {};
         to[0] = f->to_wide, to[1] = f->to_high;
-        most[0] = (f->to_wide * 5 + 5) / 6, most[1] = (f->to_high * 5 + 5) / 6; // the largest size there is, 1067x600 for 1280x720
+        most[0] = f->to_wide < 1280 ? f->to_wide : 1280, most[1] = f->to_high < 720 ? f->to_high : 720; // the largest size that render_size.c has
         if (most[0] < f->wide) most[0] = f->wide;
         if (most[1] < f->high) most[1] = f->high;
         d.qualityMode = (FfxmFsr2ShaderQualityMode)quality, what = name[quality - 1];
