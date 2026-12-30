@@ -1044,6 +1044,16 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Logs 549 and 550, the usual walk docked with the docked clocks, 480p to 600p:** 1 late picture of 4,039 with the processor at 998 MHz, 0 of 4,040 at 1523 (`BG3_DOCKED_MHZ=1523`). Degrees at the end (board, chip, skin): 46.1, 53.6, 44.4 and 46.9, 54.3, 45.2,
   still rising in both, and the second began warmer. A long run has to show where it ends (`W/k/soak.sh`). The rate is set and taken back as planned.
 - **Log 551, the walk at handheld clocks with FSR 1 (`BG3_UPSCALER=1`):** 40 late pictures (FSR 2: 29, log 548), the chip's time 18.5 instead of 22 ms on average over 14 frames each. So a cheaper upscaler doesn't make Act 3 steadier at 480p; it could make room for more pixels.
+- **More pixels at the same rate, handheld clocks, the usual walk in Act 3 (logs 553, 554):**
+
+  | Log | Upscaler, sizes | Late | Drawn at |
+  |---|---|---|---|
+  | 548 | FSR 2, 480p | 29 of 4,029 | 480p |
+  | 553 | FSR 2, 480p to 600p by the load (`0,4:28`) | 37 of 4,025 | 480p throughout: the rule never expected 600p to fit |
+  | 551 | FSR 1, 480p | 40 of 4,023 | 480p |
+  | 554 | FSR 1, 480p to 554p by the load | 40 of 4,023 | 554p for 74 of about 140 s |
+
+  A change of size costs one or two pictures of 45 to 80 ms (five changes in play in 554). The step to 600p is calculated at 25 % more time of the chip, to 540p at 12 %; so 540p was added in the place of 240p (mode 3, `render_size.c`), to be measured with FSR 2 (`0,3:28`).
 - **Many loads in one session, on the Mac (Act 3, `W/k/again_mac.sh`):** with every load the game's allocator reserved about three more ranges of addresses, and every eighth doubles their size: 18.7 of the 32 GB there are after five loads, with about 5 GB of memory in
   use throughout. Ranges from 1 GiB are refused now (`pieces_too_large`), and it asks for what it needs: 8.4 GB of addresses from the third load to the eighth, all nine loads fine. The program's memory went from 8.7 to about 10 GB over eight loads; how much of that is the
   Mac's graphics driver isn't known. On the console: log 552 without the fix.

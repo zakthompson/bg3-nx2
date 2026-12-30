@@ -6,6 +6,8 @@
 // With FSR 1 the byte is another one, FSR1Mode, with sizes of its own: 0: 985x554  1: 853x480  2: 752x423  3: 640x360. The modes below are
 // always FSR 2's; FSR 1 gets the nearest it has.
 //
+// Mode 3 would be 426x240, which nobody wants. Its place in the game's table of factors gets one of ours, so that 3 is 960x540.
+//
 //   BG3_RENDER_SIZE=<mode>[,<mode>…]:<ms>        the size follows the graphics chip's time per frame, so that it stays under so many ms;
 //                                                smallest size first, for example 2,1,0:29
 //                                                After a / the same for docked, for example 2,1,0:28/0,4:30
@@ -20,11 +22,11 @@
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
 enum { HEADER = 64 };
-static const uint64_t WINDOWS = 0x1436682f0, RESIZE = 0x143ed63b0, SETTINGS = 0x147d6b180;
+static const uint64_t WINDOWS = 0x1436682f0, RESIZE = 0x143ed63b0, SETTINGS = 0x147d6b180, FACTORS = 0x141e959f8; // FACTORS: by how much each of FSR 2's modes is smaller than the output, five floats; only 1475e7060 reads them
 enum { VIEWS = 0x18, HOW_MANY = 0x24 };                       // of what WINDOWS gets
 enum { DRAWN = 0x18, OUTPUT = 0x20, KIND = 0x38 };            // of a view: two sizes; kind 2 has no size of its own to draw at
 enum { UPSCALER = 0x77, FSR1_MODE = 0x78, FSR2_MODE = 0x79 }; // of the settings; upscaler 1: FSR 1, 2: FSR 2
-static const uint8_t fsr1_mode[BG3_SIZES] = {1, 2, 3, 3, 0};   // for each of FSR 2's
+static const uint8_t fsr1_mode[BG3_SIZES] = {1, 2, 3, 0, 0};   // for each of FSR 2's
 static const uint32_t windows_code[4] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14 */, 0xa9bf3083 /* stp x3, x12 */};
 static const uint32_t resize_code[3] = {0xa9bf7bfd, 0xa9bf3c8e /* stp x14, x15, [x4, #-16]! */, 0xa9bf348c /* stp x12, x13 */};
 uint64_t bg3_render_go_on, bg3_render_resize; // where WINDOWS goes on, and RESIZE
@@ -38,7 +40,7 @@ extern char bg3_render_size_hook[];
 static uint8_t *ptr(const uint8_t *p, uint32_t at) { uint64_t v; memcpy(&v, p + at, 8); return (uint8_t *)(uintptr_t)v; }
 static uint32_t at32(const uint8_t *p, uint32_t at) { uint32_t v; memcpy(&v, p + at, 4); return v; }
 
-static const uint32_t pixels[BG3_SIZES] = {853 * 480, 752 * 423, 640 * 360, 426 * 240, 1067 * 600}; // of the output's 1280x720, by mode
+static const uint32_t pixels[BG3_SIZES] = {853 * 480, 752 * 423, 640 * 360, 960 * 540, 1067 * 600}; // of the output's 1280x720, by mode
 enum { CALM = 90, LONGEST = 1440, SOON = 180, OVER = 6 };
 static int read_one(const char *s, RenderSize *r) {
     char *end = (char *)(uintptr_t)s;
@@ -108,8 +110,16 @@ static void note(uint64_t now) {
     memmove(was, was + 1, sizeof was - sizeof *was), was[5] = us;
 }
 typedef struct { uint8_t *view; uint64_t width, height; } Resize; // of the output
+static void own_factor(void) { // before any frame is drawn with it
+    static int done;
+    if (done++) return;
+    float *f = (float *)(uintptr_t)(g_moved + FACTORS);
+    if (f[0] == 1.5f && f[1] == 1.7f && f[2] == 2.0f && f[3] == 3.0f) f[3] = 1.3333f; // the game rounds down: 960.02, 540.01
+    else fprintf(stderr, "[render] the factors aren't what was expected; mode 3 stays 426x240\n");
+}
 __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) { // 1: RESIZE is to be called with *out
     const uint64_t now = os_monotonic_ns();
+    own_factor();
     note(now);
     uint8_t *settings = ptr((const uint8_t *)(uintptr_t)(g_moved + SETTINGS), 0), *views = ptr(windows, VIEWS);
     if (!settings || (settings[UPSCALER] != 1 && settings[UPSCALER] != 2) || !views || !at32(windows, HOW_MANY)) return 0;
