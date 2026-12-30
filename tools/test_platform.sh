@@ -5,8 +5,18 @@ cd "$(dirname "$0")/.."
 . tools/env.sh
 out="$BG3NX_FAST/build/tests"
 mkdir -p "$out"
+# What every test is linked with, compiled once
+rm -rf "$out/shared"
+mkdir -p "$out/shared"
+shared=() tests=()
+for f in platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,small_textures,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch,watch_off}.c; do
+  o="$out/shared/$(basename "$f" .c).o"
+  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" -c "$f" -o "$o" &
+  tests+=($!) shared+=("$o")
+done
+for t in "${tests[@]}"; do wait "$t"; done
 run() {
-  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" platform/os/{sync,pieces,fds,linux_misc,stdio,pages,blocks,place,archive_cache,small_textures,events,first_settings,starts}.c platform/mac/{os_mac,files_mac,touch,watch_off}.c -lz -o "$out/$1"
+  clang -std=gnu11 -O2 -g -Wall -Wextra -Itests/console_stand_ins -isystem "$BG3_MOLTENVK_DIR/include" "tests/$1.c" "${shared[@]}" -lz -o "$out/$1"
   result=$("$out/$1" | tail -1) || { echo "$1: failed: $result"; return 1; }
   echo "$1: $result"
 }
