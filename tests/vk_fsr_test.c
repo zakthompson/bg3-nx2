@@ -2,6 +2,7 @@
 #include "../runtime/src/vk_fsr.c"
 #include <assert.h>
 static int g_off_now, g_made;
+int bg3_upscale_wanted(void) { return 0; }
 int bg3_ab_off(const char *name) { return !strcmp(name, "fsr") && g_off_now; }
 static VkResult shader(VkDevice d, const VkShaderModuleCreateInfo *in, const VkAllocationCallbacks *a, VkShaderModule *out) { (void)d, (void)in, (void)a; return *out = (VkShaderModule)(uintptr_t)(100 + g_made++), VK_SUCCESS; }
 static VkResult pipeline(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *in, const VkAllocationCallbacks *a, VkPipeline *out) {
