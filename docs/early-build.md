@@ -26,7 +26,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | README: how to report a problem, what is known not to work | written |
 | The programs name no folder of the computer they were built on | `tools/package.sh` checks it |
 | Loading again and again in one session | nine loads of Act 3 are fine on the console, memory stays level (log 552); the addresses that ran low are fixed |
-| Loading a save while playing takes about 100 s in Act 3 | the server's thread is the limit; being looked at |
+| Loading a save while playing takes about 100 s in Act 3 | looked at: one thread does it, in many small parts, about 30 s of it the story engine reading its state. Stays so for now, to be told to players |
 
 ## Known, and to be told to players
 

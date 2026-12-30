@@ -1049,5 +1049,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   Mac's graphics driver isn't known. On the console: log 552 without the fix.
 - **Log 552, the same on the console, still without that fix (prog-552, docked, 998 MHz):** nine loads, 0 errors, regular end. Memory stays level: 7.5 to 7.8 GB taken from the second load to the ninth, 0.87 to 1.25 GB of room for the game's pieces; 18.5 of 32 GB of addresses
   at the end. **A reload takes about 100 s,** and for most of that the server's thread is busy all the time (31 of 33 ms per frame, the loading screen at 30 fps, the bar at 100 %) while the others have little to do; the processor is at 1523 MHz then. Shorter only with less work
-  on that thread: being profiled on the Mac (`W/k/prof_load.sh`).
+  on that thread.
+- **What a reload does (Mac, profile in steps of 5 s, `W/k/prof_phase.sh`):** the stretch in which only the server's thread works, about 5 s on the Mac and about 30 s on the console, goes at least half to Osiris, the story engine (libOsiris, `15007...` to `1500b...`), which seems to read its whole
+  state back in: strings and GUIDs into its tables, facts into its databases. The largest function takes 7.3 %, a dozen take 2 to 7 % each. Over the whole reload nothing of the server's takes more than 6 % by itself. So no quick gain; put aside until after the early build.
 
