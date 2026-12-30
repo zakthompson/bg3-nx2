@@ -1021,4 +1021,8 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   maps were quite empty, a real cache would save a part of this. Not built.
 - **Logs 535 to 540: two ideas for the graphics driver that gain nothing** (one Act 3 walk with each, one without). The main picture's depth with the driver's table of hidden blocks from
   the first pass on: chip 26.1 against 26.5 ms per frame. The 480p images compressed: 26.5 against 26.4. Both taken out again.
+- **People hidden beyond 20 m pass the two story scenes** (Mac with the console's settings; Switch: logs 541 and 542): Lae'zel's scene has the same 15.5 figures moved, 12.5 at rest and 10
+  playing as with 30 m (490), 0.27 against 0.13% late; at the helm the scene and ten turns of the battle run, 0.61 and 0.43% late. In the launcher as "Distant characters: Hidden sooner";
+  whether it is good enough to look at is for Zak to say, walking around. (That the slow seven seconds are the same in every run was known already, see log 408 above and
+  `ideas.md`, "Act 3's slow places".)
 
