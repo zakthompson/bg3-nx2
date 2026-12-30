@@ -44,6 +44,12 @@ int main(void) {
     // A press lets it tick as often as the game wants, for a while.
     bg3_server_asked(), bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 33333);
     os_sleep_ns(30000000), bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
+    // After a loading screen for longer, and a press in between doesn't shorten that.
+    const uint64_t begins = os_monotonic_ns();
+    bg3_server_begins(), assert(g_hurry_until >= begins + 60000000);
+    const uint64_t until = g_hurry_until;
+    bg3_server_asked(), assert(g_hurry_until == until || os_monotonic_ns() > until - 20000000); // unless the test itself was held up for so long
+    os_sleep_ns(100000000), bg3_server_frame(), memcpy(&shortest, object + 0xb0, 8), assert(shortest == 66666);
     // Each game that is loaded has a server of its own. The longest that is allowed, and one beyond it.
     static uint8_t others[2][0x128];
     static const char *const us[2] = {"150000", "150001"};

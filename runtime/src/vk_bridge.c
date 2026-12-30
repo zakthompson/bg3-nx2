@@ -44,6 +44,8 @@
 #include "vk_trace.h"
 #include "vk_index.h"
 #include "vk_one_queue.h"
+#include "shaders_once.h"
+#include "load_state.h"
 #include "vk_ab.h"
 #include "vk_queue.h"
 #include "vk_far_shadow.h"
@@ -370,7 +372,7 @@ DEF_VK_DIR6(vkCmdDrawIndexed)
 DEF_VK_DIR6(vkCmdPushConstants)
 /* BG3_TILE_LOG=1: how many pieces of textures arrive in each frame, to see how long the streamed ones take after a change of scene.
  * A line for every 30 frames in which some did: "pieces/thousands of texels" each. 2: also who sends the hundredth piece of a frame, four times, if it is a
- * streamed one (144x144); 200 and more at once are the first filling while loading. 3: also every whole texture from a million texels on. */
+ * streamed one (144x144); 200 and more at once are the first filling while loading. 3: also every whole texture from a million texels on; 4: every other one, too. */
 static uint32_t g_tiles, g_tile_texels;
 void bg3_print_stack(const Bg3ThreadState *ts, uint64_t sp); /* threads.c */
 static int tile_log_on(void) {
@@ -399,7 +401,7 @@ static int32_t vk_dir_vkCmdCopyBufferToImage(SeCpu *c) {
     if (tile_log_on()) {
         const uint32_t n = (uint32_t)SYSV_ARG4(c), was = __atomic_fetch_add(&g_tiles, n, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_tile_texels, (uint32_t)texels, __ATOMIC_RELAXED);
-        if (tile_log_on() == 3 && texels >= 1000000)
+        if (tile_log_on() == 3 ? texels >= 1000000 : tile_log_on() == 4 && r->imageExtent.width != 144)
             fprintf(stderr, "[texture] %.2f s: %ux%u, level %u, %u at once, %.1f million texels, image %llx\n", (double)os_monotonic_ns() / 1e9, r->imageExtent.width, r->imageExtent.height,
                     r->imageSubresource.mipLevel, n, (double)texels / 1e6, (unsigned long long)SYSV_ARG2(c));
         static int said;
@@ -4598,6 +4600,11 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) bg3_upscale_device(g_vk_instance, g_vk_gipa, pd, *out_dev, g_vk_gdpa);
     if (r == VK_SUCCESS && g_prof_counts) bg3_effects_device(g_vk_gdpa, *out_dev, (float)g_prof_ts_period);
     if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev), bg3_unseen_device(g_vk_gdpa, *out_dev);
+    PFN_vkGetPhysicalDeviceProperties which = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
+    if (r == VK_SUCCESS && which) {
+        VkPhysicalDeviceProperties props;
+        which(pd, &props), bg3_shaders_driver(props.pipelineCacheUUID);
+    }
     if (r == VK_SUCCESS && bg3_unseen_wanted()) bg3_box_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, *out_dev);
     if (r == VK_SUCCESS && bg3_chip_wanted()) {
         PFN_vkGetPhysicalDeviceProperties about = (PFN_vkGetPhysicalDeviceProperties)g_vk_gipa(g_vk_instance, "vkGetPhysicalDeviceProperties");
@@ -5369,7 +5376,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     uint64_t t_end = t_post;
     static uint64_t t_end_before = 0;
     pace_log(frames + 1, t_end_before ? t_post - t_end_before : 0);
-    const int cap_now = pace_period_ns ? bg3_conversation_rate((int)((1000000000ULL + pace_period_ns / 2) / pace_period_ns)) : 0;
+    const int cap_now = pace_period_ns ? bg3_load_rate(bg3_conversation_rate((int)((1000000000ULL + pace_period_ns / 2) / pace_period_ns))) : 0;
     const uint64_t period_now = cap_now ? 1000000000ULL / (uint64_t)cap_now : 0;
     if (cap_now > 0 && !bg3_buffer_holds(cap_now)) {
         if (next_pace_ns == 0 || t_post >= next_pace_ns) {
@@ -5393,6 +5400,13 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     t_end_before = t_end;
     bg3_frames_presented = ++frames;
     tile_log();
+    {
+        extern uint64_t g_bg3_moved;
+        extern volatile uint64_t bg3_played_from; // pad.c
+        uint8_t *const renderer = *(uint8_t **)(uintptr_t)(0x147d6b178 + g_bg3_moved);
+        bg3_load_state_frame(g_bg3_moved);
+        bg3_shaders_frame(renderer ? renderer + 0x468 : NULL, bg3_played_from != 0);
+    }
     if (__atomic_exchange_n(&g_world_drawn, 0, __ATOMIC_RELAXED)) bg3_world_frames++, bg3_lua_frame(), bg3_corners_frame(), bg3_game_set_frame(), bg3_server_frame(), bg3_people_frame(), bg3_physics_step_frame(), bg3_joints_frame(), bg3_cloth_steps_frame(), bg3_uploads_along_frame(), bg3_people_rate_frame(), bg3_shadow_parts_frame(), bg3_quick_boxes_frame(), bg3_quick_spheres_frame(), bg3_quick_ranges_frame(), bg3_sun_reach_frame(), bg3_ui_loop_frame(), bg3_system_rate_frame(), bg3_prefer_frame(), bg3_fetch_ahead_frame(), bg3_cloth_mesh_frame(), bg3_tree_rate_frame(), bg3_turns_frame(), bg3_overlap_frame(), bg3_systems_frame(), bg3_hold_first_frame();
     __atomic_fetch_add(&g_frame_idx, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_frame_shad_cs_idx, 0, __ATOMIC_RELAXED);

@@ -5,6 +5,8 @@
 //   BG3_SERVER_US=<µs>  the shortest time between two ticks. With BG3_AB=server:<seconds> in turns with the game's own.
 //   BG3_SERVER_HURRY=<ms> so long after a press of A, X or Y it ticks as often as the game wants. What the player asks for goes through the
 //                       server and back, for a conversation more than once, and each way waits for a tick.
+//                       Three times as long after a loading screen: the server stands still behind it, and what the story does first, such as the scene after
+//                       the crash, only begins with its ticks. Until then the player sees the level without it.
 //   BG3_SERVER_LOG=1    every 300 frames how many ticks there were, and how far apart, as seen once per frame. With BG3_AB apart for
 //                       both ways: does the server still get its share when others go first?
 //
@@ -54,14 +56,20 @@ int bg3_server_tick_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     return 1;
 }
 static uint64_t g_hurry_until;
-void bg3_server_asked(void) { // the player wants something
+static int64_t hurry_ns(void) {
     static int64_t hurry = -1;
     if (hurry < 0) {
         const char *e = getenv("BG3_SERVER_HURRY");
         hurry = e && atoi(e) > 0 ? atoi(e) * 1000000ll : 0;
     }
-    if (hurry) __atomic_store_n(&g_hurry_until, os_monotonic_ns() + (uint64_t)hurry, __ATOMIC_RELAXED);
+    return hurry;
 }
+static void hurry_for(int64_t ns) { // never shorter than what was promised before
+    const uint64_t until = os_monotonic_ns() + (uint64_t)ns;
+    if (ns && until > __atomic_load_n(&g_hurry_until, __ATOMIC_RELAXED)) __atomic_store_n(&g_hurry_until, until, __ATOMIC_RELAXED);
+}
+void bg3_server_asked(void) { hurry_for(hurry_ns()); } // the player wants something
+void bg3_server_begins(void) { hurry_for(3 * hurry_ns()); } // a level is there
 typedef struct { uint32_t n, late; double sum, most; } Gaps; // ms; late: over 200, where the game's time runs slower
 static Gaps g_gaps[2]; // with BG3_AB: off, on. The second one without
 static void note_gap(uint32_t count, uint64_t now) {

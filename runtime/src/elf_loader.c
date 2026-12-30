@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #else
 #include "../../platform/os/linux_api.h"
+#include "../../platform/os/missing.h"
 #include "../../platform/os/os.h"
 #endif
 
@@ -633,6 +634,7 @@ extern char **environ;
 
 int bg3_elf_run_main(const char *game_dir, const char *user_dir, int argc, char **argv) {
     snprintf(g_bg3_game_dir, sizeof(g_bg3_game_dir), "%s", game_dir);
+    missing_root(game_dir);
     snprintf(g_bg3_user_dir, sizeof(g_bg3_user_dir), "%s", user_dir);
 
     /* Ensure user_dir exists and set XDG_DATA_HOME / HOME for BG3 profile & shader caches. */

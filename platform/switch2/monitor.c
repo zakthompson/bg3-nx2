@@ -16,6 +16,7 @@
 
 extern volatile uint64_t bg3_frames_presented, bg3_world_frames, bg3_played_from;
 void bg3_list_threads(void);
+int bg3_loading(void); // load_state.c
 uint64_t bg3_graphics_memory(void);
 void switch2_heap_report(char *out, size_t room);
 
@@ -30,23 +31,49 @@ static u32 hertz(PcvModuleId what) {
     return hz;
 }
 static u32 mhz(PcvModuleId what) { return hertz(what) / 1000000; }
-// The system's mode for loading screens: a faster CPU, but a graphics chip at 306 instead of 561 MHz. So it ends as soon as the
-// world is drawn, and begins again when that has been gone for 2 s while much is read. BG3_FAST_LOAD=0 leaves it out.
+// The system's mode for loading screens: a faster CPU, but a graphics chip at 306 instead of 561 MHz. It lasts as long as the player waits for a loading
+// screen, and for the first 5 s of the world after it. Drawing alone is no sign of that: the game draws the title's world and the level for up to 20 s
+// behind the loading screen (log 578: the mode was over 17 s too early). It also begins when no world has been drawn for 2 s while much is read.
+// BG3_FAST_LOAD=0 leaves it out. BG3_LOAD_CLOCKS=1: memory and graphics chip faster as well, see clock_load().
 static int g_fast_load, g_may_fast_load;
+static Result set_clock(PcvModuleId what, u32 hz);
+static int is_docked(void) { return appletGetOperationMode() == AppletOperationMode_Console; }
+static int load_clocks_wanted(void) {
+    const char *e = getenv("BG3_LOAD_CLOCKS");
+    return e && *e == '1';
+}
+static void load_clocks(int on) { // 1: the mode begins, -1: is it still so, 0: over
+    static const PcvModuleId module[] = {0, PcvModuleId_GPU, PcvModuleId_EMC};
+    static unsigned said, times;
+    if (!load_clocks_wanted()) return;
+    if (on > 0) times = 0;
+    if (on < 0 && times > CLOCK_TAKEN_BACK * 2) return; // the system insists on its own, for heat perhaps
+    const int docked = is_docked();
+    for (int i = 1; i < 3; i++) {
+        const u32 is = hertz(module[i]), to = on ? clock_load(i, docked, is) : clock_load_end(i, docked, is);
+        if (!to) continue;
+        const Result rc = set_clock(module[i], to);
+        times++;
+        if (said++ < 40) fprintf(stderr, "[clock] while loading, %s: %s %u to %u MHz: 0x%x\n", on ? "faster" : "back", i == 1 ? "graphics" : "memory", is / 1000000, to / 1000000, rc);
+    }
+}
 static void fast_load(int on) {
     Result rc = appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
     fprintf(stderr, "[monitor] fast loading %s at frame %llu: 0x%x\n", on ? "on" : "off", (unsigned long long)bg3_frames_presented, rc);
+    load_clocks(on);
     g_fast_load = on;
 }
 static void fast_load_check(void) { // every 100 ms
     static uint64_t world, read;
-    static int with, without;
+    static int with, without, calls;
     const uint64_t now = bg3_world_frames;
-    if (now != world) with++, without = 0, read = archive_bytes_read();
+    const int loading = bg3_loading();
+    if (now != world && !loading) with++, without = 0, read = archive_bytes_read();
     else with = 0, without++;
     world = now;
-    if (g_fast_load && with >= 3) fast_load(0);
-    else if (!g_fast_load && g_may_fast_load && without >= 20 && archive_bytes_read() - read > 16 << 20) fast_load(1);
+    if (g_fast_load && with >= (load_clocks_wanted() ? 50 : 3)) fast_load(0); // much is still loaded behind the first pictures; with the usual graphics rate it can go on for a while
+    else if (!g_fast_load && g_may_fast_load && (loading || (without >= 20 && archive_bytes_read() - read > 16 << 20))) fast_load(1);
+    else if (g_fast_load && ++calls % 10 == 0) load_clocks(-1);
 }
 // BG3_CPU_TEST=<seconds>, 300 at most: the processor at the rate of that mode, but the graphics chip as it is, to measure what
 // it would bring. Uses more power than the system plans for, so it is no way to play: see clock_plan.h for its limits.
@@ -168,7 +195,6 @@ static void hand_check(void) { // every 100 ms
 }
 // BG3_CPU_MHZ in handheld mode and BG3_DOCKED_MHZ docked, see clock_plan.h. Not together with the clocks for measuring.
 static ClockChoice g_choice;
-static int is_docked(void) { return appletGetOperationMode() == AppletOperationMode_Console; }
 static void choice_check(void) { // every 100 ms
     static unsigned calls, said;
     static int ready, docked = -1;
@@ -223,9 +249,11 @@ static void heat(char *out, size_t room) {
     if (has[2] && (has[2] = R_SUCCEEDED(tcGetSkinTemperatureMilliC(&milli)))) snprintf(out + n, room - n, " skin %.1f", milli / 1000.0);
 }
 extern int bg3_render_docked; // render_size.c
+void switch2_screen_check(void); // vulkan_switch2.c
 static void docked_check(void) {
     static unsigned calls;
     if (calls++ % 10) return;
+    if (bg3_frames_presented) switch2_screen_check();
     const int docked = appletGetOperationMode() == AppletOperationMode_Console && !g_hand.set;
     if (__atomic_exchange_n(&bg3_render_docked, docked, __ATOMIC_RELAXED) != docked) fprintf(stderr, "[render] sizes for %s\n", docked ? "docked" : "handheld mode");
 }

@@ -1,4 +1,5 @@
 // The parts of linux_api.h that need nothing special from the machine.
+#include "missing.h"
 #include "linux_api.h"
 #include "os.h"
 #include "waits.h"
@@ -85,7 +86,11 @@ int lx_stat(const char *path, struct lx_stat *out) {
 #else
     if (plat_not_on_console(path)) return -1;
 #endif
-    if (stat(path, &st)) return -1;
+    if (missing_has(path)) return errno = ENOENT, -1;
+    if (stat(path, &st)) {
+        if (errno == ENOENT) missing_note(path);
+        return -1;
+    }
     memset(out, 0, sizeof *out);
     out->dev = (uint64_t)st.st_dev;
     out->ino = (uint64_t)st.st_ino;

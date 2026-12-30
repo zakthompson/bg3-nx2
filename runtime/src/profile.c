@@ -5,6 +5,8 @@
 // chip; and long ones in which it didn't, so that the processor was too slow. Places are 16 bytes each, as offsets: g for the
 // game's translated code, h for the program itself, and x for the rest, which is not told apart.
 //
+// It begins when somebody plays; with BG3_PROFILE_START=1 at the first picture, to see how the game starts.
+//
 // BG3_PROFILE_STACKS=1 also writes stacks.bin: for each place in the game, what on its stack looks like a return address into
 // the game. tools/profile.py checks whether a call comes before it. Old addresses that nothing has overwritten are among them.
 // With BG3_PROFILE_LONG=<ms>:<function>,... (systems.c, needs BG3_SYSTEMS=1) only those stay that are from a frame in which one of
@@ -185,7 +187,7 @@ static void sampler(void *every) {
 void bg3_profile_frame(double ms, double submit_ms) {
     extern volatile uint64_t bg3_played_from; // pad.c: before that it would only see how the game loads
     static int state; // 0: not yet, 1: on, -1: off
-    if (state < 0 || (!state && !bg3_played_from)) return;
+    if (state < 0 || (!state && !bg3_played_from && !getenv("BG3_PROFILE_START"))) return;
     if (!state) {
         const char *e = getenv("BG3_PROFILE");
         const int us = e ? atoi(e) : 0;

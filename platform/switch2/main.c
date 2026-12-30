@@ -151,14 +151,17 @@ static void finish_saves(void) { save_sender_finish(40); } // a save of 15 MB ta
 static void player_defaults(void) {
     static const char *const own[][2] = {
         {"BG3_FPS_CAP", "30"}, {"BG3_BUFFER", "1"}, // held at 30, with one finished picture in reserve
+        {"BG3_SHADERS_ONCE", "1"},                   // the game builds all its shaders once, not at every start
         {"BG3_SCENE_FPS", "24"},                     // conversations, whose close-ups are too much for 30
         {"BG3_SERVER_HURRY", "3000"},                // what the player asks for isn't kept waiting by the rare ticks below
         {"BG3_PIECES", "1"},
-        {"BG3_SETTINGS", "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0"}, // Act 3 doesn't fit into the memory with larger ones
+        {"BG3_SETTINGS", "TextureDetail=3 TerrainTextureDetail=3 DynamicCrowds=0 FSR2Mode=0"}, // Act 3 doesn't fit into the memory with larger textures; mode 0 is 480p until render_size.c chooses
         {"BG3_TILE_CACHE_MB", "128"},
         {"BG3_CLOTH_RATE", "6:2,15:4,25:10"}, {"BG3_PEOPLE_DISTANCE", "30"},
         {"BG3_SUN_REACH", "40"}, {"BG3_SERVER_US", "150000"},
         {"BG3_DOCKED_MHZ", "1523"}, // the highest the console has for games; 40 minutes in Act 3 settle at 57 degrees in the chip (log 555)
+        {"BG3_RENDER_SIZE", "480,540,600,660,720:28/480,540,600,660,720:27"}, // as large as the graphics chip has time for, never below 480p (Zak, 2026-12-30)
+        {"BG3_BUTTONS", "xbox"}, // as the game's prompts show them (the same day)
         {"BG3_CLOUD", ROOT "/steam.txt"}, // saves go to the Steam cloud, if somebody has signed in
         {"BG3_SHOT_EVERY", "0"}, {"BG3_SHOW_FPS", "0"}, // no pictures for the log, no frame counter
     };
@@ -277,6 +280,11 @@ int main(int argc, char **argv) {
     setenv("BG3_UNSEEN", "3000", 0);
     // And what is hidden from the sun isn't drawn into its shadow maps: 0.5 ms standing, 0.2 +- 0.3 walking on the Nautiloid (log 189).
     setenv("BG3_UNSEEN_SUN", "1", 0);
+    setenv("BG3_SKIP_LOGOS", "1", 0); // 7 s before the title
+    setenv("BG3_QUICK_CELLS", "1", 0); // 1.7 s of loading Act 3 (log 582)
+    setenv("BG3_QUICK_WORDS", "1", 0); // most of 5.7 s when the game loads its module (log 580)
+    setenv("BG3_LOAD_FPS", "60", 0); // the wait at the end of a loading screen is counted in pictures: load_state.c
+    setenv("BG3_LOAD_CLOCKS", "1", 0); // while loading the memory as fast as in the dock, and the graphics chip not slower than usual
     setenv("BG3_LOCK_TRY_US", "10", 0); // our mutexes are tried for before a thread sleeps: 0.42 +- 0.26 ms, 4 to 5% less per draw (logs 488, 489)
     setenv("BG3_BIND_STAGES", "1", 0); // sets are bound for vertices and pixels only: 2.5% less per draw (log 485)
     setenv("BG3_QUICK_FSR", "1", 0); // FSR 2's largest step with fewer reads: 0.2 ms standing, 0.35 +- 0.4 walking (log 194)
@@ -378,4 +386,8 @@ void rust_eh_personality(void) {}
 
 // ---- What the runtime expects from its platform
 void *bg3_android_get_window(void) { return NULL; }
-void bg3_android_get_surface_size(int *w, int *h) { *w = 1280, *h = 720; }
+void bg3_android_get_surface_size(int *w, int *h) { // plat_vk_create_surface sets it for both modes; appletMainLoop changes it with the mode
+    u32 a = 0, b = 0;
+    if (R_FAILED(nwindowGetDimensions(nwindowGetDefault(), &a, &b)) || !a || !b || a > 1920) a = 1280, b = 720;
+    *w = (int)a, *h = (int)b;
+}

@@ -39,6 +39,9 @@ static const struct {
     // all of their pieces from level 1 on, seen or not: whole bodies under clothes. And only until the
     // scene begins: what hasn't come by then comes when the picture asks for it, 2 s later (log 455). A level coarser is a quarter of the pieces; the finer ones come when they are seen.
     {"BG3_TILES_AHEAD", 0x142eb4cd0, 0x59c, 0x39405002 /* ldrb w2, [x0, #20] */, 0x52800002 /* mov w2, #n */, 1, 4, 1},
+    // Whether the logos before the title are left out. The state in which the client begins to load shows them, 7 s, during which nothing is loaded
+    // (load_state.c); not if the game runs without a screen, though, and this is where it looks at that.
+    {"BG3_SKIP_LOGOS", 0x143816fe0, 0x70, 0x39410016 /* ldrb w22, [x0, #64] */, 0x52800016 /* mov w22, #n */, 0, 1, 1},
     // How hard libwebp tries to make that picture small: its "method", 0 to 6. The game says 2.
     {"BG3_SAVE_METHOD", 0x14321da80, 0xb8, 0x52800056 /* mov w22, #2 */, 0x52800016 /* mov w22, #n */, 0, 6, 1},
 };

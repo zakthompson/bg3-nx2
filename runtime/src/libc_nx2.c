@@ -2,6 +2,7 @@
 // system information and descriptors. Everything else is in libc_shim.c.
 #include "bg3_cpu.h"
 #include "../../platform/os/linux_api.h"
+#include "../../platform/os/missing.h"
 #include "../../platform/os/os.h"
 #include "../../platform/os/waits.h"
 
@@ -78,7 +79,12 @@ static int32_t stat_path(SeCpu *c, const char *path, struct lx_stat *st) {
 }
 static int32_t s_xstat(SeCpu *c) { return stat_path(c, ARG(const char *, 1), ARG(struct lx_stat *, 2)); }
 static int32_t s_fxstat(SeCpu *c) { return ret(c, lx_fstat((int)SYSV_ARG1(c), ARG(struct lx_stat *, 2))); }
-static int32_t s_mkdir(SeCpu *c) { return ret(c, mkdir(ARG(const char *, 0), (mode_t)SYSV_ARG1(c))); }
+static int32_t s_mkdir(SeCpu *c) {
+    const int r = mkdir(ARG(const char *, 0), (mode_t)SYSV_ARG1(c)), e = errno;
+    if (!r) missing_made(ARG(const char *, 0));
+    errno = e;
+    return ret(c, r);
+}
 static int32_t s_rmdir(SeCpu *c) { return ret(c, rmdir(ARG(const char *, 0))); }
 void (*lx_save_deleted)(const char *path);
 static int32_t deleted(SeCpu *c, int r) {
@@ -96,6 +102,7 @@ static int32_t s_rename(SeCpu *c) {
     const int r = rename(ARG(const char *, 0), to);
     const int e = errno;
     if (!r && lx_save_written && strlen(to) > 4 && !strcmp(to + strlen(to) - 4, ".lsv")) lx_save_written();
+    if (!r) missing_made(to);
     errno = e;
     return ret(c, r);
 }

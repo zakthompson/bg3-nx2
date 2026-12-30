@@ -12,6 +12,8 @@
 #include "quick_spheres.h"
 #include "speakers.h"
 #include "quick_ranges.h"
+#include "quick_words.h"
+#include "quick_cells.h"
 #include "systems.h"
 #include "tree_rate.h"
 #include "even_time.h"
@@ -101,6 +103,8 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_quick_spheres_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_speakers_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_quick_ranges_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
+        bg3_quick_words_code(meta, h.fns, code.rw, h.code_size);
+        bg3_quick_cells_code(meta, h.fns, code.rw, h.code_size);
         bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_even_time_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_cloth_beside_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec, g_bg3_moved);

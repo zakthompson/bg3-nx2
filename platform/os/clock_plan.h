@@ -56,6 +56,17 @@ static inline uint32_t clock_choice(ClockChoice *c, uint32_t wanted, uint32_t is
     }
     return c->set = wanted;
 }
+// While the player waits for a loading screen (BG3_LOAD_CLOCKS=1): the memory as in the dock, the graphics chip at the usual rate of the mode it is in. The
+// system's own loading mode puts the chip at 306 MHz, and only a moment after it was asked for, so this is looked at again each second (log 581).
+// what: 1 the graphics chip, 2 the memory. The rate to set now; 0: none, so also if the system has a higher one.
+static inline uint32_t clock_load(int what, int docked, uint32_t is) {
+    const uint32_t to = what == 2 || docked ? docked_hz[what] : handheld_hz[what];
+    if (!is || clock_is(is, to)) return 0;
+    return is < to || (!docked && clock_is(is, docked_hz[what])) ? to : 0; // or just taken out of the dock
+}
+static inline uint32_t clock_load_end(int what, int docked, uint32_t is) { // the system sets its own again; what it leaves of ours is put back
+    return !docked && clock_is(is, docked_hz[what]) ? handheld_hz[what] : 0;
+}
 // What to go back to: the rate found before, unless that was one we had left behind
 static inline uint32_t clock_docked(int what, uint32_t found) { return clock_is(found, handheld_hz[what]) ? docked_hz[what] : found; }
 #endif
