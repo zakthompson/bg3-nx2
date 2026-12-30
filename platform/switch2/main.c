@@ -283,6 +283,7 @@ int main(int argc, char **argv) {
     setenv("BG3_SKIP_LOGOS", "1", 0); // 7 s before the title
     setenv("BG3_QUICK_CELLS", "1", 0); // 1.7 s of loading Act 3 (log 582)
     setenv("BG3_QUICK_WORDS", "1", 0); // most of 5.7 s when the game loads its module (log 580)
+    setenv("BG3_TITLE_WAIT", "1", 0); // the first picture of the title is as sharp as one 10 s later (log 586, with 3)
     setenv("BG3_LOAD_FPS", "60", 0); // the wait at the end of a loading screen is counted in pictures: load_state.c
     setenv("BG3_LOAD_CLOCKS", "1", 0); // while loading the memory as fast as in the dock, and the graphics chip not slower than usual
     setenv("BG3_LOCK_TRY_US", "10", 0); // our mutexes are tried for before a thread sleeps: 0.42 +- 0.26 ms, 4 to 5% less per draw (logs 488, 489)
