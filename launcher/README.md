@@ -100,7 +100,8 @@ What was found on the way:
 - **The console gives a program 12 sessions with the network service, not 24,** and a thread that waits for data holds one. With
   24 or 40 connections the download broke off.
 - Speed on the console (docked, Wi-Fi, 30 s each): 8.4 MB/s with 4 connections, 21.7 with 12. The Mac had up to 37 with 20.
-  Through the page with 10 connections: 8.7 GB of files in 6 minutes, about 1 h 45 min for all by its own estimate. The screen stays on; stopping takes less than 5 s.
+  Through the page with 10 connections: 8.7 GB of files in 6 minutes, about 1 h 45 min for all by its own estimate. **All 59 files (155.2 GB) took just under two hours in one go (2026-12-30) and are the same as the installed ones.** The screen stays on; stopping takes less than 5 s.
   `Models.pak`, 8.9 GB, was loaded to its end and is the same byte for byte as the installed one.
+- The console's library refuses `pthread_detach` (error 88), and `std::thread::detach` then throws, which ends the program. Threads are joined or kept instead.
 - A file must grow with its pieces. With its full size from the start, the Mac's disk (HFS+) took 21 s to close it.
 - Tests: `tests/steam_depot_test.c` and `tests/game_load_test.c` (made-up servers that fail, send rubbish and are cut off). To try it on a console that has the game: `BG3_PAGE_TRY=ON` or `BG3_LOAD_TRY=ON` with `tools/build_launcher_switch2.sh`; both use `bg3-nx2/load-try`. The page's build compares everything with the installed game when it is started once more after the download (`page_try.cpp`).

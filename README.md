@@ -28,7 +28,7 @@ translator and most of the runtime are that project's work.
 | Picture | Drawn at 480p to 720p, by the load, and enlarged by FSR 2 to 720p in handheld mode and 1080p on a television. Fixed sizes and other upscalers are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
 | Translating the game | On the console, at the first start: 27 seconds |
-| Downloading the game with the launcher | Being tried. The whole game hasn't been downloaded in one go yet |
+| Downloading the game with the launcher | Works: all 155 GB in just under two hours over Wi-Fi, every file the same as in an installed copy (one try) |
 
 ## What you need
 
