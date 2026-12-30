@@ -15,7 +15,7 @@
 
 enum { STEPS = 7, SLOTS = 16, SETS = 1024, MAP = 1 << 17 };
 static const struct { uint32_t words; uint64_t is; const char *name; } g_step[STEPS] = { // is: of all words, as in shader(); others are as long
-    {10711, 0x32dcd48e4d59c923, "luminance pyramid"}, {2520, 0x79ac693e5226d9ea, "reactive"}, {1992, 0xa2aaeeab3c539600, "depth before"}, {4003, 0xba00f630528b2127, "depth clip"},
+    {2520, 0x79ac693e5226d9ea, "reactive"}, {10711, 0x32dcd48e4d59c923, "luminance pyramid"}, {1992, 0xa2aaeeab3c539600, "depth before"}, {4003, 0xba00f630528b2127, "depth clip"},
     {1328, 0x7babad433f16e7f4, "lock"}, {8156, 0x56c08b93adbaf2b2, "accumulate"}, {5605, 0x0e3a02c854ff0b5e, "sharpen"}};
 extern volatile uint64_t bg3_world_frames, bg3_played_from;
 
@@ -295,8 +295,14 @@ static void depth_state(VkCommandBuffer cb, int read) {
 // One step, instead of the game's. Whether it is dealt with and the game's must not run
 static int instead(VkCommandBuffer cb) {
     Set s;
-    if (t.step == 1 || __atomic_load_n(&g_failed, __ATOMIC_RELAXED)) return 0;
-    if (t.step == 2) memset(&g_frame, 0, sizeof g_frame), g_frame.cb = __atomic_load_n(&g_off, __ATOMIC_RELAXED) ? NULL : cb;
+    static int gap; // frames of the game's own between: what is remembered of the ones before is too old
+    if (__atomic_load_n(&g_failed, __ATOMIC_RELAXED)) return 0;
+    if (t.step == 1) { // the masks, which the others need too, so the game's runs; and the first step of a frame
+        const int off = __atomic_load_n(&g_off, __ATOMIC_RELAXED);
+        memset(&g_frame, 0, sizeof g_frame), g_frame.cb = off ? NULL : cb;
+        gap |= off;
+        return 0;
+    }
     if (g_frame.cb != cb) return 0;
     if (t.step != 3 && t.step != 4 && t.step != 7) return 1;
     pthread_mutex_lock(&g_lock);
@@ -314,7 +320,7 @@ static int instead(VkCommandBuffer cb) {
         g_frame.wide = (uint32_t)c->size[0], g_frame.high = (uint32_t)c->size[1], g_frame.to_wide = (uint32_t)c->to[0], g_frame.to_high = (uint32_t)c->to[1];
         for (int i = 0; i < 2; i++) g_frame.jitter[i] = c->jitter[i], g_frame.motion_scale[i] = c->motion[i] * (float)c->size[i];
         g_frame.far = far, g_frame.near = c->depth[1] / (1 - c->depth[0]), g_frame.angle = 2 * atanf(c->depth[3]);
-        g_frame.ms = c->seconds * 1000, g_frame.exposure = c->exposure, g_frame.reset = c->frame == 0;
+        g_frame.ms = c->seconds * 1000, g_frame.exposure = c->exposure, g_frame.reset = c->frame == 0 || gap;
         g_frame.sharp = sharp && sharp[0] > 0 && sharp[0] <= 1 ? fmaxf(1 + log2f(sharp[0]) / 2, 0) : -1;
     }
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
@@ -335,7 +341,7 @@ static int instead(VkCommandBuffer cb) {
         fprintf(stderr, "[upscale] first frame, %u things kept, %ux%u to %ux%u, camera %.3f to %.0f, angle %.3f, motion %.3f %.3f, sharp %.2f\n", g_used, g_frame.wide, g_frame.high, g_frame.to_wide, g_frame.to_high, g_frame.near, g_frame.far, g_frame.angle, g_frame.motion_scale[0], g_frame.motion_scale[1], g_frame.sharp);
     pthread_mutex_unlock(&one);
     static int bad;
-    if (ran) bad = 0;
+    if (ran) bad = 0, gap = 0;
     else if (c && !(c->depth[0] < 0) && ++bad < 30) { // a frame behind the loading screen, before there is a camera
         if (bad == 1) fprintf(stderr, "[upscale] no camera yet: size %d %d, to %d %d, frame %d, depth %g %g %g %g\n", c->size[0], c->size[1], c->to[0], c->to[1], c->frame, c->depth[0], c->depth[1], c->depth[2], c->depth[3]);
     } else {
