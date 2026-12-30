@@ -58,6 +58,8 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
   Together with "Processor speed: Higher" (1190 MHz): 13 late pictures, 0.3% (one walk, log 545).
 - "Upscaling: FSR 1" (2026-12-29, handheld clocks, 480p, the same walk): 40 late pictures, with FSR 2 29 (logs 551, 548; one walk each, so no difference). The graphics chip has
   about 3.5 ms less to do per frame, but on this walk the processor is what is late. It can help where the graphics chip is the limit.
+- "Upscaling: FSR 3.1" (2026-12-29, the same walk, in turns of 3 s with FSR 2, 24 turns each): the graphics chip's time is the same within 0.2 ms, 26.7 and 26.6 ms (log 560). While they take turns FSR 2 does without our quicker shader for it, which
+  saves 0.2 to 0.35 ms; so FSR 3.1 costs up to about half a millisecond more than FSR 2 as it is played.
 - Docked, 480p to 600p by the load: 1 late picture of 4,039 with the system's clocks, none of 4,040 with the processor at 1523 MHz (logs 549, 550).
 - "Shade in corners: always" came later and wasn't measured on this walk. In the end battle it takes 1.3 to 1.6 ms of the graphics chip's time per frame (logs 431 to 433).
 - 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.

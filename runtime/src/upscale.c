@@ -4,7 +4,8 @@
 //
 //   BG3_UPSCALE=asr      Arm's Accuracy Super Resolution (upscale_asr.cpp), if it was built in
 //              =fsr3     the upscaler of AMD's FSR 3.1 (upscale_fsr3.cpp), the same
-//   BG3_UPSCALE_SEE=1    writes to the log what the steps get, for three of the pictures that are played: image, format, size and constants
+//   BG3_UPSCALE_SEE=1    writes to the log what the steps get, for three of the pictures that are played: image, format, size and constants;
+//                        and with turns (BG3_AB=upscale:<s>) when they change
 #include "upscale.h"
 #include "vk_ab.h"
 #include <math.h>
@@ -410,7 +411,10 @@ static VKAPI_ATTR void VKAPI_CALL barrier2(VkCommandBuffer cb, const VkDependenc
 static VKAPI_ATTR void VKAPI_CALL dispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) {
     static int see = -1;
     if (see < 0) see = getenv("BG3_UPSCALE_SEE") != NULL;
-    if (t.cb == cb && t.step == 1) __atomic_store_n(&g_off, bg3_ab_off("upscale"), __ATOMIC_RELAXED);
+    if (t.cb == cb && t.step == 1) {
+        const int off = bg3_ab_off("upscale"), was = __atomic_exchange_n(&g_off, off, __ATOMIC_RELAXED);
+        if (see && was != off) fprintf(stderr, "[upscale] from here: %s\n", off ? "the game's own" : "the other");
+    }
     if (see && t.cb == cb && t.step && bg3_played_from) {
         const uint64_t n = bg3_world_frames - bg3_played_from;
         if (n == 3 || n == 300 || n == 900) {
