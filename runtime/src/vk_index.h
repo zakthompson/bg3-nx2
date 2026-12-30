@@ -18,6 +18,7 @@ void bg3_vk_index_mapped(VkDeviceMemory m, void *start_of_memory); // NULL befor
 void *bg3_vk_index_start(VkDeviceMemory m); // of mapped memory; NULL: not known
 void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *info);
 uint64_t bg3_vk_index_about(VkPipeline p); // whether the order of the triangles doesn't matter with it, and where it finds positions
+int bg3_vk_index_sways(const IndexState *s); // whether the pipeline draws the plants that are spread over the ground: known for passes that need the last frame's place, too
 void bg3_vk_index_bind(IndexState *s, VkBuffer b, VkDeviceSize at, VkIndexType type);
 void bg3_vk_index_vertices(IndexState *s, uint32_t first, uint32_t count, const VkBuffer *b, const VkDeviceSize *at);
 // Before a draw; returns how many indices to draw.

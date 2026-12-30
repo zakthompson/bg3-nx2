@@ -615,6 +615,7 @@ typedef struct ProfCBInfo {
     uint8_t unseen; /* which of the passes of unseen.c this is */
     uint64_t unseen_map; /* and which of the sun's maps */
     uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
+    uint8_t motion; /* the pass that notes how far things moved since the last frame */
     uint8_t skip_gpipe;
     DepthState depth; /* depth_pass.c */
     uint8_t is_vt_cpipe;
@@ -3005,6 +3006,16 @@ static int32_t vk_prof_CreateRenderPass2(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
+/* BG3_STILL_PLANTS=1: grass and flowers aren't drawn a third time only to note how far the wind has moved them since the last frame. They count as standing still
+   then, like the ground; the camera's own movement is known anyway. At the sacred pool in the Druid Grove that pass had 2 million triangles, three quarters of
+   them grass, and took 5 to 6 ms of the console's 37 to 43 in handheld (log 621). Blades right in front of the camera get a little softer (with the pass they are sharper,
+   but in steps). To leave only those in the engine would have to know where a patch stands: its instances count from the patch's middle, and that
+   lies in a uniform buffer. BG3_AB=plants:<s>: in turns. */
+static int vk_still_plants(void) {
+    static int g = -1;
+    if (g < 0) { const char *e = getenv("BG3_STILL_PLANTS"); g = e && atoi(e) == 1; }
+    return g && !bg3_ab_off("plants");
+}
 /* Fire, smoke, magic, hair, glass. */
 static int is_see_through(uint32_t attachments, uint32_t first, uint32_t depth) {
     return attachments == 2 && first == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && is_main_depth(depth);
@@ -3339,7 +3350,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     *bi_use = bi;
     out_vrs->width = 1;
     out_vrs->height = 1;
-    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; cbi->effects.in = 0; }
+    if (cbi) { cbi->skip_draws = 0; cbi->in_zpre_rp = 0; cbi->depth.both = 0; cbi->depth.own = 2; cbi->index.shadow = 0; cbi->seen = 0; cbi->unseen = 0; cbi->motion = 0; cbi->effects.in = 0; }
     if (!bi || !has_rp) return;
 
     uint32_t w = bi->renderArea.extent.width;
@@ -3354,6 +3365,7 @@ static void vk_opt_apply_rp_policies(VkCommandBuffer cb, const VkRenderPassBegin
     if (att_cnt == 6 && w > h && is_main_depth(df)) __atomic_store_n(&g_world_drawn, 1, __ATOMIC_RELAXED);
     if (cbi && bg3_unseen_wanted() && w > h && w >= 640 && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD)
         cbi->unseen = att_cnt == 1 ? UNSEEN_DEPTH : att_cnt == 6 ? UNSEEN_PICTURE : att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT ? UNSEEN_MOVED : 0;
+    if (cbi) cbi->motion = att_cnt == 2 && f0 == VK_FORMAT_R16G16_SFLOAT && w > h && is_main_depth(df) && rpi->load_ops[rpi->depth_idx] == VK_ATTACHMENT_LOAD_OP_LOAD && vk_still_plants();
     /* The sun's two maps. Larger ones hold several lights, each with a camera of its own. */
     if (cbi && vk_unseen_sun() && att_cnt == 1 && w == h && w == 1024 && f0 == VK_FORMAT_D16_UNORM && !bg3_ab_off("behind"))
         cbi->unseen = UNSEEN_SUN, cbi->unseen_map = (uint64_t)(uintptr_t)bi->framebuffer;
@@ -3967,6 +3979,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     int own_depth = 0;
     if (__builtin_expect(cbi != NULL, 1)) {
         if (__builtin_expect(cbi->skip_draws, 0)) return;
+        if (__builtin_expect(cbi->motion, 0) && bg3_vk_index_sways(&cbi->index)) return;
         int without = cbi->skip_gpipe;
         if (__builtin_expect(cbi->depth.both && vk_no_zpre_enabled() == 3, 0) && insc) {
             const uint64_t model = bg3_vk_index_model(&cbi->index, fi, vo);

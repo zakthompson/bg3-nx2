@@ -14,6 +14,7 @@
 #include "quick_ranges.h"
 #include "quick_words.h"
 #include "quick_cells.h"
+#include "quick_names.h"
 #include "game_leaks.h"
 #include "keep_icons.h"
 #include "systems.h"
@@ -107,6 +108,7 @@ int32_t w64_jit_open_cache(const char *unused) {
         bg3_quick_ranges_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_quick_words_code(meta, h.fns, code.rw, h.code_size);
         bg3_quick_cells_code(meta, h.fns, code.rw, h.code_size);
+        bg3_quick_names_code(meta, h.fns, code.rw, h.code_size);
         bg3_keep_icons_code(meta, h.fns, code.rw, h.code_size);
         bg3_game_leaks_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);
         bg3_tree_rate_code(meta, h.fns, code.rw, h.code_size, (uint64_t)(uintptr_t)code.exec);

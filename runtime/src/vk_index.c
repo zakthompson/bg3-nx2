@@ -273,6 +273,8 @@ static uint32_t instance_stride_of(uint64_t about) { return about >> 24 & 255; }
 #define PLACED (1ull << 34)
 static uint32_t place_binding_of(uint64_t about) { return about >> 35 & 7; }
 static uint32_t place_stride_of(uint64_t about) { return about >> 56 & 255; }
+// Also: that its instances have nothing but two such matrices, this frame's and the last one's, each in a list of its own. Only the plants that the game spreads over the ground come this way.
+#define SWAYS (1ull << 39)
 // Also, of one that draws the picture: where it finds the position, if there is only one thing that can be it. In bits that only TEXTURE uses otherwise.
 #define BOXED (1ull << 38)
 static uint32_t corner_binding_of(uint64_t about) { return about >> 40 & 7; }
@@ -308,6 +310,24 @@ static uint64_t placed(const VkGraphicsPipelineCreateInfo *in) {
         }
     }
     return 0;
+}
+static uint64_t sways(const VkGraphicsPipelineCreateInfo *in) {
+    const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
+    int lists = 0;
+    for (uint32_t k = 0; v && k < v->vertexBindingDescriptionCount; k++) {
+        const VkVertexInputBindingDescription *b = &v->pVertexBindingDescriptions[k];
+        if (b->inputRate != VK_VERTEX_INPUT_RATE_INSTANCE) continue;
+        uint32_t rows = 0, others = 0;
+        for (uint32_t i = 0; i < v->vertexAttributeDescriptionCount; i++) {
+            const VkVertexInputAttributeDescription *a = &v->pVertexAttributeDescriptions[i];
+            if (a->binding != b->binding) continue;
+            if (a->format == VK_FORMAT_R32G32B32A32_SFLOAT && !(a->offset % 16) && a->offset < 48) rows |= 1u << a->offset / 16;
+            else others = 1;
+        }
+        if (b->stride != 48 || rows != 7 || others) return 0;
+        lists++;
+    }
+    return lists == 2 ? SWAYS : 0;
 }
 static uint64_t positions(const VkGraphicsPipelineCreateInfo *in) {
     const VkPipelineVertexInputStateCreateInfo *v = in->pVertexInputState;
@@ -379,7 +399,7 @@ void bg3_vk_index_pipeline(VkPipeline p, const VkGraphicsPipelineCreateInfo *in)
               d != VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE;
     }
     const uint64_t h = (uint64_t)p;
-    uint64_t about = placed(in) | (any ? ANY_ORDER | positions(in) : 0);
+    uint64_t about = placed(in) | sways(in) | (any ? ANY_ORDER | positions(in) : 0);
     if (!(about & POSITIONS)) about |= cornered(in);
     if (stats_on() && !(about & POSITIONS)) about |= (uint64_t)tell_kind(in, any) << 8; // these bits are only used with POSITIONS
     pthread_mutex_lock(&g_lock);
@@ -509,6 +529,7 @@ uint64_t bg3_vk_index_which(const IndexState *s, uint32_t first, int32_t vertex,
         }
     return h ? h : 1;
 }
+int bg3_vk_index_sways(const IndexState *s) { return (s->pipeline & SWAYS) != 0; }
 // With a count of 0: the game's own indices, for draws that aren't seen here.
 uint32_t bg3_vk_index_draw(IndexState *s, VkCommandBuffer cb, uint32_t count, uint32_t instances, uint32_t first, int32_t vertex, uint32_t first_instance) {
     Indices *x = s->of;

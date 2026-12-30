@@ -17,6 +17,7 @@
 extern volatile uint64_t bg3_frames_presented, bg3_world_frames, bg3_played_from;
 void bg3_list_threads(void);
 int bg3_loading(void); // load_state.c
+int bg3_load_state(void);
 uint64_t bg3_graphics_memory(void);
 void switch2_heap_report(char *out, size_t room);
 
@@ -34,6 +35,8 @@ static u32 mhz(PcvModuleId what) { return hertz(what) / 1000000; }
 // The system's mode for loading screens: a faster CPU, but a graphics chip at 306 instead of 561 MHz. It lasts as long as the player waits for a loading
 // screen, and for the first 5 s of the world after it. Drawing alone is no sign of that: the game draws the title's world and the level for up to 20 s
 // behind the loading screen (log 578: the mode was over 17 s too early). It also begins when no world has been drawn for 2 s while much is read.
+// The last part, the wait at 100 % (PrepareRunning), is over when pieces of the picture have been complete for some pictures, and the chip draws only 19 a second
+// at 306 MHz (50 ms each, log 624: 21.3 s; 57 a second at 1007 MHz, log 625: 12.8 s). So in handheld mode the loading mode ends where that wait begins.
 // BG3_FAST_LOAD=0 leaves it out. BG3_LOAD_CLOCKS=1: docked, memory and graphics chip faster as well, see clock_load().
 static int g_fast_load, g_may_fast_load;
 static Result set_clock(PcvModuleId what, u32 hz);
@@ -63,15 +66,17 @@ static void fast_load(int on) {
     load_clocks(on);
     g_fast_load = on;
 }
+static int last_wait(void) { return bg3_load_state() == 17 && !(load_clocks_wanted() && is_docked()); }
 static void fast_load_check(void) { // every 100 ms
     static uint64_t world, read;
     static int with, without, calls;
     const uint64_t now = bg3_world_frames;
-    const int loading = bg3_loading();
+    const int last = last_wait(), loading = bg3_loading() && !last;
     if (now != world && !loading) with++, without = 0, read = archive_bytes_read();
     else with = 0, without++;
     world = now;
-    if (g_fast_load && with >= (load_clocks_wanted() && is_docked() ? 50 : 3)) fast_load(0); // much is still loaded behind the first pictures; with the usual graphics rate, so only docked, it can go on for a while
+    if (last) { if (g_fast_load) fast_load(0); }
+    else if (g_fast_load && with >= (load_clocks_wanted() && is_docked() ? 50 : 3)) fast_load(0); // much is still loaded behind the first pictures; with the usual graphics rate, so only docked, it can go on for a while
     else if (!g_fast_load && g_may_fast_load && (loading || (without >= 20 && archive_bytes_read() - read > 16 << 20))) fast_load(1);
     else if (g_fast_load && ++calls % 10 == 0) load_clocks(-1);
 }
@@ -174,7 +179,7 @@ static void hand_check(void) { // every 100 ms
     }
     mutexLock(&g_clock_lock);
     if (!g_hand.over && appletGetOperationMode() != AppletOperationMode_Console) g_hand.over = 1, fprintf(stderr, "[clock] not docked: the system's own clocks\n");
-    const int playing = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load;
+    const int playing = ((bg3_played_from && bg3_world_frames >= bg3_played_from) || last_wait()) && !g_fast_load; // the wait at 100 % as in handheld mode, too
     if (!g_hand.over && playing) {
         if (!g_hand.before[0]) for (int i = 0; i < HANDHELD_CLOCKS; i++) {
             g_hand.before[i] = clock_docked(i, hertz(hand_module[i]));

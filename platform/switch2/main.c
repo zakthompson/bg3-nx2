@@ -282,6 +282,8 @@ int main(int argc, char **argv) {
     // And what is hidden from the sun isn't drawn into its shadow maps: 0.5 ms standing, 0.2 +- 0.3 walking on the Nautiloid (log 189).
     setenv("BG3_UNSEEN_SUN", "1", 0);
     setenv("BG3_SKIP_LOGOS", "1", 0); // 7 s before the title
+    setenv("BG3_QUICK_NAMES", "1", 0); // 7.5 of 31 s of loading the Druid Grove (logs 624, 626)
+    setenv("BG3_STILL_PLANTS", "1", 0); // 2.5 ms of the chip at the sacred pool, docked (the same logs)
     setenv("BG3_QUICK_CELLS", "1", 0); // 1.7 s of loading Act 3 (log 582)
     setenv("BG3_QUICK_WORDS", "1", 0); // most of 5.7 s when the game loads its module (log 580)
     setenv("BG3_KEEP_ICONS", "600", 0);

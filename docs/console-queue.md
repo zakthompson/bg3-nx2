@@ -426,6 +426,16 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
   Mac's chip (`tools/test_upscalers.sh`; 0.3 to 0.01, 23 frames wrong). Two more ways to the same: one point above 65,504, or a mean above 655, is too large for 16 bits. Now a change to twice or half as
   bright is followed at once, and the mean stays in bounds (`tools/build_upscalers.sh` changes Arm's shader). All 20 cases of the test then stay within 3 %. FSR 3.1 passes as it is. That Zak saw
   this very thing is likely, not proven: no log says how bright pictures were. The game's exposure isn't part of it, it always says 1 (`[upscale] exposure`, helm scene).
+- **The Druid Grove's sacred pool (621: 22 to 28 fps in handheld, the chip 37 to 43 ms a picture).** The green light isn't it, 2 to 2.8 ms. It is grass: 2.5 million triangles in the picture itself, 1.7
+  to 1.9 million in the depth pass before it, and 1.7 to 2.0 million more in a pass that only notes how far things have moved since the last picture, for the upscaler: 5.2 to 6 ms there, about 1.1 ms
+  elsewhere. Leaving out all that this pass draws, in turns, showed what it is: grass, flowers, shrubs, and the figures. Spread plants come with two lists of matrices and nothing else, so they can be told apart by the
+  pipeline's layout, and only they are left out now (`BG3_STILL_PLANTS=1`, `still_plants_test`). Mac: 19.9 instead of 24.7 ms. Console, docked clocks: that pass 0.83 instead of 3.3 ms, all of the picture 19.3
+  to 20.1 instead of 21.8 to 22.1 (626 against 624). Blades right in front of the camera get a little softer; with the pass they are sharper, but in steps. The game's own reach of grass is at its lowest already.
+- **A fifth of GameThread's time in the slow part of loading was a search by name:** PhysX converts the shapes of a level from another system's format and looks up the class of each field with one string
+  comparison after the other (`quick_names.c`). The place where a name was found is remembered and checked. The Druid Grove's level: 23.5 instead of 31.0 s (626 against 624, one run each).
+- **The wait at 100 % can't just be cut short.** With 8 s at most instead of 20 the world was shown 11 s earlier, but without its statue, rocks and walls, and the figures without bodies (626). So levels
+  wait as before. What makes it long is the graphics chip in the system's loading mode: 50 ms a picture at 306 MHz, 21.3 s (624), against 17 ms and 12.8 s at 1007 MHz (625). In handheld the loading mode now
+  ends where this wait begins, which gives the chip its 561 MHz back, and the first playable pictures the usual clocks.
 
 **The change of level after the Nautiloid's crash (588, 591; docked, clocks at their highest):** 45 s in both. Unloading 4.6 s, loading the level 25.8 (the server's thread alone), swapping 8.2,
 preparing 8.8 to 11.5. In the 8.2 s of swapping one worker unpacks the scene's models and animations (Granny's BitKnit, `1473acb90`: 74% of its samples); an ordinary load has 0.7 s there. Each step of the
