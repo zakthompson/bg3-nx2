@@ -47,7 +47,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - Held at 30, in conversations at 24. In the city of Act 3 about 1% of the pictures come late.
 - Textures at their lowest, as Act 3 fills the memory.
 - Character creation runs at about 25 in handheld mode.
-- English only. The game knows 14 more languages for its texts. They would need: each language's depot and manifest for this version, a choice in the launcher,
+- English only (decided by Zak on 2026-12-30; other languages follow after the first release). The game knows 14 more languages for its texts. They would need: each language's depot and manifest for this version, a choice in the launcher,
   `Data/Localization/language.lsx` written to match (the launcher takes a file of another size for a broken one, `launcher/game_files.c`), and a look at the fonts. Nothing of it tried.
 - No multiplayer, no Larian account, no Mod Manager: the game gets no network.
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.
