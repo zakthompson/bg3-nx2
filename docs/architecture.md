@@ -155,6 +155,9 @@ exists, every pipeline's shaders go there. The first fault found with it: Molten
   in the inventory, whose page covers the screen.
 - `BG3_NO_ZPRE=3` (set on the console) leaves out of the depth pass what the G-buffer pass can draw with its own depth: everything solid, and what has
   holes only around the character while those are switched off (`depth_pass.c`). 0.5 to 1.3 ms of the graphics chip's time per frame (logs 212 and 217).
+  Grass and flowers are left out too: only the depth pass's shader cuts them out of their triangles by the alpha of their texture, so their G-buffer
+  pipelines get twins whose shader does the same (`alpha_cut.c` adds a comparison to the SPIR-V). A twin is used where both passes drew a model with
+  the same texture in the frame before. `BG3_PLANTS_ONCE=0` turns this part off, `BG3_DEPTH_LOG=1` counts the triangles of each kind.
 
 ### Shaders between runs
 

@@ -50,6 +50,7 @@
 #include "vk_queue.h"
 #include "vk_far_shadow.h"
 #include "vk_fsr.h"
+#include "alpha_cut.h"
 #include "depth_pass.h"
 #include "profile.h"
 #include "game_set.h"
@@ -2366,6 +2367,7 @@ static int32_t vk_unseen_CreatePipelineLayout(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) bg3_box_layout(*out, in);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
+static void vk_plants_shader(uint64_t module, const uint32_t *w, uint32_t n);
 static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
     PFN_vkCreateShaderModule fn = (PFN_vkCreateShaderModule)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -2528,7 +2530,7 @@ static int32_t vk_opt_CreateShaderModule(SeCpu *c, void *ctx) {
         si.handle = (uint64_t)(uintptr_t)*out;
         prof_store_shader(&si);
     }
-    if (vk_no_zpre_enabled() == 3 && si.exec_model == 4) bg3_depth_shader((uint64_t)(uintptr_t)*out, words, nwords);
+    if (vk_no_zpre_enabled() == 3 && si.exec_model == 4) bg3_depth_shader((uint64_t)(uintptr_t)*out, words, nwords), vk_plants_shader((uint64_t)(uintptr_t)*out, words, nwords);
     if (has_discard && si.exec_model == 4) {
         zpre_set_insert(g_discard_shaders, (uint64_t)(uintptr_t)*out);
     } else zpre_set_remove(g_discard_shaders, (uint64_t)(uintptr_t)*out);
@@ -3094,6 +3096,88 @@ static void vk_depth_log(const VkGraphicsPipelineCreateInfo *in) {
                 (int)(k >> 55 & 7), (int)(k >> 52 & 7), (unsigned)(k >> 44 & 255), (int)(k >> 41 & 7), (unsigned)(k & 0xffffff), (unsigned)(k >> 24 & 63), times[i]);
     pthread_mutex_unlock(&g_prof_meta_lock);
 }
+/* The plants' picture pipelines get twins that cut by the alpha themselves (depth_pass.c, alpha_cut.c). Handles are used again: what was known
+ * of an old one goes when a new one gets it, as then nothing uses the old one any more. */
+enum { PLANT_SHADERS = 512, PLANT_PIPES = 1024 };
+static struct { uint64_t module; uint32_t *words, n; } g_plant_shader[PLANT_SHADERS];
+static struct { uint64_t pipe; VkPipeline twin[ALPHA_LIMITS]; } g_plant_pipe[PLANT_PIPES];
+static pthread_mutex_t g_plant_lock = PTHREAD_MUTEX_INITIALIZER;
+static void vk_plants_shader(uint64_t module, const uint32_t *w, uint32_t n) {
+    uint32_t m, binding, *twin = bg3_depth_plants() ? bg3_alpha_twin(w, n, g_alpha_limit[0], &m, &binding) : NULL;
+    int at = -1;
+    pthread_mutex_lock(&g_plant_lock);
+    for (int i = 0; i < PLANT_SHADERS; i++) {
+        if (g_plant_shader[i].module == module) { at = i; break; }
+        if (at < 0 && !g_plant_shader[i].module) at = i;
+    }
+    if (at >= 0 && (twin || g_plant_shader[at].module == module)) {
+        free(g_plant_shader[at].words);
+        g_plant_shader[at].words = twin ? malloc(n * 4) : NULL, g_plant_shader[at].n = n, g_plant_shader[at].module = g_plant_shader[at].words ? module : 0;
+        if (g_plant_shader[at].words) memcpy(g_plant_shader[at].words, w, n * 4);
+    }
+    pthread_mutex_unlock(&g_plant_lock);
+    free(twin);
+}
+static uint32_t vk_plants_twins(VkDevice dev, VkPipelineCache cache, const VkGraphicsPipelineCreateInfo *of, VkPipeline twin[ALPHA_LIMITS]) { /* 0: none, or the binding */
+    const VkPipelineVertexInputStateCreateInfo *v = of->pVertexInputState;
+    uint32_t placed = 0, others = 0, binding = 0, fragment = of->stageCount, made = 0;
+    for (uint32_t i = 0; v && i < v->vertexBindingDescriptionCount; i++)
+        if (v->pVertexBindingDescriptions[i].inputRate == VK_VERTEX_INPUT_RATE_INSTANCE) *(v->pVertexBindingDescriptions[i].stride == 48 ? &placed : &others) += 1;
+    for (uint32_t i = 0; i < of->stageCount; i++) if (of->pStages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) fragment = i;
+    if (!placed || others || fragment == of->stageCount || of->stageCount > 4 || of->pStages[fragment].pSpecializationInfo) return 0;
+    PFN_vkCreateShaderModule create = (PFN_vkCreateShaderModule)g_vk_gdpa(dev, "vkCreateShaderModule");
+    PFN_vkDestroyShaderModule destroy = (PFN_vkDestroyShaderModule)g_vk_gdpa(dev, "vkDestroyShaderModule");
+    PFN_vkCreateGraphicsPipelines pipelines = (PFN_vkCreateGraphicsPipelines)g_vk_gdpa(dev, "vkCreateGraphicsPipelines");
+    PFN_vkDestroyPipeline gone = (PFN_vkDestroyPipeline)g_vk_gdpa(dev, "vkDestroyPipeline");
+    for (uint32_t k = 0; k < ALPHA_LIMITS; k++) {
+        uint32_t n = 0, *w = NULL;
+        pthread_mutex_lock(&g_plant_lock);
+        for (int i = 0; i < PLANT_SHADERS && !w; i++)
+            if (g_plant_shader[i].module && g_plant_shader[i].module == (uint64_t)(uintptr_t)of->pStages[fragment].module) w = bg3_alpha_twin(g_plant_shader[i].words, g_plant_shader[i].n, g_alpha_limit[k], &n, &binding);
+        pthread_mutex_unlock(&g_plant_lock);
+        if (!w) break;
+        VkShaderModule module = VK_NULL_HANDLE;
+        VkPipelineShaderStageCreateInfo stages[4];
+        VkGraphicsPipelineCreateInfo info = *of;
+        memcpy(stages, of->pStages, of->stageCount * sizeof *stages);
+        info.pStages = stages, info.basePipelineHandle = VK_NULL_HANDLE, info.basePipelineIndex = -1, info.flags &= ~(VkPipelineCreateFlags)VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+        VkResult r = create(dev, &(VkShaderModuleCreateInfo){.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = n * 4, .pCode = w}, NULL, &module);
+        stages[fragment].module = module;
+        if (r == VK_SUCCESS) r = pipelines(dev, cache, 1, &info, NULL, &twin[k]);
+        if (module) destroy(dev, module, NULL);
+        free(w);
+        if (r != VK_SUCCESS) break;
+        made++;
+    }
+    if (made == ALPHA_LIMITS && binding < DEPTH_BINDINGS) return binding;
+    while (made) gone(dev, twin[--made], NULL);
+    return 0;
+}
+static int vk_plants_pipeline(VkDevice dev, uint64_t pipe, const VkPipeline *twin) { /* twin NULL: a pipeline without */
+    int at = -1;
+    VkPipeline old[ALPHA_LIMITS] = {0};
+    static int known;
+    if (!twin && !__atomic_load_n(&known, __ATOMIC_ACQUIRE)) return 0;
+    pthread_mutex_lock(&g_plant_lock);
+    for (int i = 0; i < PLANT_PIPES; i++) {
+        if (g_plant_pipe[i].pipe == pipe) { at = i; break; }
+        if (at < 0 && !g_plant_pipe[i].pipe) at = i;
+    }
+    if (at >= 0 && g_plant_pipe[at].pipe == pipe) memcpy(old, g_plant_pipe[at].twin, sizeof old);
+    if (at >= 0 && (twin || old[0])) {
+        if (twin) memcpy(g_plant_pipe[at].twin, twin, sizeof old);
+        __atomic_store_n(&g_plant_pipe[at].pipe, twin ? pipe : 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&known, 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&g_plant_lock);
+    PFN_vkDestroyPipeline gone = (PFN_vkDestroyPipeline)g_vk_gdpa(dev, "vkDestroyPipeline");
+    if (old[0]) for (int k = 0; k < ALPHA_LIMITS; k++) gone(dev, old[k], NULL);
+    return at >= 0;
+}
+static const VkPipeline *vk_plants_twin_of(uint64_t pipe) {
+    for (int i = 0; i < PLANT_PIPES; i++) if (__atomic_load_n(&g_plant_pipe[i].pipe, __ATOMIC_ACQUIRE) == pipe) return g_plant_pipe[i].twin;
+    return NULL;
+}
 static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
     PFN_vkCreateGraphicsPipelines fn = (PFN_vkCreateGraphicsPipelines)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -3231,7 +3315,12 @@ static int32_t vk_opt_CreateGraphicsPipelines(SeCpu *c, void *ctx) {
         for (uint32_t i = 0; i < count; i++) {
             if (zpre_skip_flags[i] & 1) zpre_set_insert(g_zpre_skip_pipes, (uint64_t)(uintptr_t)out[i]);
             else zpre_set_remove(g_zpre_skip_pipes, (uint64_t)(uintptr_t)out[i]);
-            if (depth_about) bg3_depth_pipeline((uint64_t)(uintptr_t)out[i], depth_about[i]);
+            if (depth_about) {
+                VkPipeline twin[ALPHA_LIMITS] = {0};
+                const uint32_t binding = depth_about[i] == PICTURE_EITHER && bg3_depth_plants() ? vk_plants_twins(dev, cache, &mod[i], twin) : 0;
+                if (vk_plants_pipeline(dev, (uint64_t)(uintptr_t)out[i], binding ? twin : NULL) && binding) depth_about[i] = PICTURE_CUTS | binding << 28;
+                bg3_depth_pipeline((uint64_t)(uintptr_t)out[i], depth_about[i]);
+            }
         }
     }
     free(zpre_skip_flags);
@@ -3285,7 +3374,8 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
         if (cbi && vk_no_zpre_enabled()) cbi->skip_gpipe = vk_no_zpre_enabled() != 3 && zpre_set_has(g_zpre_skip_pipes, (uint64_t)(uintptr_t)pipe);
         if (cbi && vk_no_zpre_enabled() == 3) {
             cbi->depth.about = bg3_depth_about((uint64_t)(uintptr_t)pipe);
-            if (cbi->depth.about != PICTURE_EITHER) cbi->depth.own = 2; /* a state of the pipeline itself undoes what was set */
+            cbi->depth.twins = (cbi->depth.about & 255) == PICTURE_CUTS ? vk_plants_twin_of((uint64_t)(uintptr_t)pipe) : NULL;
+            if (cbi->depth.about != PICTURE_EITHER && !cbi->depth.twins) cbi->depth.own = 2; /* a state of the pipeline itself undoes what was set */
         }
     }
     ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, bp, pipe);
@@ -3307,6 +3397,9 @@ static void vk_depth_UpdateSets(VkDevice dev, uint32_t n, const VkWriteDescripto
         if (w[i].pBufferInfo && (w[i].descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER || w[i].descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || w[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC))
             for (uint32_t j = 0; j < w[i].descriptorCount; j++)
                 bg3_depth_write_set((uint64_t)(uintptr_t)w[i].dstSet, w[i].dstBinding, w[i].dstArrayElement + j, w[i].descriptorType, (uint64_t)(uintptr_t)w[i].pBufferInfo[j].buffer, w[i].pBufferInfo[j].offset);
+    for (uint32_t i = 0; i < n && bg3_depth_plants(); i++)
+        if (w[i].pImageInfo && !w[i].dstArrayElement && w[i].descriptorCount == 1 && (w[i].descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || w[i].descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER))
+            bg3_depth_write_image((uint64_t)(uintptr_t)w[i].dstSet, w[i].dstBinding, (uint64_t)(uintptr_t)w[i].pImageInfo->imageView);
     for (uint32_t i = 0; i < copies; i++) bg3_depth_new_set((uint64_t)(uintptr_t)c[i].dstSet); /* the game doesn't; then it isn't known */
     g_depth_update(dev, n, w, copies, c);
 }
@@ -3963,7 +4056,7 @@ static int32_t vk_index_FreeMemory(SeCpu *c, void *ctx) {
 
 /* Before a draw: the depth state of a pipeline that has it open. */
 static inline void vk_depth_state(VkCommandBuffer cb, ProfCBInfo *cbi, int own) {
-    if (__builtin_expect(cbi->depth.about != PICTURE_EITHER || cbi->depth.own == own, 1)) return;
+    if (__builtin_expect((cbi->depth.about != PICTURE_EITHER && !cbi->depth.twins) || cbi->depth.own == own, 1)) return;
     g_set_depth_write(cb, own ? VK_TRUE : VK_FALSE);
     g_set_depth_compare(cb, own ? __atomic_load_n(&g_zpre_cmp_op, __ATOMIC_RELAXED) : VK_COMPARE_OP_EQUAL);
     cbi->depth.own = (uint8_t)own;
@@ -3989,7 +4082,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
             const ModelBox *box;
             if (kind == DEPTH_CUT && insc <= DEPTH_INSTANCES && (box = bg3_depth_box(model, &cbi->index, fi, ic, vo)) &&
                 bg3_vk_index_which(&cbi->index, fi, vo, insc, finst, at, DEPTH_INSTANCES) && !bg3_depth_near(&cbi->depth, box, at, insc)) kind = DEPTH_SOLID;
-            without = own_depth = bg3_depth_draw(model, kind, ic / 3 * insc, __atomic_load_n(&g_depth_off, __ATOMIC_RELAXED));
+            without = own_depth = bg3_depth_draw(model, kind, kind >= DEPTH_ALPHA ? bg3_depth_texture(&cbi->depth, cbi->depth.about) : 0, ic / 3 * insc, __atomic_load_n(&g_depth_off, __ATOMIC_RELAXED));
         }
         if (__builtin_expect(cbi->in_zpre_rp, 0)) {
             if (without) {
@@ -4026,7 +4119,9 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
         if (cbi) cbi->cur_draws++, cbi->cur_tris += (uint64_t)(ic / 3) * insc;
         if (vk_prof_enabled() >= 3) LOGI("VKPROF DRAW indices=%u instances=%u first=%u vertex=%d", ic, insc, fi, vo);
     }
-    if (cbi) vk_depth_state(cb, cbi, own_depth);
+    if (cbi) vk_depth_state(cb, cbi, own_depth != 0);
+    const int twin = own_depth > 1 && !cbi->in_zpre_rp && cbi->depth.twins;
+    if (__builtin_expect(twin, 0)) ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cbi->depth.twins[own_depth - 2]);
     int query = -1;
     int asked = -1;
     if (__builtin_expect(thing != 0, 0)) {
@@ -4042,6 +4137,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     }
     const int timed = __builtin_expect(cbi && cbi->effects.in, 0) && cbi->open_rec < 0 ? bg3_effects_begin(cb, &cbi->effects, ic, insc) : -1;
     ((PFN_vkCmdDrawIndexed)g_vkd_vkCmdDrawIndexed)(cb, ic, insc, fi, vo, finst);
+    if (__builtin_expect(twin, 0)) ((PFN_vkCmdBindPipeline)g_vkd_vkCmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cbi->game_pipe);
     bg3_effects_end(cb, timed);
     if (__builtin_expect(query >= 0, 0)) bg3_visible_end(cb, query);
     if (__builtin_expect(asked >= 0, 0)) bg3_unseen_end(cb, asked);

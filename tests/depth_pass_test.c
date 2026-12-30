@@ -1,6 +1,7 @@
 // Which draws of the pass that draws depth only can be left out: the shaders that only cut something out around the character, the value
 // that switches this, and what the two passes did with a model in the frame before.
 #include "../runtime/src/depth_pass.c"
+#include "../runtime/src/alpha_cut.c"
 #include <assert.h>
 
 static float g_material[256]; // the constants of the materials and the view, as one buffer
@@ -28,6 +29,7 @@ static const uint32_t CUT[] = {
     0x1c, 0x100fd, 0x10038,
 };
 
+int bg3_ab_off(const char *name) { (void)name; return 0; }
 int main(void) {
     enum { N = sizeof CUT / 4 };
     uint32_t other[N];
@@ -113,29 +115,44 @@ int main(void) {
         // The threads of the two passes come in any order
         for (int pass = 0; pass < 2; pass++) {
             if (pass == frame % 2) {
-                assert(bg3_depth_draw(A, DEPTH_SOLID, 10, 0) == from && !bg3_depth_draw(B, DEPTH_SOLID, 10, 0));
-                assert(!bg3_depth_draw(C, DEPTH_HOLES, 10, 0) && !bg3_depth_draw(D, DEPTH_CUT, 10, 0));
-                assert(!bg3_depth_draw(E, DEPTH_SOLID, 10, 0) && !bg3_depth_draw(E, DEPTH_CUT, 10, 0)); // one of two is cut
-                assert(!bg3_depth_draw(F, DEPTH_SOLID, 10, 0) && !bg3_depth_draw(0, DEPTH_SOLID, 10, 0)); // isn't in the picture; isn't known
+                assert(bg3_depth_draw(A, DEPTH_SOLID, 0, 10, 0) == from && !bg3_depth_draw(B, DEPTH_SOLID, 0, 10, 0));
+                assert(!bg3_depth_draw(C, DEPTH_HOLES, 0, 10, 0) && !bg3_depth_draw(D, DEPTH_CUT, 0, 10, 0));
+                assert(!bg3_depth_draw(E, DEPTH_SOLID, 0, 10, 0) && !bg3_depth_draw(E, DEPTH_CUT, 0, 10, 0)); // one of two is cut
+                assert(!bg3_depth_draw(F, DEPTH_SOLID, 0, 10, 0) && !bg3_depth_draw(0, DEPTH_SOLID, 0, 10, 0)); // isn't in the picture; isn't known
             } else {
-                assert(bg3_depth_draw(A, PICTURE_EITHER, 10, 0) == from && !bg3_depth_draw(B, PICTURE_EQUAL, 10, 0) && !bg3_depth_draw(C, PICTURE_EITHER, 10, 0));
-                assert(!bg3_depth_draw(D, PICTURE_EITHER, 10, 0) && !bg3_depth_draw(E, PICTURE_EITHER, 10, 0) && !bg3_depth_draw(0, PICTURE_EITHER, 10, 0));
+                assert(bg3_depth_draw(A, PICTURE_EITHER, 0, 10, 0) == from && !bg3_depth_draw(B, PICTURE_EQUAL, 0, 10, 0) && !bg3_depth_draw(C, PICTURE_EITHER, 0, 10, 0));
+                assert(!bg3_depth_draw(D, PICTURE_EITHER, 0, 10, 0) && !bg3_depth_draw(E, PICTURE_EITHER, 0, 10, 0) && !bg3_depth_draw(0, PICTURE_EITHER, 0, 10, 0));
             }
         }
         bg3_depth_frame();
     }
     // The cut-out begins: drawn at once, and from the next frame on the picture keeps to it
-    assert(!bg3_depth_draw(A, DEPTH_CUT, 10, 0) && bg3_depth_draw(A, PICTURE_EITHER, 10, 0));
+    assert(!bg3_depth_draw(A, DEPTH_CUT, 0, 10, 0) && bg3_depth_draw(A, PICTURE_EITHER, 0, 10, 0));
     bg3_depth_frame();
-    assert(!bg3_depth_draw(A, DEPTH_CUT, 10, 0) && !bg3_depth_draw(A, PICTURE_EITHER, 10, 0));
+    assert(!bg3_depth_draw(A, DEPTH_CUT, 0, 10, 0) && !bg3_depth_draw(A, PICTURE_EITHER, 0, 10, 0));
     bg3_depth_frame();
     // Out of the picture for a frame: not known any more
-    bg3_depth_draw(A, DEPTH_SOLID, 10, 0), bg3_depth_draw(A, PICTURE_EITHER, 10, 0);
+    bg3_depth_draw(A, DEPTH_SOLID, 0, 10, 0), bg3_depth_draw(A, PICTURE_EITHER, 0, 10, 0);
     bg3_depth_frame(), bg3_depth_frame();
-    assert(!bg3_depth_draw(A, DEPTH_SOLID, 10, 0));
+    assert(!bg3_depth_draw(A, DEPTH_SOLID, 0, 10, 0));
+    // Plants: once both passes agree about the texture, the twin for the limit is taken; another texture, the old pipeline or a second kind of draw prevent it
+    enum { P = 0x7000, Q = 0x8000, R = 0x9000, S = 0xa000, T = 0xb000, LOW = DEPTH_ALPHA, HALF = DEPTH_ALPHA + 1, CUTS = PICTURE_CUTS };
+    for (int frame = 0; frame < 3; frame++) {
+        const int from = frame > 0;
+        assert(bg3_depth_draw(P, LOW, 0x99, 10, 0) == from && bg3_depth_draw(Q, HALF, 0x99, 10, 0) == from && bg3_depth_draw(R, DEPTH_SOLID, 0, 10, 0) == from);
+        assert(bg3_depth_draw(P, CUTS, 0x99, 10, 0) == 2 * from && bg3_depth_draw(Q, CUTS, 0x99, 10, 0) == 3 * from && bg3_depth_draw(R, CUTS, 0x99, 10, 0) == from);
+        assert(!bg3_depth_draw(S, LOW, 0x99, 10, 0) && !bg3_depth_draw(S, CUTS, 0x98, 10, 0));
+        assert(!bg3_depth_draw(T, LOW, 0x99, 10, 0) && !bg3_depth_draw(T, PICTURE_EITHER, 0, 10, 0));
+        assert(!bg3_depth_draw(A, LOW, 0x99, 10, 0) && !bg3_depth_draw(A, HALF, 0x99, 10, 0) && !bg3_depth_draw(A, CUTS, 0x99, 10, 0));
+        assert(!bg3_depth_draw(B, LOW, 0x99, 10, 0) && !bg3_depth_draw(B, DEPTH_SOLID, 0, 10, 0) && !bg3_depth_draw(B, CUTS, 0x99, 10, 0));
+        assert(!bg3_depth_draw(P, LOW, 0x99, 10, 1));
+        bg3_depth_frame();
+    }
+    assert(!bg3_depth_draw(P, DEPTH_HOLES, 0, 10, 0) && bg3_depth_draw(P, CUTS, 0x99, 10, 0) == 2), bg3_depth_frame(); // something is cut out around the character now
+    assert(!bg3_depth_draw(P, DEPTH_HOLES, 0, 10, 0) && !bg3_depth_draw(P, CUTS, 0x99, 10, 0));
     // A full table only means that less is left out, and old ones make room
-    for (uint64_t i = 1; i < 100000; i++) bg3_depth_draw(i << 12, DEPTH_SOLID, 1, 0);
+    for (uint64_t i = 1; i < 100000; i++) bg3_depth_draw(i << 12, DEPTH_SOLID, 0, 1, 0);
     for (int i = 0; i < 700; i++) bg3_depth_frame();
-    for (int i = 0; i < 2; i++) assert(bg3_depth_draw(0x777000000, DEPTH_SOLID, 10, 0) == i && bg3_depth_draw(0x777000000, PICTURE_EITHER, 10, 0) == i), bg3_depth_frame();
+    for (int i = 0; i < 2; i++) assert(bg3_depth_draw(0x777000000, DEPTH_SOLID, 0, 10, 0) == i && bg3_depth_draw(0x777000000, PICTURE_EITHER, 0, 10, 0) == i), bg3_depth_frame();
     puts("ok");
 }
