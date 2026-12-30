@@ -70,9 +70,9 @@ int main(void) {
     c = (ClockChoice){0};
     for (int i = 0; i < 50; i++) assert(clock_choice(&c, high, hand, 1, HAND, 0, (uint64_t)i * 30 * s) == high); // now and then is no insisting
     // Loading screens: the graphics chip at the usual rate of the mode, the memory as in the dock.
-    assert(clock_load(1, DOCK, 306000000) == 1007250000 && clock_load(1, HAND, 306000000) == 561000000 && !clock_load(1, HAND, 561000000) && !clock_load(1, DOCK, 1007000000));
-    assert(clock_load(2, HAND, 2133000000) == 3200000000u && !clock_load(2, HAND, 3200000000u) && !clock_load(2, DOCK, 3200000000u) && !clock_load(1, HAND, 0));
-    assert(clock_load(1, HAND, 1007250000) == 561000000 && !clock_load(1, HAND, 768000000) && !clock_load(1, DOCK, 1200000000)); // just taken out; the system's own choice stays
+    assert(clock_load(1, DOCK, 306000000) == 1007250000 && !clock_load(1, DOCK, 1007000000) && !clock_load(1, DOCK, 1200000000) && clock_load(2, DOCK, 2133000000) == 3200000000u && !clock_load(2, DOCK, 3200000000u));
+    assert(!clock_load(1, HAND, 306000000) && !clock_load(1, HAND, 561000000) && !clock_load(1, HAND, 768000000) && !clock_load(2, HAND, 2133000000) && !clock_load(1, HAND, 0)); // nothing is raised in handheld mode
+    assert(clock_load(1, HAND, 1007250000) == 561000000 && clock_load(2, HAND, 3200000000u) == 2133000000); // just taken out of the dock
     assert(clock_load_end(2, HAND, 3200000000u) == 2133000000 && !clock_load_end(2, DOCK, 3200000000u) && !clock_load_end(1, HAND, 561000000) && clock_load_end(1, HAND, 1007250000) == 561000000 && !clock_load_end(2, HAND, 0));
     puts("ok");
 }

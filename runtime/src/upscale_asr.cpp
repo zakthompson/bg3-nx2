@@ -72,13 +72,19 @@ int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGe
         }
         fprintf(stderr, "[upscale] ASR, %s: up to %ux%u, to %ux%u\n", what, most[0], most[1], to[0], to[1]);
     }
+    // It takes the game's exposure out of the picture and puts in one of its own, from a mean brightness that follows within a second. After a jump of
+    // the game's exposure (another scene) that is so far off that nothing is left of the picture in 8 and 16 bits: black, and then it fades in again.
+    // So it gets the exposure compared with one that is near, and starts anew when that has to change.
+    static float near;
+    const int jump = !(near > 0) || f->exposure > near * 4 || f->exposure < near / 4;
+    if (jump || f->reset) near = f->exposure > 0 ? f->exposure : 1;
     FfxmFsr2DispatchDescription d = {};
     d.commandList = ffxmGetCommandListVK(f->cb);
     d.color = resource(f->colour, 0, 0), d.depth = resource(f->depth, 1, 0), d.motionVectors = resource(f->motion, 0, 0), d.output = resource(f->output, 0, 1);
     if (f->reactive.image) d.reactive = resource(f->reactive, 0, 0);
     if (f->composition.image) d.transparencyAndComposition = resource(f->composition, 0, 0);
     d.jitterOffset = {f->jitter[0], f->jitter[1]}, d.motionVectorScale = {f->motion_scale[0], f->motion_scale[1]}, d.renderSize = {f->wide, f->high};
-    d.enableSharpening = f->sharp >= 0, d.sharpness = f->sharp, d.frameTimeDelta = f->ms, d.preExposure = f->exposure, d.reset = f->reset;
+    d.enableSharpening = f->sharp >= 0, d.sharpness = f->sharp, d.frameTimeDelta = f->ms, d.preExposure = f->exposure > 0 ? f->exposure / near : 1, d.reset = f->reset || jump;
     d.cameraNear = f->near, d.cameraFar = f->far, d.cameraFovAngleVertical = f->angle, d.viewSpaceToMetersFactor = 1;
     if ((e = ffxmFsr2ContextDispatch(now, &d))) { fprintf(stderr, "[upscale] ASR: a frame failed, 0x%x\n", e); return 0; }
     return 1;

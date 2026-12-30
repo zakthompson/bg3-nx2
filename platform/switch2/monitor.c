@@ -34,7 +34,7 @@ static u32 mhz(PcvModuleId what) { return hertz(what) / 1000000; }
 // The system's mode for loading screens: a faster CPU, but a graphics chip at 306 instead of 561 MHz. It lasts as long as the player waits for a loading
 // screen, and for the first 5 s of the world after it. Drawing alone is no sign of that: the game draws the title's world and the level for up to 20 s
 // behind the loading screen (log 578: the mode was over 17 s too early). It also begins when no world has been drawn for 2 s while much is read.
-// BG3_FAST_LOAD=0 leaves it out. BG3_LOAD_CLOCKS=1: memory and graphics chip faster as well, see clock_load().
+// BG3_FAST_LOAD=0 leaves it out. BG3_LOAD_CLOCKS=1: docked, memory and graphics chip faster as well, see clock_load().
 static int g_fast_load, g_may_fast_load;
 static Result set_clock(PcvModuleId what, u32 hz);
 static int is_docked(void) { return appletGetOperationMode() == AppletOperationMode_Console; }
@@ -71,7 +71,7 @@ static void fast_load_check(void) { // every 100 ms
     if (now != world && !loading) with++, without = 0, read = archive_bytes_read();
     else with = 0, without++;
     world = now;
-    if (g_fast_load && with >= (load_clocks_wanted() ? 50 : 3)) fast_load(0); // much is still loaded behind the first pictures; with the usual graphics rate it can go on for a while
+    if (g_fast_load && with >= (load_clocks_wanted() && is_docked() ? 50 : 3)) fast_load(0); // much is still loaded behind the first pictures; with the usual graphics rate, so only docked, it can go on for a while
     else if (!g_fast_load && g_may_fast_load && (loading || (without >= 20 && archive_bytes_read() - read > 16 << 20))) fast_load(1);
     else if (g_fast_load && ++calls % 10 == 0) load_clocks(-1);
 }
@@ -267,6 +267,20 @@ void switch2_clock_end(void) { // also after a crash, so it doesn't wait for a l
     g_choice.over = 1;
     if (locked) mutexUnlock(&g_clock_lock);
 }
+// What the processor really does, in MHz: a row of additions, each of which needs the one before, one per cycle. The system goes on naming the rate it was
+// asked for even while the chip brakes (see clock_load). The best of five, about 0.1 ms each.
+static unsigned really_mhz(void) {
+    enum { ROUNDS = 20000, EACH = 8 };
+    uint64_t best = UINT64_MAX;
+    for (int i = 0; i < 5; i++) {
+        uint64_t n = ROUNDS, x = 0;
+        const uint64_t from = armGetSystemTick();
+        __asm__ volatile("1: add %0, %0, #1\n add %0, %0, #3\n add %0, %0, #1\n add %0, %0, #3\n add %0, %0, #1\n add %0, %0, #3\n add %0, %0, #1\n add %0, %0, #3\n subs %1, %1, #1\n b.ne 1b\n" : "+r"(x), "+r"(n) : : "cc");
+        const uint64_t took = armTicksToNs(armGetSystemTick() - from);
+        if (took < best) best = took;
+    }
+    return best ? (unsigned)((uint64_t)ROUNDS * EACH * 1000 / best) : 0;
+}
 static void monitor(void *unused) {
     (void)unused;
     const char *want = getenv("BG3_FAST_LOAD");
@@ -292,9 +306,9 @@ static void monitor(void *unused) {
             }
             idle[i] = ticks;
         }
-        fprintf(stderr, "[monitor] %.0f s: %.1f fps, %llu MiB free, cores busy:%s; CPU %u, GPU %u, memory %u MHz; %s\n", (double)now / 1e9,
+        fprintf(stderr, "[monitor] %.0f s: %.1f fps, %llu MiB free, cores busy:%s; CPU %u, GPU %u, memory %u MHz; %s; CPU really %u MHz\n", (double)now / 1e9,
                 (double)(shown - frames) / seconds, (unsigned long long)os_free_memory() >> 20, busy, mhz(PcvModuleId_CpuBus),
-                mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld");
+                mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC), appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld", really_mhz());
         // Pieces, pages, the game's image and all requests of 128 KiB and more, so also the archives' cache, are cut from blocks; the rest is in the console's heap.
         const size_t taken = os_total_memory() - os_free_memory(), region = blocks_taken(), blocks = region - blocks_unused(), cache = archive_cache_taken();
         fprintf(stderr, "[monitor] memory, MiB: %zu taken = %zu of %zu in blocks (pieces %zu of %zu of addresses, small pages %zu, archives %zu) + %zd others; graphics %zu; outside the blocks %zd free; in the blocks: largest free piece %zu, room for %zu in the game's pieces\n",

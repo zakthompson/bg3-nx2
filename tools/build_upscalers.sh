@@ -25,10 +25,27 @@ if [[ -d $asr/src/backends/vk ]]; then
   # back. So 1.0 now stands for 511. And what they write into the picture stays a number from 0 to 64000, whatever the 16 bits have made of it.
   if [[ ! -e $out/asr/done || tools/build_upscalers.sh -nt $out/asr/done ]]; then
     rm -rf "$out/asr"; mkdir -p "$out/asr"
-    cp "$asr"/src/backends/shared/blob_accessors/prebuilt_shaders/ffxm_fsr2_{accumulate,rcas}_pass_fs_16bit_*.h "$out/asr/"
+    cp "$asr"/src/backends/shared/blob_accessors/prebuilt_shaders/{ffxm_fsr2_{accumulate,rcas}_pass_fs,ffxm_fsr2_compute_luminance_pyramid_pass}_16bit_*.h "$out/asr/"
     python3 -I - "$out/asr" >&2 <<'PATCH'
 import glob, re, struct, sys
 word = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+def calm(w): # the mean brightness: of logarithms, and then 100 times what it stands for, in 16 bits. One point above their range, or a mean above 655, makes
+    i, body, logs = 5, 0, []            # the exposure 0 and the picture black. No point counts for more than exp(6.4) = 602 now; NMin also gets rid of what is no number
+    while i < len(w):
+        n, op = w[i] >> 16, w[i] & 0xffff
+        if op == 11: ext = w[i + 1]
+        elif op == 22 and w[i + 2] == 32: f32 = w[i + 1]
+        elif op == 54 and not body: body = i
+        elif op == 12 and w[i + 4] == 28 and w[i + 1] == f32: logs.append(i) # OpExtInst, Log
+        i += n
+    w, new = list(w), w[3]
+    for k, at in enumerate(reversed(logs)):
+        to = w[at + 2]
+        w[at + 2] = new + 1 + k
+        w[at + 6:at + 6] = [7 << 16 | 12, f32, to, ext, 79, new + 1 + k, new]
+    w[body:body] = [4 << 16 | 43, f32, new, word(6.4)]
+    w[3] = new + 1 + len(logs)
+    return w, len(logs)
 def patched(w): # words of SPIR-V; returns them, and how many places of both kinds
     i, body, types, out, eps, stores = 5, 0, {}, set(), [], []
     while i < len(w):
@@ -51,20 +68,23 @@ def patched(w): # words of SPIR-V; returns them, and how many places of both kin
     w[3] = new + 4 + len(stores)
     return w, len(eps), len(stores)
 done = [0, 0, 0]
+logs = 0
 for name in glob.glob(sys.argv[1] + '/*.h'):
     t = open(name).read()
     m = re.search(r'(_data\[\] = \{)([^}]*)(\};)', t)
     if not m: continue # a table of them
     b = bytes(int(x, 16) for x in re.findall(r'0x[0-9a-f]+', m[2]))
-    w, a, c = patched(struct.unpack(f'<{len(b) // 4}I', b))
+    w, a, c = struct.unpack(f'<{len(b) // 4}I', b), 0, 0
+    if 'luminance' in name: w, n = calm(w); logs += n
+    else: w, a, c = patched(w)
     b2 = struct.pack(f'<{len(w)}I', *w)
     t = t[:m.start(2)] + ','.join(f'0x{x:02x}' for x in b2) + t[m.end(2):]
     t, sized = re.subn(rf'(_size = ){len(b)};', rf'\g<1>{len(b2)};', t)
     if sized != 1: sys.exit(f'{name}: not as expected')
     open(name, 'w').write(t)
     done = [done[0] + bool(c), done[1] + a, done[2] + c]
-if not done[1] or not done[2]: sys.exit("Arm's shaders have changed")
-print(f'ASR: {done[0]} shaders, {done[2]} outputs kept in bounds, {done[1]} constants')
+if not done[1] or not done[2] or not logs: sys.exit("Arm's shaders have changed")
+print(f'ASR: {done[0]} shaders, {done[2]} outputs kept in bounds, {done[1]} constants, {logs} brightnesses')
 PATCH
     touch "$out/asr/done"
   fi

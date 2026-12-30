@@ -1,6 +1,7 @@
 // The choice of the size to draw at: with a chip whose time goes by a third with the pixels, as measured.
 #include "../runtime/src/render_size.c"
 #include <assert.h>
+#include <sys/mman.h>
 volatile uint64_t bg3_world_frames, bg3_played_from;
 uint32_t bg3_chip_us(uint32_t *n) { *n = 0; return 0; }
 
@@ -16,6 +17,40 @@ static int run(RenderSize *r, double ms, int frames, int *least) { // how often 
         if (least && r->at < *least) *least = r->at;
     }
     return changes;
+}
+// One size that never changes, as the launcher offers: the view was made with the game's own factor, so it is to be asked for once; and again docked
+static uint8_t windows_[64], view_[64], settings_[128];
+static uint8_t *views_[1] = {view_};
+static uint32_t *drawn_ = (uint32_t *)(view_ + DRAWN), *output_ = (uint32_t *)(view_ + OUTPUT);
+static int frames(int n, int follows) { // how often a size is asked for
+    int asked = 0;
+    for (int i = 0; i < n; i++) {
+        Resize r;
+        bg3_world_frames++;
+        if (!bg3_render_size(windows_, &r)) continue;
+        assert(r.view == view_ && r.width == output_[0] && r.height == output_[1]), asked++;
+        const float f = *(float *)(uintptr_t)(g_moved + FACTORS);
+        if (follows) drawn_[0] = (uint32_t)((float)output_[0] / f), drawn_[1] = (uint32_t)((float)output_[1] / f);
+    }
+    return asked;
+}
+static void one_size(void) {
+    const uint64_t from = FACTORS_1 & ~0xffffull;
+    uint8_t *room = mmap(NULL, SETTINGS + 0x10000 - from, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    assert(room != MAP_FAILED);
+    g_moved = (uint64_t)(uintptr_t)room - from;
+    memcpy(room + (FACTORS - from), (float[]){1.5f, 1.7f, 2, 3, 1.2f}, 20), memcpy(room + (FACTORS_1 - from), (float[]){1.3f, 1.5f, 1.7f, 2}, 16);
+    const uint64_t s = (uint64_t)(uintptr_t)settings_, v = (uint64_t)(uintptr_t)views_;
+    memcpy(room + (SETTINGS - from), &s, 8), memcpy(windows_ + VIEWS, &v, 8), windows_[HOW_MANY] = 1, settings_[UPSCALER] = 2;
+    output_[0] = 1280, output_[1] = 720, drawn_[0] = 853, drawn_[1] = 480;
+    assert(bg3_render_read("600:28/720:27", g_size));
+    assert(!frames(100, 1)); // behind the loading screen nothing is changed
+    bg3_played_from = 100;
+    assert(frames(500, 1) == 1 && drawn_[0] == 1066 && drawn_[1] == 600);
+    bg3_render_docked = 1, output_[0] = 1920, output_[1] = 1080, drawn_[0] = 1600, drawn_[1] = 900;
+    assert(frames(500, 1) == 1 && drawn_[0] == 1280 && drawn_[1] == 720);
+    bg3_render_docked = 0, output_[0] = 1280, output_[1] = 720, drawn_[0] = 853, drawn_[1] = 480;
+    assert(frames(500, 0) <= 2); // a view that doesn't follow isn't asked in every frame
 }
 int main(void) {
     RenderSize two[2];
@@ -64,6 +99,7 @@ int main(void) {
         assert((int)(720 / f) == high && (int)(1280 / f) == high * 16 / 9 && (int)(1080 / docked) == high && (int)(1920 / docked) == high * 16 / 9);
     }
     assert(turns("5:0,2") && g_turns.n == 2 && g_turns.high[1] == 360 && !turns("5:0,") && !turns("0:1") && !turns("5"));
+    one_size();
     puts("render_size: ok");
     return 0;
 }

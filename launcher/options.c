@@ -30,7 +30,7 @@ const Option bg3_options[] = {
     // Normal is 1100 MHz. Docked it always runs at 1523 (BG3_DOCKED_MHZ). What the steps are: platform/os/clock_plan.h
     {"Processor speed (handheld only)", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities, shorter battery life"},
                                          {"Highest", "BG3_CPU_MHZ=1300", "Steadiest, shortest battery life"}}},
-    {"Button Layout", {{"Xbox", NULL, "As in the game's prompts"}, {"Switch", "BG3_BUTTONS=switch", "By the letters on the buttons"}}},
+    {"Button Layout", {{"Xbox", NULL, ""}, {"Switch", "BG3_BUTTONS=switch", ""}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},
 };

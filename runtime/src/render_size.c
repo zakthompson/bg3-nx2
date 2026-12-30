@@ -168,8 +168,13 @@ __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) {
     uint8_t *at = &settings[one ? FSR1_MODE : FSR2_MODE];
     const uint8_t ours = one ? OURS_1 : OURS;
     const int whole = (int)at32(view, OUTPUT + 4);
-    if (*at == ours && g_high == high && g_out == whole) return 0;
+    // The factor was set before anything was drawn, but the view may be older than that: a size that never changes was never taken over (logs 619, 620:
+    // 600 and 540 chosen, 480 drawn). So what is drawn counts, too. Asked for once each: a view that doesn't follow isn't asked in every frame.
+    static int asked, asked_out;
+    const int is = (int)at32(view, DRAWN + 4), right = (is >= high - 1 && is <= high + 1) || (asked == high && asked_out == whole);
+    if (*at == ours && g_high == high && g_out == whole && right) return 0;
     if (!factor(high, whole)) return 0;
+    asked = high, asked_out = whole;
     *at = ours;
     *out = (Resize){view, at32(view, OUTPUT), at32(view, OUTPUT + 4)};
     note(0);

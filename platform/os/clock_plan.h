@@ -56,13 +56,15 @@ static inline uint32_t clock_choice(ClockChoice *c, uint32_t wanted, uint32_t is
     }
     return c->set = wanted;
 }
-// While the player waits for a loading screen (BG3_LOAD_CLOCKS=1): the memory as in the dock, the graphics chip at the usual rate of the mode it is in. The
-// system's own loading mode puts the chip at 306 MHz, and only a moment after it was asked for, so this is looked at again each second (log 581).
+// While the player waits for a loading screen (BG3_LOAD_CLOCKS=1), docked: the memory and the graphics chip at the dock's usual rates. The system's own
+// loading mode puts the chip at 306 MHz, and only a moment after it was asked for, so this is looked at again each second (log 581).
+// Never in handheld mode: with memory and graphics chip raised beside the loading mode the processor does only half as much, though the system still
+// says 1523 MHz (logs 618 to 621: the same work took 505 to 515 ms, in twelve sessions without it 252 to 259). Only what is left of the dock is put back.
 // what: 1 the graphics chip, 2 the memory. The rate to set now; 0: none, so also if the system has a higher one.
 static inline uint32_t clock_load(int what, int docked, uint32_t is) {
-    const uint32_t to = what == 2 || docked ? docked_hz[what] : handheld_hz[what];
-    if (!is || clock_is(is, to)) return 0;
-    return is < to || (!docked && clock_is(is, docked_hz[what])) ? to : 0; // or just taken out of the dock
+    if (!is) return 0;
+    if (!docked) return clock_is(is, docked_hz[what]) ? handheld_hz[what] : 0; // just taken out of the dock
+    return is < docked_hz[what] && !clock_is(is, docked_hz[what]) ? docked_hz[what] : 0;
 }
 static inline uint32_t clock_load_end(int what, int docked, uint32_t is) { // the system sets its own again; what it leaves of ours is put back
     return !docked && clock_is(is, docked_hz[what]) ? handheld_hz[what] : 0;

@@ -402,7 +402,7 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 | Figures beyond 20 m left out: too aggressive | out of the launcher |
 | The player's own party should be animated in each picture, cloth too | built (`conversation.c`, `people_rate.c`). It costs nothing that can be measured: 25.41 ms per picture with it, 25.46 without, 26 stretches each by turns in Act 3 with a party of four (590, handheld clocks, not held at 30) |
 | In conversations and cutscenes nothing should move less often for being far away | built; Lae'zel's scene (593), the helm's with its battle (594, five turns, 1.0% of the pictures late) and the crash (588) play through with it on the console, and all three on the Mac |
-| ASR: black screen that fades in again | A small bright light came back from its 8-bit picture as up to 65,504 times as bright, and the game closed its eye. Found by calculation (`tools/build_upscalers.sh`); fixed; neither the crash scene nor the start of the final battle, fire in the dark in both, has a black picture or a fade with ASR (Mac, a picture a second). On the Switch the helm scene with its battle too (log 598, 622 s, two looks a second): no black picture, 33 of 9,733 late (0.3 %), 0 errors |
+| ASR: black screen that fades in again | It came back for Zak after a first fix (log 619). Two more causes, both seen with a test picture on the Mac's chip (`tools/test_upscalers.sh`), see "ASR's black pictures" below |
 | The beach is seen before the crash scene | The server stood still until the loading screen was over, and then ticked at 150 ms. It now runs at the game's own rate for 9 s after a loading screen. Console, one run with a picture a second (588): the crash scene follows the loading screen at once, no beach and no T-poses before it |
 | Slower with the camera close | The graphics chip needs 19.4 instead of 15.4 ms at 480p, handheld clocks (587: walking the same way, by turns three times each); a picture 26.7 instead of 25.4 ms, not held at 30. Close up one looks along the street instead of down onto it: twice as many models in the shadow maps (3.6 instead of 1.4 ms) and in the picture. Not the cloth. The size that follows the load takes care of it |
 | Icons pop in each time a character's menu opens | The game throws away every picture of the interface that nothing has used for 5 s. Small ones (less than 256 pixels) stay for 10 minutes now (`keep_icons.c`). Mac, party of four: the second time a character's wheel opens none of the 9 to 33 icons is loaded again. The same on the console (596): 30 to 43 at the first opening for each of the four, none at the five after that |
@@ -410,6 +410,21 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 | 600p stayed although "Dynamic Resolution" was shown | The launcher left values of earlier versions in the settings' file. It takes them out at its start now |
 | Real-time reflections off | The Linux version switches them off itself. What shines in blood are highlights and fixed probes |
 | Loading takes long | see below |
+
+**Zak's handheld test of 2026-12-30, 11:15 to 11:40 (logs 618 to 621), and what came of it:**
+
+- **Loading was slower instead of faster in handheld mode, and it was our doing.** With the memory (2133 to 3200 MHz) and the graphics chip (306 to 561 MHz) raised beside the system's
+  loading mode, the processor does half as much, though the system still says 1523 MHz. The same step of work at each start (`[loads]`, one thread) took 505 to 515 ms in these four logs, 252 to
+  259 ms in the twelve handheld ones before that change (563 to 574), 253 to 259 ms in 44 docked ones, and 393 ms docked at 998 MHz (622). So LoadModule took 12.9 s instead of 7.5, Act 3's level
+  89.4 s instead of about 55, and the stretch near 75 %, in which the server's and the client's thread compute 250 to 400 ms per picture, about 30 s instead of 12. What brakes it isn't
+  known (the power it may draw, probably); whether the memory or the graphics chip sets it off isn't, either. Docked tests can't show it. Now nothing is raised in handheld mode beside the system's
+  own loading mode, which also ends right after loading again, as the graphics chip is slow in it. The monitor's lines tell what the processor really does ("CPU really … MHz").
+- **A fixed size other than 480p was never drawn.** 600p (619) and 540p (620) were chosen and 853x480 drawn: the factor was set before the first picture, so nothing seemed to have changed later, but the
+  view was older. Since the sizes became heights (2026-12-30, 02:31). Fixed (`render_size.c`), with a test. What was compared at "600p" since then was compared at 480p.
+- **ASR's black pictures.** It takes the game's exposure out of the picture and puts in one of its own, from a mean brightness, all in 16 bits. (1) A point brighter than 65,504 times the exposure, or a
+  mean above 655, is too large for them: the picture has half its brightness on the Mac's chip. (2) When the game's exposure jumps, the mean follows only within a second, and until then nothing may
+  be left of the picture: black, and it fades in again, as Zak describes. Now the mean is kept in bounds (`tools/build_upscalers.sh`), and ASR gets the exposure compared with one that is near, and starts
+  anew when that has to change (`upscale_asr.cpp`). The game's exposures are logged (`[upscale] exposure`). FSR 3.1 passes the same test as it is.
 
 **The change of level after the Nautiloid's crash (588, 591; docked, clocks at their highest):** 45 s in both. Unloading 4.6 s, loading the level 25.8 (the server's thread alone), swapping 8.2,
 preparing 8.8 to 11.5. In the 8.2 s of swapping one worker unpacks the scene's models and animations (Granny's BitKnit, `1473acb90`: 74% of its samples); an ordinary load has 0.7 s there. Each step of the
@@ -434,7 +449,7 @@ unpacking needs the one before, and the translated code is good, so native code 
 - **The title at once:** its first picture, with at most 3 s of that wait, is as sharp as the one 10 s later (586). So the title waits 1 s at most (`BG3_TITLE_WAIT`); levels wait as before.
 - **One picture of 5 s before the title** (578 to 586, the same each time) is the interface library reading the descriptions of its pages, on one thread, in many small parts. Left alone.
 - **The faster clocks ended too early,** as soon as a world had been drawn for 5 s, though that happens behind the loading screen; and the system set the graphics chip to
-  306 MHz just after we had set it. Now they last until the loading screen is gone and are looked at each second (583). The chip stayed below 49 degrees.
+  306 MHz just after we had set it. Now they last until the loading screen is gone and are looked at each second (583). The chip stayed below 49 degrees. Docked only since log 621, see above.
 - **The level is one thread's work:** the server's, 47 of 54 s (582). The largest part, 8.9 s, is the story engine reading its state. 1.7 s went into searching the lists of the
   map's cells from the front (`quick_cells.c`).
 

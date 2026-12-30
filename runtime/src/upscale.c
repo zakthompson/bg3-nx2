@@ -342,6 +342,11 @@ static int instead(VkCommandBuffer cb) {
 #endif
         depth_state(cb, 0);
     }
+    static float low = 1e30f, high; // of the game's exposure, told whenever the range has become twice as large
+    if (ran && g_frame.exposure > 0 && (g_frame.exposure < low / 2 || g_frame.exposure > high * 2)) {
+        low = fminf(low, g_frame.exposure), high = fmaxf(high, g_frame.exposure);
+        fprintf(stderr, "[upscale] exposure %.3g, so far from %.3g to %.3g\n", g_frame.exposure, low, high);
+    }
     static uint32_t frames;
     if (ran && !frames++)
         fprintf(stderr, "[upscale] first frame, %u things kept, %ux%u to %ux%u, camera %.3f to %.0f, angle %.3f, motion %.3f %.3f, sharp %.2f\n", g_used, g_frame.wide, g_frame.high, g_frame.to_wide, g_frame.to_high, g_frame.near, g_frame.far, g_frame.angle, g_frame.motion_scale[0], g_frame.motion_scale[1], g_frame.sharp);

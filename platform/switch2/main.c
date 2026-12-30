@@ -288,7 +288,7 @@ int main(int argc, char **argv) {
     setenv("BG3_GAME_LEAKS", "3", 0); // memory that the game forgets while one walks: 11 MB a minute (log 613)
     setenv("BG3_TITLE_WAIT", "1", 0); // the first picture of the title is as sharp as one 10 s later (log 586, with 3)
     setenv("BG3_LOAD_FPS", "60", 0); // the wait at the end of a loading screen is counted in pictures: load_state.c
-    setenv("BG3_LOAD_CLOCKS", "1", 0); // while loading the memory as fast as in the dock, and the graphics chip not slower than usual
+    setenv("BG3_LOAD_CLOCKS", "1", 0); // while loading docked: memory and graphics chip not slower than usual; in handheld mode only the system's loading mode
     setenv("BG3_LOCK_TRY_US", "10", 0); // our mutexes are tried for before a thread sleeps: 0.42 +- 0.26 ms, 4 to 5% less per draw (logs 488, 489)
     setenv("BG3_BIND_STAGES", "1", 0); // sets are bound for vertices and pixels only: 2.5% less per draw (log 485)
     setenv("BG3_QUICK_FSR", "1", 0); // FSR 2's largest step with fewer reads: 0.2 ms standing, 0.35 +- 0.4 walking (log 194)
