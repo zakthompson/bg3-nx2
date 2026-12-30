@@ -63,8 +63,9 @@ int main(int argc, char **argv) {
     VkBufferCreateInfo bc = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bc.size = W * H * 8 + 64, bc.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkBuffer buffer; VkMemoryRequirements r; NEED(!CreateBuffer(dev, &bc, nullptr, &buffer)); GetBufferMemoryRequirements(dev, buffer, &r);
     VkDeviceMemory bm = room(r, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT); NEED(!BindBufferMemory(dev, buffer, bm, 0)); uint8_t *map; NEED(!MapMemory(dev, bm, 0, VK_WHOLE_SIZE, 0, (void **)&map));
-    struct Part { const char *what; int frames; float exposure, point; } parts[] = {{"even", 40, 1, 0}, {"a point of 60000", 20, 1, 60000}, {"even again", 20, 1, 0}, {"exposure 0.1, a point of 20000", 20, 0.1f, 20000},
-        {"exposure 0.01", 30, 0.01f, 0}, {"exposure 0.0003", 60, 0.0003f, 0}, {"exposure 0.0003, a point of 200", 20, 0.0003f, 200}, {"exposure 1", 40, 1, 0}, {"exposure 30", 40, 30, 0}, {"three times less", 40, 10, 0}, {"three times more", 40, 30, 0}, {"exposure 0.00001", 40, 0.00001f, 0}, {"none", 20, 0, 0}};
+    struct Part { const char *what; int frames; float exposure, point, light = 0.3f; } parts[] = {{"even", 40, 1, 0}, {"a point of 60000", 20, 1, 60000}, {"even again", 20, 1, 0}, {"exposure 0.1, a point of 20000", 20, 0.1f, 20000},
+        {"exposure 0.01", 30, 0.01f, 0}, {"exposure 0.0003", 60, 0.0003f, 0}, {"exposure 0.0003, a point of 200", 20, 0.0003f, 200}, {"exposure 1", 40, 1, 0}, {"exposure 30", 40, 30, 0}, {"three times less", 40, 10, 0}, {"three times more", 40, 30, 0}, {"exposure 0.00001", 40, 0.00001f, 0}, {"none", 20, 0, 0}, // the game always says 1, and its pictures get brighter and darker, at a cut from one frame to the next
+        {"as at the start", 40, 1, 0}, {"light of 30", 40, 1, 0, 30}, {"from 30 to 0.3", 40, 1, 0}, {"light of 2000", 40, 1, 0, 2000}, {"from 2000 to 0.3", 40, 1, 0}, {"from 0.3 to 0.01", 40, 1, 0, 0.01f}, {"from 0.01 to 3", 40, 1, 0, 3}};
     int bad = 0, at = 0;
     for (const Part &p : parts) {
         float least = 1e9f, most = -1e9f; int wrong = 0;
@@ -73,7 +74,7 @@ int main(int argc, char **argv) {
             const VkImageLayout U = VK_IMAGE_LAYOUT_UNDEFINED, G = VK_IMAGE_LAYOUT_GENERAL, R = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; const VkImageSubresourceRange c = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, z = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
             for (const Bg3Picture *i : {&colour, &motion, &mask, &output}) barrier(i->image, 0, U, G);
             barrier(depth.image, 1, U, G);
-            const VkClearColorValue even = {{0.3f, 0.3f, 0.3f, 1}}, none = {}; const VkClearDepthStencilValue far = {0.01f, 0};
+            const VkClearColorValue even = {{p.light, p.light, p.light, 1}}, none = {}; const VkClearDepthStencilValue far = {0.01f, 0};
             CmdClearColorImage(cb, colour.image, G, &even, 1, &c), CmdClearColorImage(cb, motion.image, G, &none, 1, &c), CmdClearColorImage(cb, mask.image, G, &none, 1, &c), CmdClearColorImage(cb, output.image, G, &none, 1, &c), CmdClearDepthStencilImage(cb, depth.image, G, &far, 1, &z);
             if (p.point > 0) { // 2 by 2
                 const float v = p.point; const int e = ilogbf(v); const uint16_t hv = (uint16_t)((e + 15) << 10 | (int)((ldexpf(v, -e) - 1) * 1024)); uint16_t *q = (uint16_t *)(map + W * H * 8);
@@ -92,7 +93,8 @@ int main(int argc, char **argv) {
             NEED(!EndCommandBuffer(cb)); VkSubmitInfo s = {VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1, s.pCommandBuffers = &cb; NEED(!QueueSubmit(queue, 1, &s, VK_NULL_HANDLE)); NEED(!QueueWaitIdle(queue));
             float sum = 0; int many = 0; const uint16_t *q = (const uint16_t *)map; // away from the point and the edges
             for (uint32_t y = 450; y < 700; y += 10) for (uint32_t x = 40; x < 1240; x += 40) sum += half(q[(y * W + x) * 4]), many++;
-            const float mean = sum / (float)many; if (show) printf(" %.3f", mean);
+            const float mean = sum / (float)many / p.light * 0.3f; // as if all had the light of 0.3
+            if (show) printf(" %.3f", mean);
             if (mean < least || mean != mean) least = mean; if (mean > most) most = mean;
             wrong += !(mean > 0.27f && mean < 0.33f);
         }

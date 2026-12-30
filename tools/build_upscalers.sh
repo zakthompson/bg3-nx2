@@ -29,23 +29,39 @@ if [[ -d $asr/src/backends/vk ]]; then
     python3 -I - "$out/asr" >&2 <<'PATCH'
 import glob, re, struct, sys
 word = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
-def calm(w): # the mean brightness: of logarithms, and then 100 times what it stands for, in 16 bits. One point above their range, or a mean above 655, makes
-    i, body, logs = 5, 0, []            # the exposure 0 and the picture black. No point counts for more than exp(6.4) = 602 now; NMin also gets rid of what is no number
+def calm(w): # The mean brightness, by which the picture is brought into the range of 8 and 16 bits.
+    # 1. It is a mean of logarithms, and then 100 times what it stands for, in 16 bits. One point above their range, or a mean above 655, makes the exposure 0 and
+    #    the picture black. No point counts for more than exp(6.4) = 602 now; NMin also gets rid of what is no number.
+    # 2. It follows the picture within a second. When the picture has become 30 times darker, at a cut from a fire to a dark room, nothing of it was left in 8 bits
+    #    until then: black, and then it faded in. A change to twice or half as bright (0.7) or more is now followed at once.
+    i, body, logs, means, made, one, yes = 5, 0, [], [], {}, 0, 0
     while i < len(w):
         n, op = w[i] >> 16, w[i] & 0xffff
         if op == 11: ext = w[i + 1]
+        elif op == 20: yes = w[i + 1]                                              # OpTypeBool
         elif op == 22 and w[i + 2] == 32: f32 = w[i + 1]
         elif op == 54 and not body: body = i
-        elif op == 12 and w[i + 4] == 28 and w[i + 1] == f32: logs.append(i) # OpExtInst, Log
+        elif op == 131: made[w[i + 2]] = w[i + 3]                                  # OpFSub: 1 - exp(-time)
+        elif op == 43 and w[i + 1] == f32 and w[i + 3] == word(1): one = w[i + 2]
+        elif op == 12 and w[i + 1] == f32 and w[i + 4] == 28: logs.append(i)       # OpExtInst, Log
+        elif op == 12 and w[i + 1] == f32 and w[i + 4] == 50 and made.get(w[i + 6]) == one: means.append(i) # Fma(new - before, that, before)
         i += n
-    w, new = list(w), w[3]
-    for k, at in enumerate(reversed(logs)):
-        to = w[at + 2]
-        w[at + 2] = new + 1 + k
-        w[at + 6:at + 6] = [7 << 16 | 12, f32, to, ext, 79, new + 1 + k, new]
-    w[body:body] = [4 << 16 | 43, f32, new, word(6.4)]
-    w[3] = new + 1 + len(logs)
-    return w, len(logs)
+    if not (yes and one and logs and means): sys.exit("Arm's shader for the brightness has changed")
+    w, new = list(w), w[3] + 2
+    for at in sorted(logs + means, reverse=True):
+        if w[at + 4] == 28:
+            to = w[at + 2]
+            w[at + 2] = new
+            w[at + 6:at + 6] = [7 << 16 | 12, f32, to, ext, 79, new, w[3]]
+            new += 1
+        else:
+            much, part = w[at + 5], w[at + 6]
+            w[at + 6] = new + 2
+            w[at:at] = [6 << 16 | 12, f32, new, ext, 4, much, 5 << 16 | 186, yes, new + 1, new, w[3] + 1, 6 << 16 | 169, f32, new + 2, new + 1, one, part] # FAbs, OpFOrdGreaterThan, OpSelect
+            new += 3
+    w[body:body] = [4 << 16 | 43, f32, w[3], word(6.4), 4 << 16 | 43, f32, w[3] + 1, word(0.7)]
+    w[3] = new
+    return w, len(logs) + len(means)
 def patched(w): # words of SPIR-V; returns them, and how many places of both kinds
     i, body, types, out, eps, stores = 5, 0, {}, set(), [], []
     while i < len(w):
