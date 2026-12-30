@@ -135,6 +135,8 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
 - Clothes, and people in the distance, move in larger steps than on a PC. "Distant characters" in the launcher changes that for people.
 - In handheld mode the processor can run faster ("Processor speed"). That is steadier in cities, but the battery
   doesn't last as long.
+- Photo mode works (press both sticks). Hold the button to take a photo; it is a PNG file on the card, in
+  `bg3-nx2/user/Larian Studios/Baldur's Gate 3/Screenshots`.
 - Save often, and keep a copy of saves that matter to you. This is an early version.
 
 ### Reporting a problem

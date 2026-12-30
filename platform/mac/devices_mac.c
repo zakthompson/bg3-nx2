@@ -1,7 +1,7 @@
 // A controller that types what it reads from a file, and sound that no one hears.
 //
 // BG3_PAD_FILE: each line added to it is a tap of that button ("a", "start", "down"), or holds an axis for half a
-// second ("lx+", "ry-"). A number behind it says for how many milliseconds: "y 2000". "ly- keep" holds it
+// second ("lx+", "ry-"), or taps two buttons at once ("l3+r3"). A number behind it says for how many milliseconds: "y 2000". "ly- keep" holds it
 // during the next line as well. "film" films what comes next (vk_shot.c). tools/pad.sh adds them.
 #include "../os/devices.h"
 #include "../os/events.h"
@@ -51,8 +51,11 @@ void plat_poll(void) {
     char *hold = strchr(line, ' ');
     if (hold) *hold++ = 0;
     uint64_t ms = hold ? strtoull(hold, NULL, 10) : 0;
+    char *second = strchr(line, '+'); // "l3+r3": both at once
+    if (second && second[1]) *second++ = 0;
+    else second = NULL;
     for (int i = 0; i < PAD_BUTTONS; i++)
-        if (!strcmp(line, button[i])) pad.buttons = 1u << i, until = now + (ms ? ms : 100) * 1000000;
+        if (!strcmp(line, button[i]) || (second && !strcmp(second, button[i]))) pad.buttons |= 1u << i, until = now + (ms ? ms : 100) * 1000000;
     for (int i = 0; i < PAD_AXES; i++)
         if (!strncmp(line, axis[i], 2) && line[2]) pad.axis[i] = line[2] == '-' ? -32767 : 32767, until = now + (ms ? ms : 500) * 1000000;
     fprintf(stderr, "[pad] %s%s\n", line, until ? "" : ": no such button");
