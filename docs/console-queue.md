@@ -1033,4 +1033,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   - **What GameThread does in the late pictures of 544 (417 of 40.8 ms against 2,808 of 33.4): it computes 30.0 instead of 25.2 ms (+19%), spread over everything, and waits 10.8 instead of 8.3.** Of the waiting for the drawing (9.9 ms), one thread
     alone is at work for 3.2 ms, two for 3.0, more for 3.1, none for 0.6. The largest single thing it waits for alone is 0.5 ms (`145cbf8e0`, on the main thread). No one job to split or to take out, as the table "Act 3's slow places" in
     `ideas.md` already says for the whole walk. Threads stuck in the driver (its eight places for submissions) are 6% of that waiting on the main thread, 1% in usual pictures.
+- **Log 545, the walk with 1190 MHz and people hidden beyond 20 m, one run: 13 of 4,005 pictures late (0.3%).** Each alone: 29 and 31 (527, 528), 33 and 33 (532, 533); neither: 62 and 44 (525, 530). First run of program 545, which is the published
+  state (without the two switches taken out): ended regularly, no errors.
 
