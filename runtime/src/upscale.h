@@ -18,6 +18,7 @@ typedef struct {
 } Bg3Frame;
 // The upscalers. 0: it didn't run, and the game's own must.
 int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device);
+int bg3_fsr3_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device);
 
 PFN_vkVoidFunction bg3_upscale_function(const char *name, PFN_vkVoidFunction f); // between the game and the driver
 void bg3_upscale_device(VkInstance instance, PFN_vkGetInstanceProcAddr of_instance, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device);

@@ -10,8 +10,8 @@ tools/build_rt.sh aarch64-unknown-none >&2
 sources=(platform/switch2/{main,os_switch2,files_switch2,vulkan_switch2,devices_switch2,monitor,page_test,card_test,spread,log,gpu_cache,driver_times,big_malloc,quick_lock,report_text,error_reports}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,small_textures,first_settings,starts,log_folder,events,pad,pages,blocks,place,save_sender}.c launcher/steam_{wire,net,login,cloud,sync,run}.c
   runtime/src/{elf_loader,tile_steps,pass_time,bind_stages,upscale,lock_try,speakers,sysv_dispatch,threads,profile,save_picture,lua_lazy,game_set,server_tick,people_distance,people_rate,physics_step,cloth_steps,uploads_along,shadow_parts,quick_boxes,quick_spheres,even_time,cloth_beside,render_size,chip_time,visible,unseen,unseen_box,quick_ranges,sun_reach,ui_loop,timeline_scene,conversation,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,overlap,systems,hold_first,waits,unwind,nxi_load,translate,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,alsa_bridge,pulse_bridge,sdl2_bridge,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_effects,corners,joints,vk_fsr,depth_pass,vk_slow,vk_room,vk_slim,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace}.c)
 objects=()
-upscalers="$(tools/build_upscalers.sh switch2)" UPSCALER_DEFINES=""
-[[ -z $upscalers ]] || UPSCALER_DEFINES=-DBG3_ASR
+made="$(tools/build_upscalers.sh switch2)" # so that this ends here if they fail
+{ read -r UPSCALER_DEFINES || true; read -r upscalers || true; } <<<"$made"
 export UPSCALER_DEFINES
 todo=()
 # Reading this clock ends the program on the console (logs 175, 176), but not on the Mac
@@ -30,7 +30,7 @@ fi
 libc="$(aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" $ARCH $LDFLAGS -print-file-name=libc.a)"
 mkdir -p "$out/libc" && (cd "$out/libc" && aarch64-none-elf-ar x "$libc" libc_a-{memcpy,memmove,memset,memcmp,strlen}.o)
 aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=mutexLock,--wrap=gsvGpuMap,--wrap=gsvGpuRegisterMemory,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=calloc,--wrap=memalign,--wrap=aligned_alloc,--wrap=posix_memalign,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_memalign_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=heapGetFreeSize -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
-  "$out"/libc/*.o -lm "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" $upscalers $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
+  "$out"/libc/*.o -lm "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" ${upscalers:+"$upscalers"} $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 [[ -n ${BG3NX_DRIVER_AS_IS:-} ]] || python3 tools/patch_driver.py "$out/bg3-nx2.elf" # its commands in cached memory
 "$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "$(sed -n 's/^#define BG3_VERSION "\(.*\)"/\1/p' platform/os/version.h)" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon=launcher/icon.jpg >/dev/null

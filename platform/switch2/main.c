@@ -158,6 +158,7 @@ static void player_defaults(void) {
         {"BG3_TILE_CACHE_MB", "128"},
         {"BG3_CLOTH_RATE", "6:2,15:4,25:10"}, {"BG3_PEOPLE_DISTANCE", "30"},
         {"BG3_SUN_REACH", "40"}, {"BG3_SERVER_US", "150000"},
+        {"BG3_DOCKED_MHZ", "1523"}, // the highest the console has for games; 40 minutes in Act 3 settle at 57 degrees in the chip (log 555)
         {"BG3_CLOUD", ROOT "/steam.txt"}, // saves go to the Steam cloud, if somebody has signed in
         {"BG3_SHOT_EVERY", "0"}, {"BG3_SHOW_FPS", "0"}, // no pictures for the log, no frame counter
     };

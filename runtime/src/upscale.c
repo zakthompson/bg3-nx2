@@ -3,6 +3,7 @@
 // same images and the camera to the other upscaler, which writes to the same output. If that can't run, the game's own does, from the next frame on.
 //
 //   BG3_UPSCALE=asr      Arm's Accuracy Super Resolution (upscale_asr.cpp), if it was built in
+//              =fsr3     the upscaler of AMD's FSR 3.1 (upscale_fsr3.cpp), the same
 //   BG3_UPSCALE_SEE=1    writes to the log what the steps get, for three of the pictures that are played: image, format, size and constants
 #include "upscale.h"
 #include "vk_ab.h"
@@ -19,9 +20,13 @@ static const struct { uint32_t words; uint64_t is; const char *name; } g_step[ST
 extern volatile uint64_t bg3_world_frames, bg3_played_from;
 
 // Everything by its handle; the kind keeps a view and an image with the same number apart.
-enum { MODULE, PIPELINE, VIEW, IMAGE, BUFFER, MEMORY, SET, LAYOUT, SETS_OF, KINDS };
+enum { KEEP = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT };
+enum { MODULE, VIEW, IMAGE, BUFFER, MEMORY, SET, LAYOUT, SETS_OF, KINDS };
 typedef struct { uint64_t key, a, b; uint32_t c, d, e; } Entry;
 static Entry *g_map;
+static uint32_t g_used;
+static uint8_t g_sets_seen[1 << 16]; // whether a set with this number may be one of g_set, to be asked without the lock
+#define SEEN(set) g_sets_seen[((uint64_t)(set) * 0x9e3779b97f4a7c15ull) >> 48]
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static Entry *entry(int kind, uint64_t handle, int make) { // under the lock
     const uint64_t key = handle * KINDS + (uint64_t)kind + 1;
@@ -30,7 +35,8 @@ static Entry *entry(int kind, uint64_t handle, int make) { // under the lock
     for (size_t n = 0; n < MAP; n++, i = (i + 1) % MAP) {
         if (g_map[i].key == key) return &g_map[i];
         if (!g_map[i].key) {
-            if (!make) return NULL;
+            if (!make || g_used > MAP / 2) return NULL;
+            if (++g_used == MAP / 2) fprintf(stderr, "[upscale] too much to keep\n");
             g_map[i].key = key;
             return &g_map[i];
         }
@@ -41,6 +47,13 @@ static void put(int kind, uint64_t handle, Entry with) {
     pthread_mutex_lock(&g_lock);
     Entry *e = entry(kind, handle, 1);
     if (e) with.key = e->key, *e = with;
+    pthread_mutex_unlock(&g_lock);
+}
+// Another thing had this number before. Without this it would be taken for that
+static void forget(int kind, uint64_t handle) {
+    pthread_mutex_lock(&g_lock);
+    Entry *e = entry(kind, handle, 0);
+    if (e) e->a = e->b = 0, e->c = e->d = e->e = 0;
     pthread_mutex_unlock(&g_lock);
 }
 static int get(int kind, uint64_t handle, Entry *out) {
@@ -62,9 +75,11 @@ static Set *set_of(uint64_t set, int make) { // under the lock; make: it was all
     Set *s = &g_set[g_next % SETS];
     e->c = g_next++ % SETS + 1;
     memset(s, 0, sizeof *s), s->set = set;
+    __atomic_store_n(&SEEN(set), 1, __ATOMIC_RELAXED);
     return s;
 }
 
+static uint64_t g_step_is[STEPS]; // their pipelines
 static PFN_vkCreateShaderModule g_shader;
 static PFN_vkCreateComputePipelines g_pipelines;
 static PFN_vkCreateImageView g_view;
@@ -91,6 +106,9 @@ static int wanted(void) {
 #ifdef BG3_ASR
         if (e && !strcmp(e, "asr")) is = 1;
 #endif
+#ifdef BG3_FSR3
+        if (e && !strcmp(e, "fsr3")) is = 2;
+#endif
         if (e && *e && !is) fprintf(stderr, "[upscale] there is no \"%s\"\n", e);
     }
     return is;
@@ -106,7 +124,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL shader(VkDevice dev, const VkShaderModuleC
         for (uint32_t k = 0; k < n; k++) h = (h ^ in->pCode[k]) * 1099511628211ull;
         if (h == g_step[i].is) step = i + 1, fprintf(stderr, "[upscale] found \"%s\"\n", g_step[i].name);
     }
-    put(MODULE, (uint64_t)*out, (Entry){.c = (uint32_t)step});
+    if (step) put(MODULE, (uint64_t)*out, (Entry){.c = (uint32_t)step});
+    else forget(MODULE, (uint64_t)*out);
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL pipelines(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkComputePipelineCreateInfo *in, const VkAllocationCallbacks *a, VkPipeline *out) {
@@ -115,7 +134,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL pipelines(VkDevice dev, VkPipelineCache ca
         Entry e = {0};
         get(MODULE, (uint64_t)in[i].stage.module, &e);
         if (e.c && in[i].stage.pSpecializationInfo) fprintf(stderr, "[upscale] \"%s\" has %u constants of its own\n", g_step[e.c - 1].name, in[i].stage.pSpecializationInfo->mapEntryCount);
-        put(PIPELINE, (uint64_t)out[i], (Entry){.c = e.c});
+        if (e.c) __atomic_store_n(&g_step_is[e.c - 1], (uint64_t)out[i], __ATOMIC_RELAXED);
         Entry l;
         if (e.c && get(LAYOUT, (uint64_t)in[i].layout, &l)) for (int k = 0; k < 2; k++) {
             const uint64_t one = k ? l.b : l.a;
@@ -143,12 +162,15 @@ static VKAPI_ATTR VkResult VKAPI_CALL image(VkDevice dev, const VkImageCreateInf
     // FSR 2 computes its output, others draw it
     if (wanted() && in->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && in->usage & VK_IMAGE_USAGE_STORAGE_BIT) with.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     const VkResult r = g_image(dev, &with, a, out);
-    if (!r) put(IMAGE, (uint64_t)*out, (Entry){.a = in->usage, .b = in->mipLevels, .c = (uint32_t)in->format, .d = in->extent.width, .e = in->extent.height});
+    if (!r && !(in->usage & KEEP)) forget(IMAGE, (uint64_t)*out);
+    else if (!r) put(IMAGE, (uint64_t)*out, (Entry){.a = in->usage, .b = in->mipLevels, .c = (uint32_t)in->format, .d = in->extent.width, .e = in->extent.height});
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL view(VkDevice dev, const VkImageViewCreateInfo *in, const VkAllocationCallbacks *a, VkImageView *out) {
     const VkResult r = g_view(dev, in, a, out);
-    if (!r) put(VIEW, (uint64_t)*out, (Entry){.a = (uint64_t)in->image, .b = in->subresourceRange.aspectMask, .c = (uint32_t)in->format, .d = in->subresourceRange.baseMipLevel, .e = in->subresourceRange.levelCount});
+    Entry of;
+    if (!r && !(get(IMAGE, (uint64_t)in->image, &of) && of.a)) forget(VIEW, (uint64_t)*out);
+    else if (!r) put(VIEW, (uint64_t)*out, (Entry){.a = (uint64_t)in->image, .b = in->subresourceRange.aspectMask, .c = (uint32_t)in->format, .d = in->subresourceRange.baseMipLevel, .e = in->subresourceRange.levelCount});
     return r;
 }
 static VKAPI_ATTR VkResult VKAPI_CALL buffer(VkDevice dev, VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
@@ -165,6 +187,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL mapped(VkDevice dev, VkDeviceMemory m, VkD
     return r;
 }
 static VKAPI_ATTR void VKAPI_CALL update(VkDevice dev, uint32_t n, const VkWriteDescriptorSet *w, uint32_t copies, const VkCopyDescriptorSet *c) {
+    int any = 0;
+    for (uint32_t i = 0; i < n && !any; i++) any = __atomic_load_n(&SEEN(w[i].dstSet), __ATOMIC_RELAXED);
+    if (!any) {
+        g_update(dev, n, w, copies, c);
+        return;
+    }
     pthread_mutex_lock(&g_lock);
     for (uint32_t i = 0; i < n; i++) {
         Set *s = w[i].dstBinding < SLOTS ? set_of((uint64_t)w[i].dstSet, 0) : NULL;
@@ -181,8 +209,8 @@ static VKAPI_ATTR void VKAPI_CALL update(VkDevice dev, uint32_t n, const VkWrite
 static void now(VkCommandBuffer cb) { if (t.cb != cb) memset(&t, 0, sizeof t), t.cb = cb; }
 static VKAPI_ATTR void VKAPI_CALL bind(VkCommandBuffer cb, VkPipelineBindPoint point, VkPipeline p) {
     if (point == VK_PIPELINE_BIND_POINT_COMPUTE) {
-        Entry e = {0};
-        now(cb), get(PIPELINE, (uint64_t)p, &e), t.step = (int)e.c;
+        now(cb), t.step = 0;
+        for (int i = 0; i < STEPS; i++) if (__atomic_load_n(&g_step_is[i], __ATOMIC_RELAXED) == (uint64_t)p) t.step = i + 1;
     }
     g_bind(cb, point, p);
 }
@@ -292,16 +320,19 @@ static int instead(VkCommandBuffer cb) {
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     int ran = 0;
     pthread_mutex_lock(&one);
-#ifdef BG3_ASR
-    if (g_frame.output.image && g_frame.colour.image && g_frame.depth.image && g_frame.motion.image && wanted() == 1) {
+    if (g_frame.output.image && g_frame.colour.image && g_frame.depth.image && g_frame.motion.image) {
         depth_state(cb, 1);
-        ran = bg3_asr_run(&g_frame, g_dev.phys, g_dev.dev, g_dev.of);
+#ifdef BG3_ASR
+        if (wanted() == 1) ran = bg3_asr_run(&g_frame, g_dev.phys, g_dev.dev, g_dev.of);
+#endif
+#ifdef BG3_FSR3
+        if (wanted() == 2) ran = bg3_fsr3_run(&g_frame, g_dev.phys, g_dev.dev, g_dev.of);
+#endif
         depth_state(cb, 0);
     }
-#endif
     static uint32_t frames;
     if (ran && !frames++)
-        fprintf(stderr, "[upscale] first frame, %ux%u to %ux%u, camera %.3f to %.0f, angle %.3f, motion %.3f %.3f, sharp %.2f\n", g_frame.wide, g_frame.high, g_frame.to_wide, g_frame.to_high, g_frame.near, g_frame.far, g_frame.angle, g_frame.motion_scale[0], g_frame.motion_scale[1], g_frame.sharp);
+        fprintf(stderr, "[upscale] first frame, %u things kept, %ux%u to %ux%u, camera %.3f to %.0f, angle %.3f, motion %.3f %.3f, sharp %.2f\n", g_used, g_frame.wide, g_frame.high, g_frame.to_wide, g_frame.to_high, g_frame.near, g_frame.far, g_frame.angle, g_frame.motion_scale[0], g_frame.motion_scale[1], g_frame.sharp);
     pthread_mutex_unlock(&one);
     static int bad;
     if (ran) bad = 0;
@@ -317,7 +348,7 @@ static int instead(VkCommandBuffer cb) {
 void bg3_upscale_device(VkInstance instance, PFN_vkGetInstanceProcAddr of_instance, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device) {
     g_dev.phys = phys, g_dev.dev = dev, g_dev.of = of_device;
     if (!g_barrier) g_barrier = (PFN_vkCmdPipelineBarrier)of_device(dev, "vkCmdPipelineBarrier"); // the game may use the other kind only
-#if defined __APPLE__ && defined BG3_ASR // the upscalers call these by name; there is no library of Vulkan's to link here
+#if defined __APPLE__ && (defined BG3_ASR || defined BG3_FSR3) // the upscalers call these by name; there is no library of Vulkan's to link here
     extern void bg3_vulkan_by_name(VkInstance, PFN_vkGetInstanceProcAddr);
     bg3_vulkan_by_name(instance, of_instance);
 #else

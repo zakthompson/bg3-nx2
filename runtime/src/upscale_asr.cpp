@@ -3,54 +3,13 @@
 //
 //   BG3_ASR=1 to 4   Arm's own settings: quality, balanced, performance (3, unless set), ultra performance
 #include "upscale.h"
+#include "upscale_vk.h"
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include "host/ffxm_fsr2.h"
 #include "host/backends/vk/ffxm_vk.h"
 using namespace arm;
 
-#ifdef __APPLE__
-static struct {
-    PFN_vkGetPhysicalDeviceFeatures2 features;
-    PFN_vkGetPhysicalDeviceProperties2 properties;
-    PFN_vkGetPhysicalDeviceMemoryProperties memory;
-    PFN_vkEnumerateDeviceExtensionProperties extensions;
-    PFN_vkGetDeviceProcAddr of_device;
-    PFN_vkCmdSetViewport viewport;
-    PFN_vkCmdSetScissor scissor;
-} g_vk;
-extern "C" {
-void bg3_vulkan_by_name(VkInstance i, PFN_vkGetInstanceProcAddr of) {
-#define OF(to, name) *(PFN_vkVoidFunction *)&g_vk.to = of(i, name)
-    OF(features, "vkGetPhysicalDeviceFeatures2"), OF(properties, "vkGetPhysicalDeviceProperties2"), OF(memory, "vkGetPhysicalDeviceMemoryProperties");
-    OF(extensions, "vkEnumerateDeviceExtensionProperties"), OF(of_device, "vkGetDeviceProcAddr"), OF(viewport, "vkCmdSetViewport"), OF(scissor, "vkCmdSetScissor");
-#undef OF
-}
-VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice p, VkPhysicalDeviceFeatures2 *o) { g_vk.features(p, o); }
-VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice p, VkPhysicalDeviceProperties2 *o) { g_vk.properties(p, o); }
-VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMemoryProperties *o) { g_vk.memory(p, o); }
-VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p, const char *l, uint32_t *n, VkExtensionProperties *o) { return g_vk.extensions(p, l, n, o); }
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d, const char *n) { return g_vk.of_device(d, n); }
-VKAPI_ATTR void VKAPI_CALL vkCmdSetViewport(VkCommandBuffer c, uint32_t f, uint32_t n, const VkViewport *v) { g_vk.viewport(c, f, n, v); }
-VKAPI_ATTR void VKAPI_CALL vkCmdSetScissor(VkCommandBuffer c, uint32_t f, uint32_t n, const VkRect2D *r) { g_vk.scissor(c, f, n, r); }
-}
-#endif
-
-static PFN_vkGetDeviceProcAddr g_of_device;
-static PFN_vkCreateImageView g_view;
-static VkImage g_depth; // with a stencil beside the depth: the library would look at it as if there were none
-static VkFormat g_depth_format;
-static VKAPI_ATTR VkResult VKAPI_CALL view(VkDevice dev, const VkImageViewCreateInfo *in, const VkAllocationCallbacks *a, VkImageView *out) {
-    VkImageViewCreateInfo with = *in;
-    if (in->image == g_depth) with.format = g_depth_format, with.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-    return g_view(dev, &with, a, out);
-}
-static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL of_device(VkDevice dev, const char *name) {
-    const PFN_vkVoidFunction f = g_of_device(dev, name);
-    if (!strcmp(name, "vkCreateImageView")) return g_view = (PFN_vkCreateImageView)f, (PFN_vkVoidFunction)view;
-    return f;
-}
 static FfxmSurfaceFormat format_of(VkFormat f) {
     switch (f) {
     case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return FFXM_SURFACE_FORMAT_R11G11B10_FLOAT;
@@ -81,7 +40,7 @@ int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGe
     }
     if (!with.scratchBuffer) {
         static VkDeviceContext device;
-        g_of_device = of, device.vkDevice = dev, device.vkPhysicalDevice = phys, device.vkDeviceProcAddr = of_device;
+        bg3_upscale_of_device(of), device.vkDevice = dev, device.vkPhysicalDevice = phys, device.vkDeviceProcAddr = bg3_upscale_device_function;
         const size_t size = ffxmGetScratchMemorySizeVK(phys, 2);
         void *mem = calloc(1, size);
         if (!mem || (e = ffxmGetInterfaceVK(&with, ffxmGetDeviceVK(&device), mem, size, 2))) { fprintf(stderr, "[upscale] ASR: no interface, 0x%x\n", e); return 0; }
@@ -92,7 +51,7 @@ int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGe
         if (before) return 0; // twice within a second
         before = now, now = nullptr, age = 0;
     }
-    g_depth = f->depth.image, g_depth_format = f->depth.format;
+    bg3_upscale_depth(f->depth.image, f->depth.format);
     if (!now) {
         const char *q = getenv("BG3_ASR");
         const int quality = q && atoi(q) >= 1 && atoi(q) <= 4 ? atoi(q) : 3;

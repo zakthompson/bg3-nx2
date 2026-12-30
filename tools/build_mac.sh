@@ -11,8 +11,8 @@ tools/build_rt.sh aarch64-apple-darwin >&2
 sources=(platform/mac/{main,os_mac,files_mac,touch,watch,vulkan_mac,devices_mac}.c platform/os/{sync,pieces,fds,linux_misc,stdio,archive_cache,first_settings,events,pad,place,save_sender}.c launcher/steam_{wire,net,login,cloud,sync,run}.c
   runtime/src/{elf_loader,tile_steps,pass_time,bind_stages,upscale,lock_try,speakers,sysv_dispatch,threads,profile,save_picture,lua_lazy,game_set,server_tick,people_distance,people_rate,physics_step,cloth_steps,uploads_along,shadow_parts,quick_boxes,quick_spheres,even_time,cloth_beside,render_size,chip_time,visible,unseen,unseen_box,quick_ranges,sun_reach,ui_loop,timeline_scene,conversation,system_rate,prefer,fetch_ahead,cloth_mesh,quick_loads,tree_rate,turns,overlap,systems,hold_first,waits,unwind,nxi_load,translate,move_code,tweaks,spv_index,index_order,order_cache,shadow_model,vk_index,libc_shim,libc_nx2,stubs_shim,vk_bridge,vk_shot,vk_fps,vk_buffer,vk_queue,vk_far_shadow,vk_effects,corners,joints,vk_fsr,depth_pass,vk_slow,vk_room,vk_slim,vk_ab,vk_wait,vk_one_queue,vk_cache,vk_trace,alsa_bridge,pulse_bridge,sdl2_bridge}.c)
 objects=()
-upscalers="$(tools/build_upscalers.sh mac)" defines=()
-[[ -z $upscalers ]] || defines=(-DBG3_ASR)
+made="$(tools/build_upscalers.sh mac)" # so that this ends here if they fail
+{ read -ra defines || true; read -r upscalers || true; } <<<"$made"
 for s in "${sources[@]}"; do
   o="$out/$(basename "$s" .c).o"
   objects+=("$o")
@@ -21,5 +21,5 @@ for s in "${sources[@]}"; do
     clang -std=gnu11 -O2 -g -Wall ${defines[@]+"${defines[@]}"} -Iruntime/include -Iplatform/os/include -I"$BG3_MOLTENVK_DIR/include" -c "$s" -o "$o"
   fi
 done
-clang -g "${objects[@]}" "$BG3NX_FAST/build/rt/aarch64-apple-darwin/release/libbg3rt.a" $upscalers -lcurl -lz -lc++ -o "$out/bg3-mac"
+clang -g "${objects[@]}" "$BG3NX_FAST/build/rt/aarch64-apple-darwin/release/libbg3rt.a" ${upscalers:+"$upscalers"} -lcurl -lz -lc++ -o "$out/bg3-mac"
 echo "$out/bg3-mac"
