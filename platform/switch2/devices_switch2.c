@@ -93,8 +93,9 @@ static void ask_text(void *unused) {
     Result rc = swkbdCreate(&keyboard, 0);
     if (R_SUCCEEDED(rc)) {
         swkbdConfigMakePresetDefault(&keyboard);
-        swkbdConfigSetReturnButtonFlag(&keyboard, 0); // one line
-        swkbdConfigSetStringLenMax(&keyboard, 60);
+        swkbdConfigSetReturnButtonFlag(&keyboard, 0);
+        swkbdConfigSetTextDrawType(&keyboard, SwkbdTextDrawType_Line); // which it only does for up to 32 characters
+        swkbdConfigSetStringLenMax(&keyboard, 32);
         rc = swkbdShow(&keyboard, text, sizeof text);
         swkbdClose(&keyboard);
     }
