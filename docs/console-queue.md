@@ -425,7 +425,8 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
   frame to the next, as at a cut from a fire to a dark room, nothing of it is left until then: black for most of a second, and it fades in again, as Zak describes. Seen with a test picture on the
   Mac's chip (`tools/test_upscalers.sh`; 0.3 to 0.01, 23 frames wrong). Two more ways to the same: one point above 65,504, or a mean above 655, is too large for 16 bits. Now a change to twice or half as
   bright is followed at once, and the mean stays in bounds (`tools/build_upscalers.sh` changes Arm's shader). All 20 cases of the test then stay within 3 %. FSR 3.1 passes as it is. That Zak saw
-  this very thing is likely, not proven: no log says how bright pictures were. The game's exposure isn't part of it, it always says 1 (`[upscale] exposure`, helm scene).
+  this very thing is likely, not proven: no log says how bright pictures were. The game's exposure isn't part of it, it always says 1 (`[upscale] exposure`, helm scene). On the console with the change, the battle at
+  the helm at 600p for 11 minutes: 925 pictures looked at, none black but the one while the game starts (630). There is no run of the same scene that showed the fault before, so this is no proof either.
 - **The Druid Grove's sacred pool (621: 22 to 28 fps in handheld, the chip 37 to 43 ms a picture).** The green light isn't it, 2 to 2.8 ms. It is grass: 2.5 million triangles in the picture itself, 1.7
   to 1.9 million in the depth pass before it, and 1.7 to 2.0 million more in a pass that only notes how far things have moved since the last picture, for the upscaler: 5.2 to 6 ms there, about 1.1 ms
   elsewhere. Leaving out all that this pass draws, in turns, showed what it is: grass, flowers, shrubs, and the figures. Spread plants come with two lists of matrices and nothing else, so they can be told apart by the
