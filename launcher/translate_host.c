@@ -40,7 +40,7 @@ int os_thread_start(void (*f)(void *), void *to, size_t stack) {
     const int failed = pthread_create(&t, &a, run, s);
     pthread_attr_destroy(&a);
     if (failed) free(s);
-    else pthread_detach(t);
+    else pthread_detach(t); // refused on the console (88): the stacks stay until the launcher ends. It translates once
     return failed ? -1 : 0;
 }
 

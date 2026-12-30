@@ -34,7 +34,7 @@ static bool same(const char *name, std::vector<char> &x, std::vector<char> &y, u
 void page_try() {
     GameLook l;
     if (!game_look(TRY "/game", &l)) return;
-    std::thread([] {
+    new std::thread([] { // kept, not detached: the console's library refuses that (88), and std::thread throws then
         appletSetMediaPlaybackState(true); // the console stays awake
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<char> x(8 << 20), y(8 << 20);
@@ -52,5 +52,5 @@ void page_try() {
         snprintf(s, sizeof s, "compared: %d files, %d not the same, %llu bytes, %.0f s", files, other, (unsigned long long)bytes, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         say(s);
         appletSetMediaPlaybackState(false);
-    }).detach();
+    });
 }
