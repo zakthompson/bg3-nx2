@@ -449,7 +449,8 @@ The same walk with none of our changes leaves both behind, too (74,000 shapes, 1
 shape and gives the request back. Mac, nine minutes with it: 0 of these shapes left, 71 requests (6,300 without it, after half the time), and all the memory in use 3,035 MiB before and 3,030 after. The same
 nine minutes without it: 71 MiB more. **On the console** (log 614 against 613, the same walk in Act 2): 2,418 MB free after 4 minutes and 2,444 after 20, before the
 change 2,420 and 2,256. It costs no time: ten laps without it 0 of 8,644 pictures late, with it 1 of 8,735 (615, 616); the 120 of 33,634 in log 614 came at one spot of the
-way and not in the run after it. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
+way and not in the run after it. **Act 3 on the Mac**, the same way through the city: 4,333 MiB in use after 4 minutes and 5,056 after 36 without
+it, 4,419 and 4,576 with it, level from minute 20 on. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
 
 # Done
 
