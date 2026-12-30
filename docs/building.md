@@ -56,3 +56,14 @@ On the console, start homebrew by holding R while opening a game. Opened any oth
 
 The Android build is described in [the Android project's documentation](android/README.md). It hasn't been tested in
 this fork.
+
+## Getting anywhere in the game for a test
+
+`BG3_STORY=<file>` lets a test tell the game's story engine what to do, as the game's own scripts do (`runtime/src/story.c`). The lines of
+the file are carried out and the file is deleted; what they gave is in the log under `[story]`. It looks when something happens in the story, so
+walk a step if nothing comes. Off by default; meant for copies of saves, as it changes the campaign.
+
+    find Teleport                                        names of functions with this text, and the kinds of their arguments
+    ? GetPosition($host,,,)                              a question; empty places are its answers
+    SetImmortal($host, 1)                                a call
+    TeleportToPosition($host, -139, 70, -131, "", 1, 0, 0, 1, 1)

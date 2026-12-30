@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "bg3_cpu.h"
+#include "story.h"
 
 #include <elf.h>
 #include <errno.h>
@@ -457,7 +458,8 @@ static void apply_rela_table(const Bg3ElfImage *img, const Elf64_Rela *rela, siz
                     (*host_cnt)++;
                 } else {
                     /* 2. Cross-module guest export (libOsiris.so / libBink2x64.so / bg3). */
-                    uint64_t guest_va = bg3_elf_find_export(name);
+                    const uint64_t story = bg3_story_import(name); // only with BG3_STORY
+                    uint64_t guest_va = story ? story : bg3_elf_find_export(name);
                     if (guest_va != 0) {
                         target = guest_va;
                         (*sym_cnt)++;

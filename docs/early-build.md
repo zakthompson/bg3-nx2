@@ -22,7 +22,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors (log 555). **Memory is not level:** the game's own still grew by 8 MB a minute at the end, with room for 308 MB. In log 355 it ended at about this level by itself, on the Mac it only grows while walking. A run of an hour and a half has to show whether that ends. An hour in handheld mode: open |
 | Fights: more spells, more kinds of enemies, a whole fight in each act | the helm on the console (594) and five minutes of the final battle on the Mac, everyone acting in turn, with fireballs, lightning, summons and reactions: no errors. No whole fight yet |
 | Way to Act 2 | On the Mac (2026-12-30): from the Blighted Village through the gate at (−160, 332) into the Mountain Pass (level `CRE_Main_A`, never run before), 67 s of loading; the dragon scene at the broken bridge plays without a fault; the ambush of the undead near Trielta Crags runs turn by turn; quicksaves in the fight. 48 min at 30 fps without an error |
-| Act 2 | **not reached yet:** there is no save from it (`tools/list_saves.py`: no `SCL_Main_A` or `INT_Main_A` among the 95 in the cloud). The way there is being played on the Mac. The README claimed otherwise until 2026-12-30 |
+| Act 2 | On the Mac (2026-12-30, 06:05): from the mountain pass into the Shadow-Cursed Lands (`SCL_Main_A`), 40 s of loading; the first conversation, the arrival at the Last Light Inn with Jaheira's roots, and the courtyard at night look right and run at 30 fps. On the Switch: being tried. Moonrise Towers and the fights there not yet |
 | Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
 | Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |
 | README: how to report a problem, what is known not to work | written |
@@ -39,4 +39,4 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - Textures at their lowest, as Act 3 fills the memory.
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.
 - The buttons follow the Xbox prompts, so A is the lower one, unless "Button Layout" says otherwise.
-- Nobody has played it from start to end, and Act 2 hasn't been tried.
+- Nobody has played it from start to end; of Act 2 only the beginning has been seen.
