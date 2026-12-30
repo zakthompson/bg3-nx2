@@ -447,7 +447,8 @@ Mac 1.1 GB. Standing still nothing grows. Snapshots before and after a walk (`to
 
 The same walk with none of our changes leaves both behind, too (74,000 shapes, 1,500 requests). `BG3_GAME_LEAKS=3` (`runtime/src/game_leaks.c`, on by default on the console) lets go of the
 shape and gives the request back. Mac, nine minutes with it: 0 of these shapes left, 71 requests (6,300 without it, after half the time), and all the memory in use 3,035 MiB before and 3,030 after. The same
-nine minutes without it: 71 MiB more. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
+nine minutes without it: 71 MiB more. **On the console** (log 614 against 613, the same walk in Act 2): 2,418 MB free after 4 minutes and 2,444 after 20, before the
+change 2,420 and 2,256. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
 
 # Done
 
