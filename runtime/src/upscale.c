@@ -351,6 +351,33 @@ static int instead(VkCommandBuffer cb) {
     g_frame.cb = NULL;
     return 1;
 }
+// What the upscalers' shaders need and the game may not ask for, as far as the chip can do it
+void bg3_upscale_features(VkInstance instance, PFN_vkGetInstanceProcAddr of, VkPhysicalDevice phys, VkDeviceCreateInfo *ci) {
+    static VkPhysicalDeviceFeatures plain;
+    static VkPhysicalDeviceShaderFloat16Int8Features half;
+    if (!wanted()) return;
+    PFN_vkGetPhysicalDeviceFeatures2 ask = (PFN_vkGetPhysicalDeviceFeatures2)of(instance, "vkGetPhysicalDeviceFeatures2");
+    if (!ask) return;
+    VkPhysicalDeviceShaderFloat16Int8Features h = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+    VkPhysicalDeviceFeatures2 can = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &h};
+    ask(phys, &can);
+    VkPhysicalDeviceFeatures *to = NULL;
+    VkBool32 *to_half = NULL;
+    for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) to = &((VkPhysicalDeviceFeatures2 *)s)->features;
+        else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) to_half = &((VkPhysicalDeviceVulkan12Features *)s)->shaderFloat16;
+        else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES) to_half = &((VkPhysicalDeviceShaderFloat16Int8Features *)s)->shaderFloat16;
+    }
+    if (!to) {
+        if (ci->pEnabledFeatures) plain = *ci->pEnabledFeatures;
+        ci->pEnabledFeatures = to = &plain;
+    }
+    if (!to_half) half = h, half.pNext = (void *)ci->pNext, half.shaderInt8 = VK_FALSE, half.shaderFloat16 = VK_FALSE, to_half = &half.shaderFloat16, ci->pNext = &half;
+    fprintf(stderr, "[upscale] asked for by the game and possible: half precision %u %u, 16 bit numbers %u %u, writing without a format %u %u, more formats %u %u\n", *to_half, h.shaderFloat16, to->shaderInt16,
+            can.features.shaderInt16, to->shaderStorageImageWriteWithoutFormat, can.features.shaderStorageImageWriteWithoutFormat, to->shaderStorageImageExtendedFormats, can.features.shaderStorageImageExtendedFormats);
+    *to_half |= h.shaderFloat16, to->shaderInt16 |= can.features.shaderInt16;
+    to->shaderStorageImageWriteWithoutFormat |= can.features.shaderStorageImageWriteWithoutFormat, to->shaderStorageImageExtendedFormats |= can.features.shaderStorageImageExtendedFormats;
+}
 void bg3_upscale_device(VkInstance instance, PFN_vkGetInstanceProcAddr of_instance, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device) {
     g_dev.phys = phys, g_dev.dev = dev, g_dev.of = of_device;
     if (!g_barrier) g_barrier = (PFN_vkCmdPipelineBarrier)of_device(dev, "vkCmdPipelineBarrier"); // the game may use the other kind only

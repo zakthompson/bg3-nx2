@@ -11,7 +11,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | What | State |
 |---|---|
 | Own resolutions for handheld mode and docked, FSR 1 beside FSR 2, processor speed for handheld mode only | built, being tried on the console |
-| Docked always with the processor at 1523 MHz, the highest rate that the system itself uses | built, off until the temperatures are measured |
+| Docked always with the processor at 1523 MHz, the highest rate that the system itself uses | on by default: 40 minutes docked level off at 57 degrees in the chip (log 555) |
 | What the player changes in the game's graphics menu is still there at the next start | fixed (it was lost at each start from the launcher), to be tried on the console |
 | Started without the launcher: the same settings as with it, not those for tests | built |
 | Logs: the newest 20 stay | built |
@@ -19,7 +19,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | Version number in the launcher and the log; icon of our own | built |
 | Package, notices, licences | built |
 | The whole game downloaded by the launcher in one go | needs Zak's yes: 128 GB into a folder for tests, with Zak's Steam sign-in, deleted afterwards |
-| A long session: an hour and more in one go, with memory watched | 40 minutes queued (log 555), docked at 1523 MHz with temperatures |
+| A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors, memory level (log 555). To watch: the largest free piece shrank from 219 to 103 MB. An hour in handheld mode: open |
 | Fights: more spells, more kinds of enemies, a whole fight in each act | open |
 | Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
 | Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |

@@ -21,6 +21,7 @@ int bg3_asr_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGe
 int bg3_fsr3_run(const Bg3Frame *f, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device);
 
 PFN_vkVoidFunction bg3_upscale_function(const char *name, PFN_vkVoidFunction f); // between the game and the driver
+void bg3_upscale_features(VkInstance instance, PFN_vkGetInstanceProcAddr of, VkPhysicalDevice phys, VkDeviceCreateInfo *ci); // before vkCreateDevice
 void bg3_upscale_device(VkInstance instance, PFN_vkGetInstanceProcAddr of_instance, VkPhysicalDevice phys, VkDevice dev, PFN_vkGetDeviceProcAddr of_device);
 int bg3_upscale_wanted(void); // the game's FSR 2 is to be replaced
 #ifdef __cplusplus

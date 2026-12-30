@@ -4466,6 +4466,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
         if (depth_on && !have) exts[ec++] = VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME, depth_feat.pNext = (void *)ci.pNext, ci.pNext = &depth_feat;
         fprintf(stderr, "[depth] the depth state %s be changed while drawing\n", depth_on ? "can" : "can't");
     }
+    bg3_upscale_features(g_vk_instance, (PFN_vkGetInstanceProcAddr)g_vk_gipa, pd, &ci);
     ci.enabledExtensionCount = ec;
     ci.ppEnabledExtensionNames = exts;
     ci.enabledLayerCount = 0;
