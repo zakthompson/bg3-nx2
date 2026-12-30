@@ -19,7 +19,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | Version number in the launcher and the log; icon of our own | built |
 | Package, notices, licences | built |
 | The whole game downloaded by the launcher in one go | needs Zak's yes: 128 GB into a folder for tests, with Zak's Steam sign-in, deleted afterwards |
-| A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors, memory level (log 555). To watch: the largest free piece shrank from 219 to 103 MB. An hour in handheld mode: open |
+| A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors (log 555). **Memory is not level:** the game's own still grew by 8 MB a minute at the end, with room for 308 MB. A run of an hour and a half has to show whether that ends. An hour in handheld mode: open |
 | Fights: more spells, more kinds of enemies, a whole fight in each act | open |
 | Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
 | Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |
