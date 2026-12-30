@@ -1062,4 +1062,9 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   on that thread.
 - **What a reload does (Mac, profile in steps of 5 s, `W/k/prof_phase.sh`):** the stretch in which only the server's thread works, about 5 s on the Mac and about 30 s on the console, goes at least half to Osiris, the story engine (libOsiris, `15007...` to `1500b...`), which seems to read its whole
   state back in: strings and GUIDs into its tables, facts into its databases. The largest function takes 7.3 %, a dozen take 2 to 7 % each. Over the whole reload nothing of the server's takes more than 6 % by itself. So no quick gain; put aside until after the early build.
-
+- **Log 555, 40 minutes in Act 3, docked with the processor at 1523 MHz, 480p to 600p:** 87 of 72,131 pictures late in play (0.1 %), 0 errors, regular end. The temperatures level off after about 15 minutes: board 49, chip 57, skin 47 degrees (highest 49.8, 57.6,
+  47.9). So `BG3_DOCKED_MHZ=1523` is a player's default now. Memory taken stays at about 8.4 GB, addresses at 5.7 of 32 GB. To watch: the largest free piece of memory shrank from 219 to 103 MB.
+- **Logs 556 and 557, the usual walk at handheld clocks, FSR 2, with 540p (`0,3:28`) and 600p too (`0,3,4:28`):** 37 and 44 of about 4,040 late (480p only: 29, log 548; 37 in 553, which stayed at 480p). Drawn at 540p for about 36 s of the walk in both, at 600p for no
+  time worth naming. So 540p costs little, but there is room for it only part of the time.
+- **Log 558, Arm's ASR ("performance") in turns with the game's FSR 2, handheld clocks, 480p (prog-558):** its first run on the console, 0 errors, regular end. The chip's time 25.1 instead of 26.4 ms (23 turns each); over 35 ms 10.4 instead of 14.4 % of the pictures. In
+  that program one step of the game's FSR 2 still ran beside ASR for nothing, and the masks for fire and glass were stale; repeated with that put right in log 561. The game's FSR 2 runs without `BG3_QUICK_FSR` in these turns, so 0.2 to 0.35 ms slower than usual.
