@@ -37,7 +37,7 @@ static Entry *entry(int kind, uint64_t handle, int make) { // under the lock
         if (g_map[i].key == key) return &g_map[i];
         if (!g_map[i].key) {
             if (!make || g_used > MAP / 2) return NULL;
-            if (++g_used == MAP / 2) fprintf(stderr, "[upscale] too much to keep\n");
+            if (++g_used >= 4096 && !(g_used & (g_used - 1))) fprintf(stderr, "[upscale] %u things kept%s\n", g_used, g_used == MAP / 2 ? ": no room for more" : "");
             g_map[i].key = key;
             return &g_map[i];
         }
@@ -410,7 +410,7 @@ static VKAPI_ATTR void VKAPI_CALL barrier2(VkCommandBuffer cb, const VkDependenc
 }
 static VKAPI_ATTR void VKAPI_CALL dispatch(VkCommandBuffer cb, uint32_t x, uint32_t y, uint32_t z) {
     static int see = -1;
-    if (see < 0) see = getenv("BG3_UPSCALE_SEE") != NULL;
+    if (see < 0) { const char *e = getenv("BG3_UPSCALE_SEE"); see = e && atoi(e) > 0; }
     if (t.cb == cb && t.step == 1) {
         const int off = bg3_ab_off("upscale"), was = __atomic_exchange_n(&g_off, off, __ATOMIC_RELAXED);
         if (see && was != off) fprintf(stderr, "[upscale] from here: %s\n", off ? "the game's own" : "the other");
@@ -446,6 +446,10 @@ PFN_vkVoidFunction bg3_upscale_function(const char *name, PFN_vkVoidFunction f) 
     TAKE("vkCmdDispatch", g_dispatch, dispatch);
     TAKE("vkCreatePipelineLayout", g_layout, layout);
     TAKE("vkAllocateDescriptorSets", g_allocate, allocate);
+    // Only to be told in the log, so not in front of every barrier of a player's
+    static int see = -1;
+    if (see < 0) { const char *e = getenv("BG3_UPSCALE_SEE"); see = e && atoi(e) > 0; }
+    if (!see) return f;
     TAKE("vkCmdPipelineBarrier", g_barrier, barrier);
     TAKE("vkCmdPipelineBarrier2", g_barrier2, barrier2);
     TAKE("vkCmdPipelineBarrier2KHR", g_barrier2, barrier2);

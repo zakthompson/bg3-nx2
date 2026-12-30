@@ -69,7 +69,9 @@ static int change(size_t i, size_t from, size_t to, int on) {
 }
 // Says how much there is whenever it has changed by 256 MiB. Not under the lock.
 static void tell(void) {
-    const size_t now = pieces_taken(), told = __atomic_load_n(&g_told, __ATOMIC_RELAXED), step = 256u << 20;
+    static size_t step; // BG3_PIECES_TELL=<MiB>: more often, to follow slow growth
+    if (!step) { const char *v = getenv("BG3_PIECES_TELL"); step = (size_t)(v && atoi(v) > 0 ? atoi(v) : 256) << 20; }
+    const size_t now = pieces_taken(), told = __atomic_load_n(&g_told, __ATOMIC_RELAXED);
     if (now < told + step && now + step > told) return;
     __atomic_store_n(&g_told, now, __ATOMIC_RELAXED);
     fprintf(stderr, "[mem] in pieces: %zu MiB, of which %zu announced; %zu MiB of addresses\n", now >> 20, __atomic_load_n(&g_pages, __ATOMIC_RELAXED) >> 8, pieces_reserved() >> 20);
