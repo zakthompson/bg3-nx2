@@ -4,15 +4,16 @@
 //   FIRST   what wasn't loaded, or is out by the wider limits:     out = out | test
 //   SECOND  and of that only what is out by the narrow limits too: out = out & test
 //
-// So the first test says nothing about what isn't loaded, and the second nothing about what is and stays so. Together that is nearly
-// everything, but the game does the whole test for all, four at a time, with a square root and a division for each. In Act 3 the two
+// So the first test says nothing about what isn't loaded (84% in Act 3), and the second nothing about what is and stays so. And of what is
+// tested one reason is enough. But the game does the whole test for all, four at a time, with a square root and a division for each. In Act 3 the two
 // take two thirds of the system's time, 0.4 to 0.6 ms per frame (log 544), and GameThread does them itself or waits for them.
 //
-//   BG3_QUICK_SPHERES=1  sixteen at a time; leaves them alone if all are settled, and works out the size only if the planes and the
-//                        distance leave anything open. With BG3_AB=spheres:<seconds> in turns with the game's own way. Logs every 300 frames.
+//   BG3_QUICK_SPHERES=1  sixteen at a time; leaves them alone if all are settled. Else first the distance and an estimate of the size, and only
+//                        for what these leave open the planes, and then the size as the game does it. With BG3_AB=spheres:<seconds>
+//                        in turns with the game's own way. Logs every 300 frames.
 //   BG3_QUICK_SPHERES=2  does it both ways and logs how many came out differently, which should be none. Slower.
 //
-// The result is the same to the bit: the same steps in the same order for what is tested, and what is left out couldn't change it.
+// The result is the same to the bit: each reason is worked out in the same steps, and what is left out couldn't change it.
 #include "quick_spheres.h"
 #include "vk_ab.h"
 #include "../../platform/os/os.h"
@@ -48,7 +49,7 @@ typedef struct {
     uint32_t n;                          // there is room up to the next four
     int second;
 } Spheres;
-typedef struct { uint32_t settled, sized; } Did; // how many weren't looked at, and for how many the size was worked out
+typedef struct { uint32_t settled, planes, sized; } Did; // how many weren't looked at, for how many the planes were needed, and for how many the size as the game works it out
 
 static inline uint32x4_t size_out(float32x4_t squared, float32x4_t radius, float32x4_t inverse, float32x4_t near, float32x4_t least, float32x4_t scale) {
     const float32x4_t away = vsqrtq_f32(squared);
@@ -57,12 +58,22 @@ static inline uint32x4_t size_out(float32x4_t squared, float32x4_t radius, float
     t = vmulq_f32(t, t), u = vmulq_f32(t, t), u = vmulq_f32(u, u), u = vmulq_f32(u, t), u = vmulq_f32(u, scale);
     return vcleq_f32(vdivq_f32(radius, d), u);
 }
+// Whether a thing is certainly too small, without a root and a division: with a distance that is a little too short, both sides of the
+// comparison only get worse for "out", by far more than rounding could make up for. If it says no, or a number is odd, nothing is known.
+static inline uint32x4_t surely_small(float32x4_t squared, float32x4_t radius, float32x4_t inverse, float32x4_t near, float32x4_t least, float32x4_t scale) {
+    const float32x4_t away = vmulq_f32(vmulq_f32(squared, vrsqrteq_f32(squared)), vdupq_n_f32(0.995f)); // the estimate is right to 1 in 256
+    const float32x4_t t = vminq_f32(vmulq_f32(inverse, away), near), d = vmaxq_f32(vsubq_f32(away, radius), least);
+    const float32x4_t t2 = vmulq_f32(t, t), t4 = vmulq_f32(t2, t2), u = vmulq_f32(vmulq_f32(vmulq_f32(t4, t4), t2), scale); // t to the tenth
+    const uint32x4_t usual = vandq_u32(vcgtq_f32(u, vdupq_n_f32(1e-25f)), vandq_u32(vcgezq_f32(radius), vcltq_f32(radius, vdupq_n_f32(1e25f))));
+    return vandq_u32(usual, vcleq_f32(radius, vmulq_f32(vmulq_f32(d, u), vdupq_n_f32(0.999f))));
+}
 static Did test(const Spheres *s) {
     const float32x4_t near = vld1q_f32((const float *)(uintptr_t)(NEAR + g_bg3_moved)), least = vld1q_f32((const float *)(uintptr_t)(LEAST + g_bg3_moved));
     const float32x4_t inverse = vdupq_n_f32(1.0f / s->limit), scale = vdupq_n_f32(s->scale), more = vdupq_n_f32(s->more), most = vld1q_f32(s->eye + 12);
     const float32x4_t eye[3] = {vld1q_f32(s->eye), vld1q_f32(s->eye + 4), vld1q_f32(s->eye + 8)};
     const uint32x4_t turned = vdupq_n_u32(s->second ? 0 : ~0u); // what still counts: with the first test the bits that aren't set, with the second those that are
-    Did did = {0, 0};
+    const int estimates = s->scale > 0 && s->limit > 0 && vminvq_f32(least) > 1e-10f && vminvq_f32(near) > 0;
+    Did did = {0, 0, 0};
     const uint32_t n = (s->n + 3) / 4 * 4;
     for (uint32_t i = 0; i < n; i += 16) {
         const int fours = n - i < 16 ? (int)(n - i) / 4 : 4;
@@ -72,27 +83,37 @@ static Did test(const Spheres *s) {
             did.settled += (uint32_t)fours * 4;
             continue;
         }
+        // The distance and the estimate for all sixteen; mostly that is all.
+        uint32x4_t out[4], left = vdupq_n_u32(0);
+        float32x4_t squared[4];
         for (int q = 0; q < fours; q++) {
-            if (!vmaxvq_u32(open[q])) {
-                did.settled += 4;
-                continue;
-            }
             const uint32_t k = i + 4 * (uint32_t)q;
-            const float32x4_t x = vld1q_f32(s->at[0] + k), y = vld1q_f32(s->at[1] + k), z = vld1q_f32(s->at[2] + k), radius = vld1q_f32(s->radius + k);
-            const float32x4_t dx = vsubq_f32(x, eye[0]), dy = vsubq_f32(y, eye[1]), dz = vsubq_f32(z, eye[2]);
-            const float32x4_t squared = vaddq_f32(vmulq_f32(dz, dz), vaddq_f32(vmulq_f32(dy, dy), vmulq_f32(dx, dx)));
+            const float32x4_t radius = vld1q_f32(s->radius + k);
+            const float32x4_t dx = vsubq_f32(vld1q_f32(s->at[0] + k), eye[0]), dy = vsubq_f32(vld1q_f32(s->at[1] + k), eye[1]), dz = vsubq_f32(vld1q_f32(s->at[2] + k), eye[2]);
+            squared[q] = vaddq_f32(vmulq_f32(dz, dz), vaddq_f32(vmulq_f32(dy, dy), vmulq_f32(dx, dx)));
             float32x4_t far = vaddq_f32(vld1q_f32(s->reach + k), more);
             far = vaddq_f32(vbslq_f32(vcltq_f32(far, most), far, most), radius);
-            uint32x4_t out = vcleq_f32(vmulq_f32(far, far), squared);
-            const float32x4_t behind = vsubq_f32(vdupq_n_f32(0), radius);
-            for (int32_t p = 0; p < s->n_planes; p++) {
-                const float *of = s->planes + 16 * p;
-                const float32x4_t zd = vaddq_f32(vmulq_f32(vld1q_f32(of + 8), z), vld1q_f32(of + 12)), yx = vaddq_f32(vmulq_f32(vld1q_f32(of + 4), y), vmulq_f32(vld1q_f32(of), x));
-                out = vorrq_u32(out, vcleq_f32(vaddq_f32(zd, yx), behind));
+            out[q] = vcleq_f32(vmulq_f32(far, far), squared[q]);
+            if (estimates) out[q] = vorrq_u32(out[q], surely_small(squared[q], radius, inverse, near, least, scale));
+            left = vorrq_u32(left, vbicq_u32(open[q], out[q]));
+        }
+        if (vmaxvq_u32(left))
+            for (int q = 0; q < fours; q++) {
+                if (!vmaxvq_u32(vbicq_u32(open[q], out[q]))) continue;
+                const uint32_t k = i + 4 * (uint32_t)q;
+                const float32x4_t radius = vld1q_f32(s->radius + k), x = vld1q_f32(s->at[0] + k), y = vld1q_f32(s->at[1] + k), z = vld1q_f32(s->at[2] + k), behind = vsubq_f32(vdupq_n_f32(0), radius);
+                for (int32_t p = 0; p < s->n_planes; p++) {
+                    const float *of = s->planes + 16 * p;
+                    const float32x4_t zd = vaddq_f32(vmulq_f32(vld1q_f32(of + 8), z), vld1q_f32(of + 12)), yx = vaddq_f32(vmulq_f32(vld1q_f32(of + 4), y), vmulq_f32(vld1q_f32(of), x));
+                    out[q] = vorrq_u32(out[q], vcleq_f32(vaddq_f32(zd, yx), behind));
+                }
+                did.planes += 4;
+                if (!vmaxvq_u32(vbicq_u32(open[q], out[q]))) continue;
+                out[q] = vorrq_u32(out[q], size_out(squared[q], radius, inverse, near, least, scale)), did.sized += 4;
             }
-            if (vmaxvq_u32(vbicq_u32(open[q], out))) out = vorrq_u32(out, size_out(squared, radius, inverse, near, least, scale)), did.sized += 4;
-            const uint32x4_t was = vld1q_u32(s->out + k);
-            vst1q_u32(s->out + k, s->second ? vandq_u32(was, out) : vorrq_u32(was, out));
+        for (int q = 0; q < fours; q++) {
+            const uint32x4_t was = vld1q_u32(s->out + i + 4 * q);
+            vst1q_u32(s->out + i + 4 * q, s->second ? vandq_u32(was, out[q]) : vorrq_u32(was, out[q]));
         }
     }
     return did;
@@ -101,7 +122,7 @@ static Did test(const Spheres *s) {
 // ---- In the game
 uint64_t bg3_spheres_first_on, bg3_spheres_second_on;
 static int g_way, g_off; // 0: not asked for; 1: quick; 2: both, and compares
-typedef struct { uint64_t calls, spheres, ns, settled, sized; } Count; // of the first test, and of the second
+typedef struct { uint64_t calls, spheres, ns, settled, planes, sized; } Count; // of the first test, and of the second
 static struct { Count of[2]; uint64_t wrong; } g_did;
 static __thread struct { uint64_t since; uint32_t *own, *out, n, room; int second; } g_now;
 extern char bg3_spheres_first_hook[], bg3_spheres_second_hook[];
@@ -129,7 +150,7 @@ __attribute__((used)) uint64_t bg3_spheres_begin(const Regs *r, uint64_t second)
         memcpy(g_now.own, s.out, room * 4), g_now.out = s.out, g_now.n = room, s.out = g_now.own;
     }
     const Did did = test(&s);
-    ADD(of[second].settled, did.settled), ADD(of[second].sized, did.sized);
+    ADD(of[second].settled, did.settled), ADD(of[second].planes, did.planes), ADD(of[second].sized, did.sized);
     if (g_way == 2) return 1;
     ADD(of[second].ns, os_monotonic_ns() - since);
     return 0;
@@ -197,7 +218,7 @@ void bg3_quick_spheres_frame(void) {
     side[was].frames++;
     for (int k = 0; k < 2; k++) {
 #define TAKE(what) side[was].of[k].what += __atomic_exchange_n(&g_did.of[k].what, 0, __ATOMIC_RELAXED)
-        TAKE(calls), TAKE(spheres), TAKE(ns), TAKE(settled), TAKE(sized);
+        TAKE(calls), TAKE(spheres), TAKE(ns), TAKE(settled), TAKE(planes), TAKE(sized);
     }
     __atomic_store_n(&g_off, bg3_ab_off("spheres"), __ATOMIC_RELAXED);
     if (++frame % 300) return;
@@ -208,7 +229,7 @@ void bg3_quick_spheres_frame(void) {
         for (int k = 0; k < 2; k++) {
             const Count *c = &side[w].of[k];
             fprintf(stderr, "; %s test: %.1f times, %.0f things, %.3f ms", k ? "second" : "first", (double)c->calls / per, (double)c->spheres / per, (double)c->ns / 1e6 / per);
-            if (!w) fprintf(stderr, ", %.0f settled before, size of %.0f", (double)c->settled / per, (double)c->sized / per);
+            if (!w) fprintf(stderr, ", %.0f settled before, planes for %.0f, size of %.0f", (double)c->settled / per, (double)c->planes / per, (double)c->sized / per);
         }
         if (g_way == 2) fprintf(stderr, "; %llu came out differently so far", (unsigned long long)__atomic_load_n(&g_did.wrong, __ATOMIC_RELAXED));
         fprintf(stderr, "\n");
