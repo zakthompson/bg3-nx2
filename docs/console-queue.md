@@ -1041,4 +1041,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   27 pairs: no gain shown. 384 of 3,466 pictures late (11.1%; 12.4% in log 544, the same view without it). The times of the turns with waiting are missing: there were fewer than 500 asks. On by default for the waits it
   avoids (log 544: 89, of up to 8 ms).
 - **Log 548, the usual walk in Act 3 with both on (program 549), normal clocks, held at 30:** 29 of 4,046 pictures late (0.7%); without them 62 and 44 (525, 530). One walk. No errors, regular end.
+- **Logs 549 and 550, the usual walk docked with the docked clocks, 480p to 600p:** 1 late picture of 4,039 with the processor at 998 MHz, 0 of 4,040 at 1523 (`BG3_DOCKED_MHZ=1523`). Degrees at the end (board, chip, skin): 46.1, 53.6, 44.4 and 46.9, 54.3, 45.2,
+  still rising in both, and the second began warmer. A long run has to show where it ends (`W/k/soak.sh`). The rate is set and taken back as planned.
+- **Log 551, the walk at handheld clocks with FSR 1 (`BG3_UPSCALER=1`):** 40 late pictures (FSR 2: 29, log 548), the chip's time 18.5 instead of 22 ms on average over 14 frames each. So a cheaper upscaler doesn't make Act 3 steadier at 480p; it could make room for more pixels.
 

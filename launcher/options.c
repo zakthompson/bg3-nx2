@@ -14,7 +14,7 @@ const Option bg3_options[] = {
     {"Resolution when docked", {{"480p to 600p", NULL, "By the load"},
                                 {"480p", "BG3_RENDER_DOCKED=0:27", "Softer, always the same"},
                                 {"600p", "BG3_RENDER_DOCKED=4:27", "Sharpest, less even in busy places"}}},
-    {"Upscaling", {{"FSR 2", NULL, "Smooth edges, more detail"}, {"FSR 1", "BG3_UPSCALER=1", "Faster, but rougher; 600p is 554p with it"}}},
+    {"Upscaling", {{"FSR 2", NULL, "Smooth edges, more detail"}, {"FSR 1", "BG3_UPSCALER=1", "Rougher edges, less work for the graphics chip; 554p instead of 600p"}}},
     // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
     {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},

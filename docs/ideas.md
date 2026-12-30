@@ -271,6 +271,8 @@ FSR 2 takes about 4.2 ms of the graphics chip's time at 480p with handheld clock
 | DLSS | **No** (Zak, 2026-12-29): it needs NVIDIA's closed library, and a driver function that ours was built without |
 | Nintendo's own | No public way to it was found |
 
+What a cheaper one brings: FSR 1 takes about 3.5 ms off the graphics chip per frame on the Act 3 walk, and no fewer pictures are late, as the processor is the limit there at 480p (log 551). The gain would be in more pixels at the same rate, for example 600p in handheld mode.
+
 **First step for all of them:** catch what the game hands to its upscaler: the picture, depth, motion, the shift within a pixel, exposure. Either where it calls FSR 2, or at the 15 functions with which it calls DLSS, which we would provide ourselves. After the early build.
 
 ## A buffer of finished pictures (built 2026-12-26: `BG3_BUFFER`, `vk_buffer.c`)

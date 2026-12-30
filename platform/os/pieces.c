@@ -123,6 +123,8 @@ void *pieces_map(size_t size, int usable) {
     }
     pthread_mutex_unlock(&g_lock);
     if (!p) tell_refused(size);
+    // The game's allocator asks for ever larger ranges, one more with each load of a save; whether the addresses last is to be seen in the log
+    if (size >= (size_t)512 << 20) fprintf(stderr, "[mem] a range of %zu MiB: %s; %zu of %zu MiB of addresses\n", size >> 20, p ? "given" : "refused", pieces_reserved() >> 20, g_count * PIECE >> 20);
     tell();
     return p;
 }
