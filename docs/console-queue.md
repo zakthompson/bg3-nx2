@@ -1019,3 +1019,6 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 
 - **Log 538, the same with the turns swapped, and both together** (30 pairs, walking): near map 0.47 ± 0.34 ms, far map 0.69 ± 0.34 per picture; of the chip's time 1.9 and 3.5 ± 0.3. As the
   maps were quite empty, a real cache would save a part of this. Not built.
+- **Logs 535 to 540: two ideas for the graphics driver that gain nothing** (one Act 3 walk with each, one without). The main picture's depth with the driver's table of hidden blocks from
+  the first pass on: chip 26.1 against 26.5 ms per frame. The 480p images compressed: 26.5 against 26.4. Both taken out again.
+

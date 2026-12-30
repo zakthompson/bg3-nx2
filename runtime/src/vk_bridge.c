@@ -70,7 +70,6 @@
 #include "fetch_ahead.h"
 #include "pass_time.h"
 #include "bind_stages.h"
-#include "depth_cull.h"
 #include "lock_try.h"
 #include "cloth_mesh.h"
 #include "turns.h"
@@ -5052,20 +5051,6 @@ static void chip_only(VkDevice dev, VkMemoryAllocateInfo *in) {
         return;
     }
 }
-/* The console's driver compresses images to draw into only from 2 MiB on (NATIVE_COMPRESSED_MIN_B), which spares the graphics chip's memory. At 480p
- * most of the picture's are just below: 853x480 with 4 bytes is 1.6 MiB. BG3_SMALL_TARGETS=<KiB>: an image with memory to itself of at least so much asks
- * for 2 MiB, which the driver rounds up to 4. */
-static void small_targets(VkMemoryAllocateInfo *in) {
-    static int least = -1;
-    static uint32_t told;
-    if (least < 0) least = getenv("BG3_SMALL_TARGETS") ? atoi(getenv("BG3_SMALL_TARGETS")) : 0;
-    if (least < 64 || in->allocationSize < (VkDeviceSize)least << 10 || in->allocationSize >= 2 << 20) return;
-    const VkBaseInStructure *n = in->pNext;
-    while (n && n->sType != VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) n = n->pNext;
-    if (!n || !((const VkMemoryDedicatedAllocateInfo *)n)->image) return;
-    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 40) LOGI("an image of %llu KiB gets 2 MiB, so that it can be compressed", (unsigned long long)in->allocationSize >> 10);
-    in->allocationSize = 2 << 20;
-}
 /* Whether this is one of the large blocks into which the game writes its models. The graphics chip may cache those, but only
  * while there is also some memory in the CPU's cache: see platform/switch2/gpu_cache.c. */
 static int for_gpu_cache(VkDevice dev, PFN_vkAllocateMemory alloc, const VkMemoryAllocateInfo *in) {
@@ -5116,7 +5101,7 @@ static int too_large_a_block(const VkMemoryAllocateInfo *in) {
 static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     VkMemoryAllocateInfo info = *(const VkMemoryAllocateInfo *)(uintptr_t)SYSV_ARG1(c), *in = &info;
     if (too_large_a_block(in)) return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_OUT_OF_DEVICE_MEMORY);
-    chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in), small_targets(in);
+    chip_only((VkDevice)(uintptr_t)SYSV_ARG0(c), in);
     int cache = for_gpu_cache((VkDevice)(uintptr_t)SYSV_ARG0(c), (PFN_vkAllocateMemory)ctx, in);
     uint64_t t0 = vk_now_ns();
     if (cache) plat_vk_gpu_cached(1);
@@ -5565,7 +5550,6 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     }
     if (!host_fn) return 0;
     host_fn = (void *)bg3_bind_stages_function(name, (PFN_vkVoidFunction)host_fn);
-    host_fn = (void *)bg3_depth_cull_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_slim_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_one_queue(name, bg3_vk_queue_function(name, bg3_vk_slow_function(name, bg3_chip_function(name, (PFN_vkVoidFunction)host_fn))));
