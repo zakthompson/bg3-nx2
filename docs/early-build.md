@@ -27,6 +27,8 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | The programs name no folder of the computer they were built on | `tools/package.sh` checks it |
 | Loading again and again in one session | nine loads of Act 3 are fine on the console, memory stays level (log 552); the addresses that ran low are fixed |
 | Loading a save while playing takes about 100 s in Act 3 | looked at: one thread does it, in many small parts, about 30 s of it the story engine reading its state. Stays so for now, to be told to players |
+| The first load, from the start to Act 3 | was 145 s, is 97 now (578, 583; docked, one run each), without the time for which the title waits for a press. How long a load while playing takes now isn't measured |
+| Zak's feedback of 2026-12-30 (sizes, button layout, icons, crash scene and more) | table in `docs/console-queue.md` |
 
 ## Known, and to be told to players
 
