@@ -6,7 +6,8 @@
 //                                 from near to far); 1: the same as 20:3,30:10; 0 or unset: every frame, as the game does it.
 //                                 A figure that no view has, neither the picture nor a shadow, is moved as if it were a step further.
 //   BG3_CLOTH_RATE=<the same>     for their clothes and hair that hang freely, which cost more than their bones.
-//                                 With BG3_AB=bones:<seconds>, cloth:<seconds> or bones+cloth:<seconds> in turns with the game's way.
+//                                 With BG3_AB=bones:<seconds>, cloth:<seconds> or bones+cloth:<seconds> in turns with the game's way,
+//                                 with BG3_AB=party:<seconds> or scenes:<seconds> in turns without the exceptions below.
 //
 // The camera isn't close to those who play: with the controller the player's own figure is about 11 m away. So "near" has to reach
 // well beyond that. When it is further from everyone in the picture, as in the view from above, all distances grow by as much:
@@ -25,6 +26,9 @@
 // With BG3_PEOPLE_CAST=<frames> only for so long after the game has first named them, and after each time they begin to move again.
 // That system does nothing while the game loads. So nobody rests then either, or the scene would begin a second or two late.
 //
+// Members of the party and their clothes move in every frame, wherever the camera is: they are what one looks at. The same goes for
+// all who are seen while a conversation or a scene has the camera (conversation.c); the ship in the sky moved in jerks before.
+//
 // Cloth: a check at the start of the game's function for one piece. It is left the same way. A piece whose figure rests too gets
 // its turn after the figure has moved, or it would hang where the figure was before. The game evens out the time step it gives the
 // simulation over about a hundred frames; that value is set here, or the cloth would fly after a figure that has walked on.
@@ -33,6 +37,7 @@
 #include "people_rate.h"
 #include "keep.h"
 #include "people_distance.h"
+#include "conversation.h"
 #include "vk_ab.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -138,6 +143,8 @@ static uint32_t g_nearest = 0x7f800000; // of the figures seen in this frame, sq
 static struct { const void *of; uint32_t frame, since; } g_cast[CAST][WAYS]; // since: when that began
 static uint32_t g_plays, g_cast_for; // BG3_PEOPLE_CAST=<frames>: only for so long they never rest; 0: always
 
+static uint32_t g_party_on = 1; // the party's own figures and their cloth move in every frame, too (BG3_AB=party: for comparing)
+static uint32_t g_scene; // whether a conversation or a scene has the camera: who is seen then moves in every frame, however far away
 static uint32_t mix(const void *p) { return (uint32_t)(((uint64_t)(uintptr_t)p >> 4) * 0x9e3779b97f4a7c15u >> 40); }
 static Known *known(const void *of, int make) {
     const uint32_t now = __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
@@ -212,6 +219,8 @@ __attribute__((used)) uint64_t bg3_rate_bones(const Picture *p, uint64_t *x, flo
     const float apart = bg3_people_apart(p->at);
     const int cast = plays((const void *)(uintptr_t)x[13]);
     uint32_t n = !__atomic_load_n(&bg3_rate_runs, __ATOMIC_RELAXED) || cast == NEWLY ? 1 : every(&g_bones, apart, seen);
+    const uint32_t ours = __atomic_load_n(&g_party_on, __ATOMIC_RELAXED) && bg3_party_has(p);
+    if (ours || (seen && __atomic_load_n(&g_scene, __ATOMIC_RELAXED))) n = 1;
     if (seen && apart >= 0) note_nearest(apart);
     Known *k = known(p, 1);
     if (k) {
@@ -239,7 +248,8 @@ __attribute__((used)) int bg3_rate_cloth(uint8_t *cloth, float *time) {
     Known *k = p ? known(cloth, 1) : NULL, *figure = p ? known(p, 0) : NULL;
     if (figure && __atomic_load_n(&g_frame, __ATOMIC_RELAXED) - __atomic_load_n(&figure->frame, __ATOMIC_RELAXED) > 2) figure = NULL;
     if (k) {
-        const uint32_t n = every(&g_cloth, bg3_people_apart(p->at), figure ? (int)__atomic_load_n(&figure->seen, __ATOMIC_RELAXED) : 1);
+        const int seen = figure ? (int)__atomic_load_n(&figure->seen, __ATOMIC_RELAXED) : 1;
+        const uint32_t n = (__atomic_load_n(&g_party_on, __ATOMIC_RELAXED) && bg3_party_has(p)) || (seen && __atomic_load_n(&g_scene, __ATOMIC_RELAXED)) ? 1 : every(&g_cloth, bg3_people_apart(p->at), seen);
         const uint32_t moves = figure ? __atomic_load_n(&figure->moves, __ATOMIC_RELAXED) : 0, rate = figure ? __atomic_load_n(&figure->every, __ATOMIC_RELAXED) : 1;
         uint32_t frames = 1; // that it moves by now
         if (goes_on(k)) {
@@ -330,6 +340,8 @@ int bg3_people_rate_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
 void bg3_people_rate_frame(void) {
     static uint32_t on[2];
     if (!g_bones.n && !g_cloth.n) return;
+    __atomic_store_n(&g_party_on, (uint32_t)!bg3_ab_off("party"), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_scene, (uint32_t)(bg3_conversation_on() && !bg3_ab_off("scenes")), __ATOMIC_RELAXED);
     const uint32_t bones = g_bones.n && !bg3_ab_off("bones"), cloth = g_cloth.n && !bg3_ab_off("cloth");
     __atomic_store_n(&bg3_rate_bones_on, bones, __ATOMIC_RELAXED), __atomic_store_n(&bg3_rate_cloth_on, cloth, __ATOMIC_RELAXED);
     on[0] += bones, on[1] += cloth;

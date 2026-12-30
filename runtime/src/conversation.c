@@ -1,4 +1,4 @@
-// Whether a conversation or a scene has the camera.
+// Whether a conversation or a scene has the camera, and which figures are the party's.
 //
 // The game keeps lists of all things that have certain parts, one for each question that its systems ask. A list is found by its number, and that
 // at an address of its own. This counts such lists in every frame, at the start of ecl::TimelineCameraSystem (1421e7010), when nobody changes them.
@@ -33,6 +33,9 @@ static const uint32_t CAMERAS = 0x7c385f0 /* what has a SceneCameraBehavior */, 
 static const uint64_t LINGER = 500000000; // one scene may follow the other; ns
 static int g_fps;
 static uint64_t g_until; // so long it counts as a conversation
+enum { PARTY_MOST = 16 };
+static uint64_t g_party[PARTY_MOST]; // the members' figures, 0: none
+static const uint64_t VISUAL = 0x147d5e3f8; // where the kind of ls::VisualComponent is: a figure and 8 bytes more
 extern int bg3_render_docked; // render_size.c
 
 __asm__(".text\n.p2align 4\n.globl " SYM("bg3_conversation_hook") "\n" SYM("bg3_conversation_hook") ":\n"
@@ -53,6 +56,33 @@ static int count(uint64_t world, uint64_t number) {
     for (uint32_t k = 0; of && k < n; k++) all += (int)at32(at64(of + k * 0x40ull + 0x30) + 0x1ec);
     return all;
 }
+// The figure of a thing: things with the same components lie together in `some`, which has a table from kinds to places, and there a page of components
+static uint64_t figure(uint64_t some, uint32_t place, uint16_t kind) {
+    const uint64_t kinds = at64(some + 0x1a0), slots = at64(some + 0x1b0), pages = at64(some + 0x138);
+    uint32_t i = 0;
+    for (uint16_t is = 0; i < at32(some + 0x19c); i++) if (memcpy(&is, (const void *)(uintptr_t)(kinds + i * 2ull), 2), is == kind) break;
+    if (i == at32(some + 0x19c) || !pages) return 0;
+    const uint64_t page = at64(pages + (place & 0xffff) * 8ull), of = page ? at64(page + *(const uint8_t *)(uintptr_t)(slots + i) * 16ull) : 0;
+    return of ? at64(of + (place >> 16) * 16ull) : 0;
+}
+static int party(uint64_t world, uint64_t *to) { // the figures of the things in the party's list
+    const uint64_t lists = at64(world + 0x198);
+    const int32_t i = (int32_t)at32(0x140000000 + g_moved + PARTY);
+    if (!lists || i < 0) return 0;
+    const uint64_t list = lists + (uint64_t)i * 0x58, of = at64(list + 0x30);
+    const uint32_t n = at32(list + 0x2c);
+    const uint16_t kind = at32(VISUAL + g_moved) & 0x7fff;
+    int all = 0;
+    for (uint32_t k = 0; of && k < n; k++) {
+        const uint64_t some = at64(of + k * 0x40ull + 0x30), places = at64(some + 0x1f0);
+        for (uint32_t j = 0; places && j < at32(some + 0x1ec) && all < PARTY_MOST; j++) to[all++] = figure(some, at32(places + j * 4ull), kind);
+    }
+    return all;
+}
+int bg3_party_has(const void *who) {
+    for (int i = 0; who && i < PARTY_MOST; i++) if (__atomic_load_n(&g_party[i], __ATOMIC_RELAXED) == (uint64_t)(uintptr_t)who) return 1;
+    return 0;
+}
 int bg3_conversation_on(void) { return os_monotonic_ns() < __atomic_load_n(&g_until, __ATOMIC_RELAXED); }
 int bg3_conversation_rate(int cap) {
     if (!g_fps || cap <= g_fps || cap >= 60 || __atomic_load_n(&bg3_render_docked, __ATOMIC_RELAXED)) return cap;
@@ -62,6 +92,9 @@ __attribute__((used)) void bg3_conversation_look(uint64_t world) {
     if (count(world, 0x140000000 + g_moved + CAMERAS) > 0 && count(world, 0x140000000 + g_moved + PARTY) > 0 &&
         count(world, 0x140000000 + g_moved + FIGHTING) <= 0)
         __atomic_store_n(&g_until, os_monotonic_ns() + LINGER, __ATOMIC_RELAXED);
+    uint64_t now[PARTY_MOST] = {0};
+    party(world, now);
+    for (int i = 0; i < PARTY_MOST; i++) if (g_party[i] != now[i]) __atomic_store_n(&g_party[i], now[i], __ATOMIC_RELAXED);
     char text[400];
     int n = 0;
     for (int i = 0; i < g_asks; i++) {
@@ -80,7 +113,7 @@ int bg3_conversation_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint
     }
     const char *fps = getenv("BG3_SCENE_FPS");
     g_fps = fps && atoi(fps) >= 15 ? atoi(fps) : 0;
-    if (!g_asks && !g_fps && !bg3_corners_wanted()) return 0;
+    if (!g_asks && !g_fps && !bg3_corners_wanted() && !getenv("BG3_PEOPLE_RATE") && !getenv("BG3_CLOTH_RATE")) return 0;
     const Fn *f = (const Fn *)(meta + HEADER);
     uint32_t i = 0;
     while (i < fns && f[i].va != SYSTEM) i++;

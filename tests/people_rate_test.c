@@ -8,6 +8,10 @@
 static int g_off_bones, g_off_cloth;
 int bg3_ab_off(const char *name) { return !strcmp(name, "bones") ? g_off_bones : !strcmp(name, "cloth") ? g_off_cloth : 0; }
 uint32_t bg3_people_watch = 1;
+static int g_conversation;
+static const void *g_friend; // a member of the party
+int bg3_conversation_on(void) { return g_conversation; }
+int bg3_party_has(const void *who) { return who && who == g_friend; }
 static float g_camera[3];
 static int g_no_camera;
 float bg3_people_apart(const float *at) {
@@ -231,6 +235,19 @@ int main(void) {
     g_off_bones = 1, next(), assert(moves(a, b, 0.25f, 1)), next(), assert(moves(a, b, 0.25f, 1));
     g_off_bones = 0, next(), assert(TIMES((void)0) <= 8);
 
+    // In a conversation whoever is seen moves in every frame, however far away; the others don't.
+    a->flags[0x24] = 0x3e, a->at[0] = 200, next();
+    for (int t = 0; t < 40; t++) moves(a, b, 0.25f, 1), next();
+    assert(TIMES((void)0) <= 8);
+    g_conversation = 1, next(), moves(a, b, 0.25f, 1), next(), assert(TIMES((void)0) == 60);
+    a->flags[0x24] = 0, next(), assert(TIMES((void)0) < 60), a->flags[0x24] = 0x3e;
+    g_conversation = 0, next(), assert(TIMES((void)0) <= 8);
+
+    // Members of the party in every frame, seen or not; only they.
+    g_friend = a, next(), moves(a, b, 0.25f, 1), next(), assert(TIMES((void)0) == 60);
+    a->flags[0x24] = 0, next(), assert(TIMES((void)0) == 60), a->flags[0x24] = 0x3e;
+    g_friend = b, next(), assert(TIMES((void)0) <= 8), g_friend = NULL;
+
     // Cloth: every 4th frame from 10 m on, with all the time, and a time step for the simulation that is never too long.
     static Cloth c;
     Figure wearer = {.at = {15}, .flags = {[0x24] = 0x3e}};
@@ -276,6 +293,13 @@ int main(void) {
         }
         assert(turns == 20);
     }
+    g_someone = 25, next(), wearer.at[0] = 30, g_conversation = 1, next(); // and in a conversation in every frame
+    for (int t = 0; t < 12; t++, next()) moves(&wearer, &w, 0.03125f, 1), hangs(&c, 0.03125f);
+    for (int t = 0; t < 12; t++, next()) moves(&wearer, &w, 0.03125f, 1), assert(hangs(&c, 0.03125f) && g_passed == 0.03125f);
+    g_conversation = 0, g_friend = &wearer, next(); // and that of a member of the party
+    for (int t = 0; t < 12; t++, next()) moves(&wearer, &w, 0.03125f, 1), hangs(&c, 0.03125f);
+    for (int t = 0; t < 12; t++, next()) moves(&wearer, &w, 0.03125f, 1), assert(hangs(&c, 0.03125f) && g_passed == 0.03125f);
+    g_friend = NULL, next();
     g_someone = 25, g_cloth = was, next();
     g_off_cloth = 1, next();
     for (int t = 0; t < 9; t++) assert(hangs(&c, 0.03125f) && g_passed == 0.03125f), next();

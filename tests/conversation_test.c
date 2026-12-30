@@ -29,7 +29,7 @@ int main(void) {
     const uint32_t end[2] = {0xa8c17bfd /* ldp x29, x30, [sp], #16 */, 0xd65f03c0 /* ret */};
     memcpy(w, start, 16), memcpy(w + 16, end, 8);
     // The numbers of the lists lie here instead of in the game.
-    static uint8_t numbers[0x20000];
+    static uint8_t numbers[0x140000];
     const uint64_t moved = (uint64_t)(uintptr_t)numbers - 0x140000000 - PARTY, exec = (uint64_t)(uintptr_t)code.exec;
     assert(CAMERAS - PARTY + 4 <= sizeof numbers && FIGHTING > PARTY && FIGHTING - PARTY + 4 <= sizeof numbers);
     assert(!bg3_conversation_code(meta, 2, code.rw, 0x4000, exec, moved) && !memcmp(w, start, 16)); // not asked for
@@ -52,6 +52,27 @@ int main(void) {
     things(1, 2), things(3, 1), run(exec + 0x40), assert(!bg3_conversation_on() && bg3_conversation_rate(30) == 30), things(3, 0); // a battle that has scene cameras
     things(1, 37), run(exec + 0x40), assert(bg3_conversation_on() && bg3_conversation_rate(30) == 24);
     assert(bg3_conversation_rate(60) == 60 && bg3_conversation_rate(20) == 20 && bg3_conversation_rate(24) == 24); // not held, or lower already
+    // The party's figures, from the same list: four things of one kind, whose components lie on two pages
+    static const char who[5] = "abcd";
+    static uint8_t pages[2][3 * 16], visuals[2][4 * 16];
+    static uint64_t page[2];
+    const uint16_t kinds[3] = {0x11, 0x7ce, 0x812};
+    const uint8_t slots[3] = {0, 2, 1};
+    const uint32_t places[4] = {0x00000, 0x20000, 0x10001, 0x30001}, kind = 0x87ce, three = 3; // (which on the page) << 16 | page; the top bit of a kind isn't part of it
+    uint8_t *const party_things = g_things[2];
+    memcpy(numbers + (VISUAL - 0x140000000 - PARTY), &kind, 4), memcpy(party_things + 0x19c, &three, 4);
+    put(party_things + 0x1a0, kinds), put(party_things + 0x1b0, slots), put(party_things + 0x1f0, places);
+    run(exec + 0x40), assert(!bg3_party_has(who)); // no pages yet
+    for (int i = 0; i < 2; i++) page[i] = (uint64_t)(uintptr_t)pages[i], put(pages[i] + 2 * 16, visuals[i]);
+    put(party_things + 0x138, page);
+    run(exec + 0x40), assert(!bg3_party_has(NULL) && !bg3_party_has(who)); // without a figure yet
+    for (int i = 0; i < 4; i++) put(visuals[places[i] & 0xffff] + (places[i] >> 16) * 16, who + i);
+    run(exec + 0x40);
+    for (int i = 0; i < 4; i++) assert(bg3_party_has(who + i));
+    assert(!bg3_party_has(NULL) && !bg3_party_has(visuals));
+    things(2, 3), run(exec + 0x40), assert(bg3_party_has(who + 2) && !bg3_party_has(who + 3)), things(2, 4);
+    const uint32_t other = 0x813;
+    memcpy(numbers + (VISUAL - 0x140000000 - PARTY), &other, 4), run(exec + 0x40), assert(!bg3_party_has(who)); // things without a figure
     bg3_render_docked = 1, assert(bg3_conversation_rate(30) == 30), bg3_render_docked = 0;
     things(1, 0), run(exec + 0x40), assert(bg3_conversation_rate(30) == 24); // the next scene may follow at once
     os_sleep_ns(LINGER + 50000000), run(exec + 0x40), assert(!bg3_conversation_on() && bg3_conversation_rate(30) == 30);
