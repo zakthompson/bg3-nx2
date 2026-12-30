@@ -42,7 +42,7 @@ There is no release to download yet; [Building and testing](docs/building.md) sa
 two ways to get the game's files: the launcher downloads them on the Switch 2, or you do that on a computer and copy them.
 
 **Open the homebrew menu with the console's whole memory:** hold R while you start any game, and the menu opens in its place.
-Opened from the album it has too little memory, and the launcher says so.
+If it has too little memory, the launcher says so when you choose Play.
 
 ### Everything on the Switch 2
 
@@ -106,7 +106,8 @@ bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folder
 
 **3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
 time it prepares the game, which takes about a minute and a half: it translates the game's program for the console, and writes
-smaller copies of its largest textures (3.5 GB), so that they load faster. Then the game starts.
+smaller copies of its largest textures (3.5 GB), so that they load faster. Then the game starts, and once it generates its
+shaders, which takes another minute and a half before the first page. Later starts reach the title in about 35 seconds.
 
 ### Saves and updates
 
@@ -121,6 +122,8 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
 
 - The buttons work as on an Xbox controller, as the game's prompts show them: its A is the lower button, its B the right one. "Button Layout"
   in the launcher changes that to the letters on the console's own buttons.
+- For names, of your character or of a save, the console's keyboard opens.
+- The opening film can be skipped: hold B (on the right, as on an Xbox controller).
 - "Quit Game" ends on the HOME menu, not in the homebrew menu.
 - After saving, wait about 20 seconds before you close the game. It goes on writing after the sign is gone, also behind the
   HOME menu. If you close it sooner, it takes up to 14 seconds to finish the save; a very large one may still be lost.
