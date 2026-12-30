@@ -160,6 +160,7 @@ static void player_defaults(void) {
         {"BG3_CLOTH_RATE", "6:2,15:4,25:10"}, {"BG3_PEOPLE_DISTANCE", "30"},
         {"BG3_SUN_REACH", "40"}, {"BG3_SERVER_US", "150000"},
         {"BG3_DOCKED_MHZ", "1523"}, // the highest the console has for games; 40 minutes in Act 3 settle at 57 degrees in the chip (log 555)
+        {"BG3_DOCKED_OUTPUT", "1080"}, // a walk through Act 3: 0 of 4259 pictures late, drawn at 540 to 720p (log 592)
         {"BG3_RENDER_SIZE", "480,540,600,660,720:28/480,540,600,660,720:27"}, // as large as the graphics chip has time for, never below 480p (Zak, 2026-12-30)
         {"BG3_BUTTONS", "xbox"}, // as the game's prompts show them (the same day)
         {"BG3_CLOUD", ROOT "/steam.txt"}, // saves go to the Steam cloud, if somebody has signed in
