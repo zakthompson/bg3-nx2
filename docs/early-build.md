@@ -15,14 +15,16 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | What the player changes in the game's graphics menu is still there at the next start | fixed (it was lost at each start from the launcher), to be tried on the console |
 | Started without the launcher: the same settings as with it, not those for tests | built |
 | Logs: the newest 20 stay | built |
-| Says why it can't start: homebrew menu opened as an applet, the game's program missing | built, to be tried |
+| Says why it can't start: homebrew menu opened as an applet, the game's program missing | the message about the missing program is right on the console (2026-12-30); the one for the applet not tried |
 | Version number in the launcher and the log; icon of our own | built |
 | Package, notices, licences | built |
 | The whole game downloaded by the launcher in one go | needs Zak's yes: 128 GB into a folder for tests, with Zak's Steam sign-in, deleted afterwards |
 | A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors (log 555). **Memory is not level:** the game's own still grew by 8 MB a minute at the end, with room for 308 MB. In log 355 it ended at about this level by itself, on the Mac it only grows while walking. A run of an hour and a half has to show whether that ends. An hour in handheld mode: open |
 | Fights: more spells, more kinds of enemies, a whole fight in each act | the helm on the console (594) and five minutes of the final battle on the Mac, everyone acting in turn, with fireballs, lightning, summons and reactions: no errors. No whole fight yet |
 | Way to Act 2 | On the Mac (2026-12-30): from the Blighted Village through the gate at (−160, 332) into the Mountain Pass (level `CRE_Main_A`, never run before), 67 s of loading; the dragon scene at the broken bridge plays without a fault; the ambush of the undead near Trielta Crags runs turn by turn; quicksaves in the fight. 48 min at 30 fps without an error |
-| Act 2 | On the Mac (2026-12-30, 06:05): from the mountain pass into the Shadow-Cursed Lands (`SCL_Main_A`), 40 s of loading; the first conversation, the arrival at the Last Light Inn with Jaheira's roots, and the courtyard at night look right and run at 30 fps. On the Switch: being tried. Moonrise Towers and the fights there not yet |
+| Act 2 | Runs (2026-12-30). **On the Switch** at handheld clocks and 480p, at the Last Light Inn: loaded in 48 s; walking between gate and courtyard 79 of 4,653 pictures late in the first run, 0 of 4,692 in the second (logs 600, 601). **On the Mac**, reached with the test tool `BG3_STORY`: the arrival at the inn with Jaheira's roots, the Moonrise Towers with the whole scene in the throne room, the mind flayer colony with eight minutes of fighting (binding, silence, raised zombies), then the passage to Act 3 (`INT_Main_A`) with Gortash and Orin up to the camp at Wyrm's Lookout. No errors. Not seen: the Gauntlet of Shar, Reithwin's fights, the end of Ketheric |
+| Start of Act 3 | On the Mac (2026-12-30), from the night attack at Wyrm's Lookout: the fight that jumps between the camp and the Astral Plane, then `BGO_Main_A` with Rivington and the South Span Checkpoint, 30 fps, no errors. Reached with `BG3_STORY`, so not the way a player gets there |
+| Closing the game from the HOME menu | **Was a fault:** the game was ended wherever it stood, a save being written was lost, and once it was shown as a crash (log 600). Now a save goes on behind the HOME menu, and closing waits for it, 14 s at most, as the system allows 15. The game goes on for long after "saving" is off the screen: 15 to 20 s for a save of 24 MB, nearly all of it packing on one core (log 609). Closed 3 s after a quicksave: whole after 11.3 s, no crash message (log 608). The largest saves seen have 33 MB; by calculation those need about 21 s, so saving and closing in the same moment can still lose one |
 | Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
 | Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |
 | README: how to report a problem, what is known not to work | written |
@@ -39,4 +41,5 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - Textures at their lowest, as Act 3 fills the memory.
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.
 - The buttons follow the Xbox prompts, so A is the lower one, unless "Button Layout" says otherwise.
-- Nobody has played it from start to end; of Act 2 only the beginning has been seen.
+- After saving, wait 20 seconds before closing the game: it goes on writing after the sign is gone.
+- Nobody has played it from start to end; Act 2 only in a few places.

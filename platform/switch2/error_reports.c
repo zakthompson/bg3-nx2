@@ -57,7 +57,11 @@ void switch2_error_reports(int newest, int all_names) { // looks at so many repo
             continue;
         }
         const int fields = report_text(body, size < BODY ? size : BODY, all_names, text, sizeof text);
-        if (!strstr(text, "CrashReportFlag=yes")) continue;
+        if (!strstr(text, "CrashReportFlag=yes")) {
+            const char *code = strstr(text, "ErrorCode="), *program = strstr(text, "ProgramId=");
+            if (all_names) fprintf(stderr, "[reports] %s UTC, no crash: %.*s %.*s\n", date, code ? (int)strcspn(code, ";") : 0, code ? code : "", program ? (int)strcspn(program, ";") : 0, program ? program : "");
+            continue;
+        }
         fprintf(stderr, "[reports] %s UTC, %u bytes, %d fields: %s\n", date, size, fields, text);
     }
     serviceClose(&reports);

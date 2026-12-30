@@ -5,6 +5,7 @@
 #include "os.h"
 #include "sync.h"
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -219,24 +220,57 @@ ssize_t lx_write(int fd, const void *buf, size_t n) {
     gm_unlock(&g_lock);
     return total ? (ssize_t)total : r;
 }
-// Saves being written, for save_sender.c
+// Saves being written, for save_sender.c and for closing the program. The game makes the parts of a save in Temp/<its name>, there puts them into one file, and at last
+// copies that to the other saves (it never renames one); its state "Save" (load_state.c) ends before the file is even begun.
 void (*lx_save_written)(void);
-static int g_saves[8]; // fd + 1
+static uint64_t g_save_begun, g_save_seen; // when the first part was opened, or 0; when something last happened to a part or to the file
+static struct { int fd; int temp; uint64_t since; } g_saves[8]; // fd + 1
+uint64_t lx_save_patience = 20000000000; // after that long without anything it has failed
+static double since(uint64_t t) { return (double)(os_monotonic_ns() - t) / 1e9; }
 static void save_opened(const char *path, int flags, int fd) {
+    if (fd < 0 || !(flags & LX_O_ACCMODE)) return;
     const size_t n = strlen(path);
-    if (!lx_save_written || fd < 0 || !(flags & LX_O_ACCMODE) || n < 4 || strcmp(path + n - 4, ".lsv")) return;
-    for (int i = 0; i < 8; i++) {
+    const char *temp = strstr(path, "/Temp/");
+    const int part = temp && strstr(temp, "__"), whole = n > 4 && !strcmp(path + n - 4, ".lsv"); // not Temp/Story
+    if (!part && !whole) return;
+    const uint64_t now = os_monotonic_ns();
+    __atomic_store_n(&g_save_seen, now, __ATOMIC_RELEASE);
+    uint64_t never = 0;
+    if (part) __atomic_compare_exchange_n(&g_save_begun, &never, now, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    for (int i = 0; whole && i < 8; i++) {
         int none = 0;
-        if (__atomic_compare_exchange_n(&g_saves[i], &none, fd + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+        if (!__atomic_compare_exchange_n(&g_saves[i].fd, &none, fd + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) continue;
+        g_saves[i].temp = part, g_saves[i].since = now;
+        return;
     }
 }
 static int file_closed(int fd) {
-    int save = -1;
-    for (int i = 0; lx_save_written && i < 8; i++) if (__atomic_load_n(&g_saves[i], __ATOMIC_ACQUIRE) == fd + 1) save = i;
-    if (save >= 0) __atomic_store_n(&g_saves[save], 0, __ATOMIC_RELEASE); // before the number can be given to another file
+    int save = -1, temp = 0;
+    uint64_t opened = 0;
+    for (int i = 0; i < 8; i++) if (__atomic_load_n(&g_saves[i].fd, __ATOMIC_ACQUIRE) == fd + 1) save = i;
+    struct lx_stat st = {0};
+    if (save >= 0) {
+        temp = g_saves[save].temp, opened = g_saves[save].since;
+        lx_file_stat(fd, &st);
+    }
+    const uint64_t begun = __atomic_load_n(&g_save_begun, __ATOMIC_ACQUIRE);
+    if (save >= 0) __atomic_store_n(&g_saves[save].fd, 0, __ATOMIC_RELEASE); // before the number can be given to another file
     const int r = lx_file_close(fd);
-    if (save >= 0) lx_save_written();
+    if (save < 0) return r;
+    __atomic_store_n(&g_save_seen, os_monotonic_ns(), __ATOMIC_RELEASE);
+    fprintf(stderr, "[save] %s: %.1f MB in %.1f s", temp ? "put together" : "copied to the others", (double)st.size / 1e6, since(opened));
+    if (!temp) __atomic_store_n(&g_save_begun, 0, __ATOMIC_RELEASE);
+    if (begun) fprintf(stderr, ", %.1f s after its first part", since(begun));
+    fprintf(stderr, "\n");
+    if (lx_save_written) lx_save_written();
     return r;
+}
+int lx_saving(void) {
+    for (int i = 0; i < 8; i++) if (__atomic_load_n(&g_saves[i].fd, __ATOMIC_ACQUIRE)) return 1;
+    if (!__atomic_load_n(&g_save_begun, __ATOMIC_ACQUIRE)) return 0;
+    if (os_monotonic_ns() - __atomic_load_n(&g_save_seen, __ATOMIC_ACQUIRE) < lx_save_patience) return 1;
+    __atomic_store_n(&g_save_begun, 0, __ATOMIC_RELEASE);
+    return 0;
 }
 int lx_close(int fd) {
     if (fd < FIRST) return file_closed(fd);
@@ -356,20 +390,26 @@ ssize_t lx_writev(int fd, const struct lx_iovec *v, int n) {
     return total;
 }
 ssize_t lx_sendfile(int out, int in, int64_t *off, size_t n) {
-    char buf[16384];
+    // Large steps: the console asks another program for each, and the game copies its saves with this.
+    const size_t step = n < (1 << 20) ? n : 1 << 20;
+    char *buf = malloc(step ? step : 1);
+    if (!buf) return fail(ENOMEM);
     size_t total = 0;
+    ssize_t bad = 0;
     while (total < n) {
-        size_t want = n - total < sizeof buf ? n - total : sizeof buf;
+        size_t want = n - total < step ? n - total : step;
         ssize_t got = off ? lx_pread(in, buf, want, *off) : lx_read(in, buf, want);
-        if (got < 0) return total ? (ssize_t)total : -1;
-        if (got == 0) break;
+        if (got <= 0) { bad = got; break; }
         ssize_t put = lx_write(out, buf, (size_t)got);
-        if (put < 0) return total ? (ssize_t)total : -1;
+        if (put < 0) { bad = put; break; }
         if (off) *off += put;
         total += (size_t)put;
         if (put < got) break;
     }
-    return (ssize_t)total;
+    const int e = errno;
+    free(buf);
+    errno = e;
+    return bad && !total ? -1 : (ssize_t)total;
 }
 
 // ---- Making them

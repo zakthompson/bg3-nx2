@@ -1,12 +1,15 @@
 // The console's controllers, sound and system events.
 #include "../os/devices.h"
 #include "../os/os.h"
+#include "../os/save_sender.h"
+#include "switch2.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <switch.h>
 
-extern volatile int g_bg3_should_quit;
+int bg3_load_state(void); // runtime/src/load_state.c
+int lx_saving(void);      // platform/os/fds.c
 
 // ---- Controllers and the system. Every controller is the same player. The game shows an Xbox controller's buttons.
 //   BG3_BUTTONS=xbox  they go by their places, as on that controller: A is the lowest (marked B here), X the left one (marked Y)
@@ -34,20 +37,43 @@ static void read_pad(PadState *state) {
         if (held & map[i].from) pad.buttons |= 1u << map[i].to;
     pad_update(&pad);
 }
+
+// ---- The player closes the program from the HOME menu. If we don't ask for time, the system ends it in the middle of whatever it does, a save
+// included; and the game, told to quit, may be quicker once in a while: ending by itself then is shown as a crash (log 600). There are 15 s. The game isn't told.
+volatile int g_switch2_closing;
+static int saving(void) { return bg3_load_state() == 21 || lx_saving(); }
+static void close_in_order(void *unused) {
+    (void)unused;
+    enum { LOOKS = 15 };
+    const uint64_t start = os_monotonic_ns();
+    int quiet = 0; // looks in a row at which nothing was being saved
+    for (; quiet < LOOKS && os_monotonic_ns() - start < 14000000000; os_sleep_ns(20000000)) quiet = saving() ? 0 : quiet + 1;
+    fprintf(stderr, "[main] closed from the HOME menu; %s %.1f s\n", quiet < LOOKS ? "still saving after" : "nothing being saved since", (double)(os_monotonic_ns() - start) / 1e9);
+    if (os_monotonic_ns() - start < 4000000000) save_sender_finish(3); // and up to 6 more to stop it; else the launcher goes on with it
+    os_exit(0);
+}
 static void read_pads(void *unused) {
     (void)unused;
     PadState state;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeAny(&state);
-    for (;;) {
+    appletLockExit();
+    int was = 0;
+    for (unsigned i = 0;; i++) {
         read_pad(&state);
+        // Behind the HOME menu the game stands still, but a save goes on until it is whole (about 60 MB to write): the player may be about to close the game.
+        const int now = i % 4 == 0 ? saving() : was;
+        if (now != was) appletSetFocusHandlingMode(now ? AppletFocusHandlingMode_NoSuspend : AppletFocusHandlingMode_SuspendHomeSleep), was = now;
+        if (i % 4 == 0 && !g_switch2_closing && !appletMainLoop()) { // here, not on the game's thread, which may be loading or stand still
+            g_switch2_closing = 1;
+            if (os_thread_start(close_in_order, NULL, 0x10000)) os_exit(0);
+        }
         os_sleep_ns(4000000);
     }
 }
 void plat_poll(void) {
     static Thread reader;
     static bool started;
-    static uint64_t next;
     if (!started) {
         started = true;
         // Above the game's threads, like the sound's: it has little to do.
@@ -55,10 +81,6 @@ void plat_poll(void) {
         if (R_SUCCEEDED(rc)) rc = threadStart(&reader);
         if (R_FAILED(rc)) fprintf(stderr, "[pad] no thread to read it: 0x%x\n", rc);
     }
-    uint64_t now = os_monotonic_ns();
-    if (now < next) return;
-    next = now + 4000000;
-    if (!appletMainLoop()) g_bg3_should_quit = 1;
 }
 
 // ---- Sound. The game writes into a ring; a thread of its own hands that to the system in small pieces.

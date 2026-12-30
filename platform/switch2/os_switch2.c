@@ -637,7 +637,7 @@ void os_exit(int code) {
     switch2_clock_end();
     switch2_log_flush();
     appletUnlockExit();
-    if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0))) svcSleepThread(10000000000); // ISelfController::Exit
+    if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0)) || g_switch2_closing) svcSleepThread(10000000000); // ISelfController::Exit
     svcExitProcess();
     __builtin_unreachable();
 }

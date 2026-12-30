@@ -15,6 +15,7 @@ void switch2_translate_test(const char *threads, const char *bin, const char *to
 void switch2_net_test(void); // how long the system keeps the memory lent to it for the network
 void switch2_card_test(const char *path); // tells in the log how fast this file on the card can be read
 void switch2_page_test(void); // tells in the log how much time looking up pages takes
+extern volatile int g_switch2_closing; // the player has closed the program from the HOME menu (devices_switch2.c)
 void switch2_stuck_file(const char *path); // for os_stuck_report; made at the start, as nothing may be left that could open it later
 void switch2_log_start(void); // from now on a thread writes stderr to its file
 void switch2_log_soon(void);  // and has it on the card at once

@@ -96,12 +96,10 @@ static int32_t deleted(SeCpu *c, int r) {
 }
 static int32_t s_unlink(SeCpu *c) { return deleted(c, unlink(ARG(const char *, 0))); }
 static int32_t s_remove(SeCpu *c) { return deleted(c, remove(ARG(const char *, 0))); }
-extern void (*lx_save_written)(void);
 static int32_t s_rename(SeCpu *c) {
     const char *to = ARG(const char *, 1);
     const int r = rename(ARG(const char *, 0), to);
     const int e = errno;
-    if (!r && lx_save_written && strlen(to) > 4 && !strcmp(to + strlen(to) - 4, ".lsv")) lx_save_written();
     if (!r) missing_made(to);
     errno = e;
     return ret(c, r);

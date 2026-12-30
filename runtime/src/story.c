@@ -10,6 +10,7 @@
 //
 // The game calls COsiris::Event on its server's thread whenever something has happened. This stands before it, so the lines are carried out where
 // the story's own calls are.
+#define _GNU_SOURCE // strcasestr
 #include "story.h"
 #include "../include/bg3_cpu.h"
 #include "../../platform/os/os.h"

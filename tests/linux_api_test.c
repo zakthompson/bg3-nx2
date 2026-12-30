@@ -4,12 +4,53 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { printf("failed: %s, line %d\n", #x, __LINE__); exit(1); } } while (0)
 
 FILE *lx_fopen(const char *path, const char *mode);
 int lx_fileno(FILE *f);
+int lx_saving(void);
+extern uint64_t lx_save_patience;
 
+// The game puts a save together in Temp/<its name>, copies it to the other saves with sendfile and then deletes the first. Until the copy is whole it must count as
+// unfinished, between its files too.
+static void saving(void) {
+    char folder[] = "/tmp/bg3-nx2-test.XXXXXX", p[5][90];
+    CHECK(mkdtemp(folder));
+    static const char *const part[] = {"/Temp", "/Temp/Story", "/Temp/Zar'ath-1__QuickSave_1", "/Story"};
+    for (int i = 0; i < 4; i++) {
+        snprintf(p[0], sizeof p[0], "%s%s", folder, part[i]);
+        CHECK(!mkdir(p[0], 0700));
+    }
+    static const char *const file[] = {"/Temp/Story/merge.dat", "/Temp/Zar'ath-1__QuickSave_1/meta.lsf", "/Temp/Zar'ath-1__QuickSave_1/QuickSave_1.lsv", "/Temp/Zar'ath-1__QuickSave_1/QuickSave_1.WebP", "/Story/QuickSave_1.lsv"};
+    for (int i = 0; i < 5; i++) snprintf(p[i], sizeof p[i], "%s%s", folder, file[i]);
+    const int make = 1 | LX_O_CREAT;
+    int fd = lx_open(p[0], make, 0600);
+    CHECK(fd >= 0 && !lx_saving() && !lx_close(fd));
+    CHECK((fd = lx_open(p[1], make, 0600)) >= 0 && lx_saving() && !lx_close(fd) && lx_saving());
+    CHECK((fd = lx_open(p[2], make, 0600)) >= 0 && lx_saving() && !lx_close(fd) && lx_saving());
+    enum { SIZE = (5 << 20) / 2 + 7 }; // more than two steps
+    char *all = malloc(SIZE), *back = malloc(SIZE);
+    for (int i = 0; i < SIZE; i++) all[i] = (char)(i * 7 + i / 251);
+    CHECK((fd = lx_open(p[2], 1, 0)) >= 0 && lx_write(fd, all, SIZE) == SIZE && !lx_close(fd) && lx_saving());
+    int in = lx_open(p[2], 0, 0), out = lx_open(p[4], make | LX_O_TRUNC, 0600);
+    CHECK(in >= 0 && out >= 0 && lx_saving() && lx_sendfile(out, in, NULL, SIZE + 100) == SIZE && lx_saving());
+    CHECK(!lx_close(in) && lx_saving() && !lx_close(out) && !lx_saving());
+    CHECK((fd = lx_open(p[4], 0, 0)) >= 0 && !lx_saving() && lx_read(fd, back, SIZE) == SIZE && !memcmp(all, back, SIZE) && !lx_close(fd));
+    CHECK(lx_sendfile(-1, -1, NULL, 10) == -1);
+    free(all), free(back);
+    CHECK((fd = lx_open(p[1], 0, 0)) >= 0 && !lx_saving() && !lx_close(fd)); // only read
+    CHECK((fd = lx_open(p[4], 1, 0)) >= 0 && lx_saving() && !lx_close(fd) && !lx_saving()); // written in its place
+    CHECK((fd = lx_open(p[1], 1, 0)) >= 0 && !lx_close(fd) && lx_saving()); // one that fails must not count for ever
+    lx_save_patience = 0;
+    CHECK(!lx_saving());
+    lx_save_patience = 20000000000;
+    CHECK(!lx_saving());
+    for (int i = 0; i < 5; i++) remove(p[i]);
+    for (int i = 3; i >= 0; i--) snprintf(p[0], sizeof p[0], "%s%s", folder, part[i]), remove(p[0]);
+    CHECK(!remove(folder));
+}
 static int ev;
 static void later(void *p) {
     (void)p;
@@ -80,6 +121,7 @@ static void text(uint32_t c, const char *utf8) {
 }
 
 int main(void) {
+    saving();
     // C++'s random_device reads this. The console has no such file, nor anything else outside the SD card.
     unsigned char r1[64] = {0}, r2[64] = {0}, none[64] = {0};
     int rnd = lx_open("/dev/urandom", 0, 0);

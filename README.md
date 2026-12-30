@@ -2,7 +2,7 @@
 
 An experimental port of Baldur's Gate 3 to the Nintendo Switch 2, as homebrew.
 
-**It runs, but there is no release yet.** Acts 1 and 3 are playable on a real console, at 30 fps most of the time. Act 2 hasn't been tried yet. See
+**It runs, but there is no release yet.** All three acts run on a real console, at 30 fps most of the time; of Act 2 only the beginning has been tried there. See
 [Status](#status).
 
 It starts from the game's own Linux (Steam Deck) build. The game's x86-64 code is translated to ARM64 ahead of time, on
@@ -23,7 +23,7 @@ translator and most of the runtime are that project's work.
 
 | Part | State |
 |---|---|
-| The game | Starts, loads and saves; tried in places of Act 1 and Act 3, including the final battle. Act 2 hasn't been tried, and nobody has played it from start to end yet |
+| The game | Starts, loads and saves; tried in places of all three acts, including the final battle; Act 2 the least. Nobody has played it from start to end yet |
 | Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 1% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
 | Picture | Drawn at 480p to 720p, by the load, and enlarged by FSR 2 to 720p in handheld mode and 1080p on a television. Fixed sizes and other upscalers are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
@@ -122,6 +122,8 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
 - The buttons work as on an Xbox controller, as the game's prompts show them: its A is the lower button, its B the right one. "Button Layout"
   in the launcher changes that to the letters on the console's own buttons.
 - "Quit Game" ends on the HOME menu, not in the homebrew menu.
+- After saving, wait about 20 seconds before you close the game. It goes on writing after the sign is gone, also behind the
+  HOME menu. If you close it sooner, it takes up to 14 seconds to finish the save; a very large one may still be lost.
 - The textures are at the game's lowest, and go back to that at every start: Act 3 fills the memory even so. Your other choices in the
   game's graphics menu stay.
 - Clothes, and people in the distance, move in larger steps than on a PC. "Distant characters" in the launcher changes that for people.
