@@ -88,6 +88,7 @@ uint32_t *bg3_alpha_twin(const uint32_t *w, uint32_t n, float limit, uint32_t *n
         if (op == LABEL) label = w[at + 1], first = first ? first : at;
         if (op == KILL) killed = label, kills++;
         returns += op == RETURN, ends += op == FUNCTION_END, others += op == DEMOTE || op == TERMINATE || op == SWITCH || op == 254;
+        others += op == EXECUTION_MODE && w[at + 2] == 9; // tests the depth before the shader runs: what it cuts away would be written too
         if (op == TYPE_BOOL) boolean = w[at + 1];
         if (op == TYPE_FLOAT && w[at + 2] == 32) number = w[at + 1];
         if (op == POINTER && w[at + 2] == 7 && number && w[at + 3] == number) pointer = w[at + 1];

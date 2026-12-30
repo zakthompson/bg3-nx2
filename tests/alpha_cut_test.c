@@ -71,6 +71,7 @@ int main(void) {
     assert(OWN[shuffle + 5] == 0 && refused(shuffle + 5, 3)); // no colour: only something like a normal map
     assert(refused(find(OWN, N, EXT, 0) + 4, 37)); // not step(): some other cut
     assert(refused(find(OWN, N, KILL, 0), 1u << 16 | RETURN));
+    assert(OWN[find(OWN, N, EXECUTION_MODE, 0) + 2] == 7 && refused(find(OWN, N, EXECUTION_MODE, 0) + 2, 9));
     uint32_t cut[N];
     memcpy(cut, OWN, sizeof cut);
     for (uint32_t i = 0; i < N; i++) { uint32_t *t = bg3_alpha_twin(cut, i, 0.2f, &m, &binding); assert(!t); } // cut short
