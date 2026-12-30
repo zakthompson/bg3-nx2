@@ -23,7 +23,7 @@ translator and most of the runtime are that project's work.
 
 | Part | State |
 |---|---|
-| The game | Starts, loads and saves; tried in places of all three acts, including the final battle; Act 2 the least. Nobody has played it from start to end yet |
+| The game | Starts, loads and saves; tried in many places of all three acts, with large fights, up to the end and the credits; most of them in the test version on a Mac, some on the console. Nobody has played it from start to end yet |
 | Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 1% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
 | Picture | Drawn at 480p to 720p, by the load, and enlarged by FSR 2 to 720p in handheld mode and 1080p on a television. Fixed sizes and other upscalers are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |

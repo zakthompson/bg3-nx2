@@ -46,4 +46,4 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.
 - The buttons follow the Xbox prompts, so A is the lower one, unless "Button Layout" says otherwise.
 - After saving, wait 20 seconds before closing the game: it goes on writing after the sign is gone.
-- Nobody has played it from start to end; Act 2 only in a few places.
+- Nobody has played it from start to end. Most places were seen in the test version on the Mac only, reached with test tools, not by playing there.
