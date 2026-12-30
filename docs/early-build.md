@@ -20,7 +20,8 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 | Package, notices, licences | built |
 | The whole game downloaded by the launcher in one go | needs Zak's yes: 128 GB into a folder for tests, with Zak's Steam sign-in, deleted afterwards |
 | A long session: an hour and more in one go, with memory watched | 40 minutes docked in Act 3: 0.1 % late, no errors (log 555). **Memory is not level:** the game's own still grew by 8 MB a minute at the end, with room for 308 MB. In log 355 it ended at about this level by itself, on the Mac it only grows while walking. A run of an hour and a half has to show whether that ends. An hour in handheld mode: open |
-| Fights: more spells, more kinds of enemies, a whole fight in each act | the helm on the console (594) and five minutes of the final battle on the Mac, everyone acting in turn, with fireballs, lightning, summons and reactions: no errors. No whole fight yet, and none in Act 2 |
+| Fights: more spells, more kinds of enemies, a whole fight in each act | the helm on the console (594) and five minutes of the final battle on the Mac, everyone acting in turn, with fireballs, lightning, summons and reactions: no errors. No whole fight yet |
+| Act 2 | **never tried:** there is no save from it (`tools/list_saves.py`: no `SCL_Main_A` or `INT_Main_A` among the 95 in the cloud). The README claimed otherwise until 2026-12-30 |
 | Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
 | Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |
 | README: how to report a problem, what is known not to work | written |
@@ -37,4 +38,4 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - Textures at their lowest, as Act 3 fills the memory.
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.
 - The buttons follow the Xbox prompts, so A is the lower one, unless "Button Layout" says otherwise.
-- Nobody has played it from start to end.
+- Nobody has played it from start to end, and Act 2 hasn't been tried.
