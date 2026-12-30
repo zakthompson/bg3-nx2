@@ -25,7 +25,7 @@ translator and most of the runtime are that project's work.
 |---|---|
 | The game | Starts, loads and saves; tried in places of all three acts, including the final battle. Nobody has played it from start to end yet |
 | Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 1% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
-| Picture | Drawn at 480p in handheld mode, 480p to 600p docked, and enlarged by FSR 2. Other sizes for either, and FSR 1, are in the launcher |
+| Picture | Drawn at 480p to 720p, by the load, and enlarged by FSR 2. Fixed sizes and other upscalers are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
 | Translating the game | On the console, at the first start: 27 seconds |
 | Downloading the game with the launcher | Being tried. The whole game hasn't been downloaded in one go yet |

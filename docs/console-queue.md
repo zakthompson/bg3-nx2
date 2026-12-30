@@ -393,6 +393,44 @@ The monitor's lines, every 15 s,
 name the threads that compute most, in ms per frame: a single one near 33 ms would be the next limit.
 `tools/console.py logs <folder>` fetches all logs (each into its number below the folder) and a picture every 20 s.
 
+**2026-12-30, Zak's feedback from handheld play (logs 563 to 574) and what came of it.** All twelve runs ended regularly.
+
+| What Zak saw | State |
+|---|---|
+| The dynamic size should begin at 480p and have no cap; 360p is too blurred | 480, 540, 600, 660 and 720p by the load. 360p is no option any more. Walking through Act 3 at handheld clocks: 35 of 4,147 pictures late, 0.8 % (578), mostly at 480p |
+| "600p" with FSR 1 was faster than with FSR 2 | It was: FSR 1 drew 985x554 there. All upscalers now draw the same sizes |
+| Figures beyond 20 m left out: too aggressive | out of the launcher |
+| The player's own party should be animated in each picture, cloth too | built (`conversation.c`, `people_rate.c`), its cost not measured |
+| In conversations and cutscenes nothing should move less often for being far away | built, to be tried in the crash scene |
+| ASR: black screen that fades in again | A small bright light came back from its 8-bit picture as up to 65,504 times as bright, and the game closed its eye. Found by calculation (`tools/build_upscalers.sh`); fixed, to be tried with bright spells in the dark |
+| The beach is seen before the crash scene | The server stood still until the loading screen was over, and then ticked at 150 ms. It now runs at the game's own rate for 9 s after a loading screen; to be tried |
+| Real-time reflections off | The Linux version switches them off itself. What shines in blood are highlights and fixed probes |
+| Loading takes long | see below |
+
+**Where the loading time goes (logs 578 to 583).** The log now has a line for each large state of the game (`[state]`, `load_state.c`). Seconds, docked, one run each:
+
+| | 578 | 581 | 583 |
+|---|---|---|---|
+| StartLoading: the logos | 6.9 | 0.1 | 0.1 |
+| LoadModule | 22.0 | 7.5 | 7.5 |
+| LoadMenu: the title's world | 15.7 | 16.3 | 12.5 |
+| LoadLevel: Act 3 | 60.5 | 54.6 | 54.7 |
+| PrepareRunning: waits at 100 % | 24.3 | 17.1 | 9.6 |
+| all of them | 144.7 | 109.4 | 97.4 |
+
+- **Files that aren't there.** The game looks for each file by itself before it takes it from an archive: 69,000 questions while it loads the module, for ten folders that
+  an installed game doesn't have. On the console each goes to the service for the card, 11.4 s of the threads' time (580). Missing folders are remembered now (`missing.c`).
+- **Zeroing.** Before each line of the rules the game sets 135 KiB to zero, 5.7 s in all; 6 KiB are enough (`quick_words.c`).
+- **The wait at 100 %** ends when no piece of a texture has been missing for 6 pictures in a row, or after 20 s. It counts pictures, so loading screens run at 60 now
+  (`BG3_LOAD_FPS`). Mac, title: 16.7, 12.4 and 13.9 s at 30, 7.2 to 9.7 s in six runs at 60. After a level the times scatter too much to tell.
+- **The faster clocks ended too early,** as soon as a world had been drawn for 5 s, though that happens behind the loading screen; and the system set the graphics chip to
+  306 MHz just after we had set it. Now they last until the loading screen is gone and are looked at each second (583). The chip stayed below 49 degrees.
+- **The level is one thread's work:** the server's, 47 of 54 s (582). The largest part, 8.9 s, is the story engine reading its state. 1.7 s went into searching the lists of the
+  map's cells from the front (`quick_cells.c`).
+
+**Memory while walking for an hour (Mac, 2026-12-30):** the pieces of memory in use grow from 4,423 MiB after 5 minutes to 5,058 after 40 and 5,540 after 65; nearly all of it in one thread's
+blocks of 257 to 8,192 bytes and of 64 KiB to 1 MiB. Not explained yet.
+
 # Done
 
 - **Logs 411 to 413 (Zak, handheld, 2026-12-29): the first long play in handheld.** 411: 360p to 480p by the load, mostly 30, 2.11% of the frames over 35 ms. 412: 600p, 22 to 30 fps. 413: fixed 480p, 35.5% over 35 ms, nearly all of that in conversations. At least 1081 MiB of memory left. Sleep, HOME, docking and undocking work; the battery lost about 20%.
