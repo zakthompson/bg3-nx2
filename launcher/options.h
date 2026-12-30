@@ -18,4 +18,6 @@ int options_choices(const Option *o);
 void options_read(const char *path, int picked[OPTIONS_MAX]);
 // Writes them. Lines of the file that belong to no option stay as they are. Either all of it is written or the old file stays. 0: fine
 int options_write(const char *path, const int picked[OPTIONS_MAX]);
+// For the launcher's start: takes out what an earlier version wrote for choices that are gone; the other choices stay. Without any the file isn't touched. 0: fine
+int options_tidy(const char *path);
 #endif

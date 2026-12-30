@@ -214,12 +214,14 @@ static void push_window_event(uint8_t win_ev, int32_t d1, int32_t d2) {
     bg3_sdl_push_event(&ev);
 }
 
-// Docked and in handheld mode the output may have different sizes
+// Docked and in handheld mode the output may have different sizes. What counts is what the game was told last: every question for a size reads
+// the new one, too, and on the console the window only has its size for docked once the surface is made, after the game's window (log 589).
+static int g_told_w, g_told_h;
 static void window_size_check(void) {
-    const int w = g_win_w, h = g_win_h;
     refresh_surface_dims();
-    if (!g_win_created || (w == g_win_w && h == g_win_h)) return;
-    fprintf(stderr, "[window] %dx%d instead of %dx%d\n", g_win_w, g_win_h, w, h);
+    if (!g_win_created || (g_told_w == g_win_w && g_told_h == g_win_h)) return;
+    fprintf(stderr, "[window] %dx%d instead of %dx%d\n", g_win_w, g_win_h, g_told_w, g_told_h);
+    g_told_w = g_win_w, g_told_h = g_win_h;
     push_window_event(5 /* SDL_WINDOWEVENT_RESIZED */, g_win_w, g_win_h);
     push_window_event(6 /* SDL_WINDOWEVENT_SIZE_CHANGED */, g_win_w, g_win_h);
 }
@@ -229,6 +231,7 @@ static int32_t shim_SDL_CreateWindow(SeCpu *c) {
     int w = (int)SYSV_ARG3(c);
     int h = (int)SYSV_ARG4(c);
     refresh_surface_dims();
+    g_told_w = g_win_w, g_told_h = g_win_h;
     g_win_created = 1;
     LOGI("SDL_CreateWindow(\"%s\", req=%dx%d -> actual=%dx%d)", title ? title : "", w, h, g_win_w, g_win_h);
     /* Notify BG3 that the window is shown, active, and focused (prevents 30-FPS unfocused throttling!). */

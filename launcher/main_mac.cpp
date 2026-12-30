@@ -2,6 +2,9 @@
 // BG3_LAUNCHER_GAME=<folder with bin and Data>, BG3_LAUNCHER_BIN=<folder with the three program files>: the game, and the translation goes into <settings.txt>.nxi. BG3_LAUNCHER_KEY=<file of a sign-in>: for downloading the game.
 // BG3_LAUNCHER_FOR=<s>: ends by itself after so long. BG3_LAUNCHER_PRESS=<a, b, x, y, u, d, l, r ...>: presses these, one every half second; anything else is a pause.
 #include "page.hpp"
+extern "C" {
+#include "options.h"
+}
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -14,6 +17,7 @@ int main(int argc, char **argv) {
     if (!brls::Application::init()) return 1;
     brls::Application::createWindow("bg3-nx2 launcher");
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
+    options_tidy(settings.c_str());
     const auto steam = bg3_steam_start({settings + ".steam", settings + ".saves/Public", settings + ".saves/copies", settings + ".saves/sync.txt", settings + ".log"});
     const auto from = [](const char *name) { const char *v = getenv(name); return std::string(v ? v : ""); };
     const auto game = std::make_shared<Game>(GamePlace{from("BG3_LAUNCHER_GAME"), from("BG3_LAUNCHER_BIN"), settings + ".nxi", settings + ".log", from("BG3_LAUNCHER_KEY"), settings + ".load"});

@@ -35,6 +35,10 @@ const Option bg3_options[] = {
 };
 const int bg3_option_count = sizeof bg3_options / sizeof *bg3_options;
 
+// What earlier versions wrote for choices that are gone. The page would show the default for them, but the game would still get them.
+static const char *const gone[] = {"BG3_PEOPLE_DISTANCE=20", "BG3_RENDER_DOCKED=0:27", "BG3_RENDER_DOCKED=4:27", "BG3_RENDER_SIZE=0:28", "BG3_RENDER_SIZE=2,1,0:28/0,4:27",
+                                   "BG3_RENDER_SIZE=2:28", "BG3_RENDER_SIZE=4:28", "BG3_RENDER_SIZE=4:28/0,4:27"};
+
 enum { LONGEST = 1024 };
 typedef struct { char name[64], value[LONGEST]; } Line;
 
@@ -62,6 +66,12 @@ static int sets(const Option *o, const char *name) { // whether any choice of th
 static int belongs(const char *name) {
     for (int i = 0; i < bg3_option_count; i++)
         if (sets(&bg3_options[i], name)) return 1;
+    return 0;
+}
+static int is_gone(const char *line) {
+    const size_t n = strcspn(line, "\r\n");
+    for (size_t i = 0; i < sizeof gone / sizeof *gone; i++)
+        if (n == strlen(gone[i]) && !strncmp(line, gone[i], n)) return 1;
     return 0;
 }
 static int has(const char *text, const char *name, const char *value) { // the last line with that name counts, as for the game
@@ -106,7 +116,7 @@ int options_write(const char *path, const int picked[OPTIONS_MAX]) {
     for (const char *s = text; *s;) {
         const size_t n = strcspn(s, "\n");
         one(s, &l);
-        if (!l.name[0] || !belongs(l.name)) fprintf(f, "%.*s\n", (int)n, s);
+        if (!is_gone(s) && (!l.name[0] || !belongs(l.name))) fprintf(f, "%.*s\n", (int)n, s);
         s += n + (s[n] == '\n');
     }
     for (int i = 0; i < bg3_option_count; i++) {
@@ -119,4 +129,12 @@ int options_write(const char *path, const int picked[OPTIONS_MAX]) {
     // The console's file system doesn't replace a file by renaming; then the old one goes first, and .new is whole by then.
     if (rename(aside, path) && (unlink(path), rename(aside, path))) return -1;
     return 0;
+}
+int options_tidy(const char *path) {
+    int picked[OPTIONS_MAX], old = 0;
+    options_read(path, picked);
+    char *text = whole(path);
+    for (const char *s = text; s && *s; s += strcspn(s, "\n"), s += *s == '\n') old |= is_gone(s);
+    free(text);
+    return old ? options_write(path, picked) : 0;
 }

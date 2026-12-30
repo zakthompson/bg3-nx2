@@ -55,6 +55,16 @@ int main(void) {
     CHECK(!rename(path, aside));
     options_read(path, q);
     CHECK(q[0] == 3 && is("BG3_RENDER_SIZE=600:28/480,540,600,660,720:27\n") && access(aside, F_OK));
+    // Choices that are gone are taken out at the start; the player's others, foreign lines and values of the player's own stay
+    put("BG3_CPU_MHZ=1300\nBG3_RENDER_DOCKED=4:27\r\nMY=a\nBG3_PEOPLE_DISTANCE=20\nBG3_RENDER_SIZE=4:28/0,4:27\nBG3_SHOW_FPS=1"), options_read(path, q);
+    CHECK(!options_tidy(path) && is("MY=a\nBG3_CPU_MHZ=1300\nBG3_SHOW_FPS=1\n"));
+    options_read(path, p);
+    CHECK(!memcmp(p, q, sizeof p));
+    const char *own = "BG3_RENDER_SIZE=4:28/0,4:270\nBG3_PEOPLE_DISTANCE=25\nBG3_SHOW_FPS=1";
+    put(own);
+    CHECK(!options_tidy(path) && is(own));
+    unlink(path);
+    CHECK(!options_tidy(path) && access(path, F_OK)); // no file, and none made
     // Where nothing can be written the old file stays
     put("A=1\n");
     CHECK(options_write("/nowhere/settings.txt", p) == -1 && is("A=1\n"));

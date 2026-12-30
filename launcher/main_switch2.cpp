@@ -1,5 +1,8 @@
 // The launcher on the console, a program of its own for now: "Play" has the homebrew loader start the game after it.
 #include "page.hpp"
+extern "C" {
+#include "options.h"
+}
 #include <cstdio>
 #include <curl/curl.h>
 #include <switch.h>
@@ -52,6 +55,7 @@ int main() {
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
+        options_tidy(SETTINGS);
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
         const auto game = std::make_shared<Game>(GamePlace{GAME_DIR "/game", GAME_DIR "/game/bin", GAME_DIR "/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, GAME_DIR "/download.bin"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
