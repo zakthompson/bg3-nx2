@@ -8,6 +8,7 @@ extern const char *const plat_vk_surface_ext; // takes the place of VK_KHR_xlib_
 VkResult plat_vk_create_surface(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkSurfaceKHR *out);
 int plat_vk_frame_rate(int fps); // how long the screen shows each picture, from the next on. 0: it does
 int plat_vk_refreshes(int n); // the same for the next picture alone, in refreshes of a screen at 60 Hz
+int plat_vk_screen_changed(void); // 1, once: docked or taken out, or the screen has another rate, so that has to be set again
 int plat_vk_free_images(uint64_t *set); // a bit for each image that the screen doesn't need. 0: it's known
 // Between 1 and 0, memory that this thread takes is the game's own, and the graphics chip may cache it. Returns 0 if nothing
 // comes of that. See platform/switch2/gpu_cache.c.

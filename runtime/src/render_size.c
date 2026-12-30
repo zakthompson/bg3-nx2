@@ -1,18 +1,19 @@
-// The game draws the world at a part of the output's size, and FSR 2 makes the picture from it. Which part is one byte of its settings
-// (FSR2Mode), and at 1280x720 they are:  4: 1067x600   0: 853x480   1: 752x423   2: 640x360
+// The game draws the world at a part of the output's size, and an upscaler makes the picture from it. Which part is one byte of its settings
+// (FSR2Mode, with FSR 1 another one, FSR1Mode), a number in a small table of factors: 1.5, 1.7, 2, 3 and 1.2 for FSR 2, 1.3, 1.5, 1.7 and 2 for FSR 1.
 // It has no size that follows the load, but its options menu can change the byte while the game runs: 143ed63b0 then sets the new size
 // and marks the images of that size as out of date. This does the same, at the same place: at the start of 1436682f0, where the game
-// takes over changes of its windows once per frame, before it begins with the frame.
-// With FSR 1 the byte is another one, FSR1Mode, with sizes of its own: 0: 985x554  1: 853x480  2: 752x423  3: 640x360. The modes below are
-// always FSR 2's; FSR 1 gets the nearest it has.
+// takes over changes of its windows once per frame, before it begins with the frame. The byte always says 1.5, and in its place in the table is
+// what is wanted just now. So every size is possible, and the same ones with both upscalers. How sharp textures are goes by the same number.
 //
-// Mode 3 would be 426x240, which nobody wants. Its place in the game's table of factors gets one of ours, so that 3 is 960x540.
+// Sizes are heights, 480 for 853x480; the output is 1280x720, docked 1920x1080 (BG3_DOCKED_OUTPUT). Each change costs one or two long frames, as the images of the old size are made anew;
+// so it doesn't creep up in steps, but goes to the largest size that fits.
 //
-//   BG3_RENDER_SIZE=<mode>[,<mode>…]:<ms>        the size follows the graphics chip's time per frame, so that it stays under so many ms;
-//                                                smallest size first, for example 2,1,0:29
-//                                                After a / the same for docked, for example 2,1,0:28/0,4:30
-//   BG3_RENDER_DOCKED=<mode>[,<mode>…]:<ms>      docked instead of what BG3_RENDER_SIZE says for that (an option of its own in the launcher)
-//   BG3_RENDER_TURNS=<seconds>:<mode>[,<mode>…]  goes through these modes, for trying out what a change costs
+//   BG3_RENDER_SIZE=<height>[,<height>…]:<ms>    the size follows the graphics chip's time per frame, so that it stays under so many ms;
+//                                                smallest size first, for example 480,540,600:28
+//                                                After a / the same for docked, for example 480:28/480,600:27
+//                                                0 to 4 are what the game's modes were: 480, 423, 360, 540 and 600
+//   BG3_RENDER_DOCKED=<height>[,<height>…]:<ms>  docked instead of what BG3_RENDER_SIZE says for that (an option of its own in the launcher)
+//   BG3_RENDER_TURNS=<seconds>:<height>[,<height>…]  goes through these, for trying out what a change costs
 #include "render_size.h"
 #include "chip_time.h"
 #include "../../platform/os/os.h"
@@ -22,17 +23,19 @@
 
 typedef struct { uint64_t va; uint32_t off, tag; } Fn; // nxi.rs: FnEntry
 enum { HEADER = 64 };
-static const uint64_t WINDOWS = 0x1436682f0, RESIZE = 0x143ed63b0, SETTINGS = 0x147d6b180, FACTORS = 0x141e959f8; // FACTORS: by how much each of FSR 2's modes is smaller than the output, five floats; only 1475e7060 reads them
+static const uint64_t WINDOWS = 0x1436682f0, RESIZE = 0x143ed63b0, SETTINGS = 0x147d6b180;
+// By how much each mode is smaller than the output. Read by 1475e7060 and 1475e7000 (how sharp textures are), and by 1475e6fc0 and 1474440f0
+static const uint64_t FACTORS = 0x141e959f8, FACTORS_1 = 0x141b6da60;
 enum { VIEWS = 0x18, HOW_MANY = 0x24 };                       // of what WINDOWS gets
 enum { DRAWN = 0x18, OUTPUT = 0x20, KIND = 0x38 };            // of a view: two sizes; kind 2 has no size of its own to draw at
 enum { UPSCALER = 0x77, FSR1_MODE = 0x78, FSR2_MODE = 0x79 }; // of the settings; upscaler 1: FSR 1, 2: FSR 2
-static const uint8_t fsr1_mode[BG3_SIZES] = {1, 2, 3, 0, 0};   // for each of FSR 2's
+enum { OURS = 0, OURS_1 = 1 };                                // the modes whose factor is ours; both are 1.5 in the game
 static const uint32_t windows_code[4] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14 */, 0xa9bf3083 /* stp x3, x12 */};
 static const uint32_t resize_code[3] = {0xa9bf7bfd, 0xa9bf3c8e /* stp x14, x15, [x4, #-16]! */, 0xa9bf348c /* stp x12, x13 */};
 uint64_t bg3_render_go_on, bg3_render_resize; // where WINDOWS goes on, and RESIZE
 static uint64_t g_moved;
 extern volatile uint64_t bg3_world_frames, bg3_played_from; // those with the world in them; the first that is played (pad.c)
-static struct { int seconds, n, mode[8]; } g_turns;
+static struct { int seconds, n, high[8]; } g_turns;
 static RenderSize g_size[2]; // in handheld mode and docked
 int bg3_render_docked;        // set by the platform; 1: docked, with the clocks of that
 extern char bg3_render_size_hook[];
@@ -40,17 +43,21 @@ extern char bg3_render_size_hook[];
 static uint8_t *ptr(const uint8_t *p, uint32_t at) { uint64_t v; memcpy(&v, p + at, 8); return (uint8_t *)(uintptr_t)v; }
 static uint32_t at32(const uint8_t *p, uint32_t at) { uint32_t v; memcpy(&v, p + at, 4); return v; }
 
-static const uint32_t pixels[BG3_SIZES] = {853 * 480, 752 * 423, 640 * 360, 960 * 540, 1067 * 600}; // of the output's 1280x720, by mode
+static uint64_t pixels(int high) { return (uint64_t)high * (uint64_t)high * 16 / 9; }
+static int height(long m) { // 0: none
+    static const int mode[] = {480, 423, 360, 540, 600};
+    return m >= 0 && m < 5 ? mode[m] : m >= 240 && m <= 720 ? (int)m : 0;
+}
 enum { CALM = 90, LONGEST = 1440, SOON = 180, OVER = 6 };
 static int read_one(const char *s, RenderSize *r) {
     char *end = (char *)(uintptr_t)s;
     memset(r, 0, sizeof *r);
     do {
         const char *from = end + (r->steps > 0);
-        const long m = strtol(from, &end, 10);
-        if (end == from || m < 0 || m >= BG3_SIZES || r->steps == BG3_SIZES) return 0;
-        if (r->steps && pixels[m] <= pixels[r->step[r->steps - 1]]) return 0;
-        r->step[r->steps++] = (int)m;
+        const int high = height(strtol(from, &end, 10));
+        if (end == from || !high || r->steps == BG3_SIZES) return 0;
+        if (r->steps && high <= r->step[r->steps - 1]) return 0;
+        r->step[r->steps++] = high;
     } while (*end == ',');
     if (*end != ':') return 0;
     const double ms = strtod(end + 1, &end);
@@ -63,29 +70,38 @@ int bg3_render_read(const char *s, RenderSize r[2]) {
     if (docked && strchr(docked + 1, '/')) return 0;
     return read_one(s, &r[0]) && read_one(docked ? docked + 1 : s, &r[1]);
 }
+// What a frame that took `us` would take at another size. Measured with handheld clocks in Act 3: 853x480 took 1.24 times as long as 640x360,
+// so at 640x360 31% of the time goes by the pixels
+static uint32_t at_size(uint64_t us, int now, int then) { return (uint32_t)(us * (69 * pixels(360) + 31 * pixels(then)) / (69 * pixels(360) + 31 * pixels(now))); }
+static int go(RenderSize *r, int to) { return r->over = r->calm = r->most = r->since = r->heavy_n = 0, r->heavy = 0, r->at = to; }
 int bg3_render_next(RenderSize *r, uint32_t us) {
     if (r->since < 1u << 20) r->since++;
     if (r->since <= 4) return r->at; // frames that were still drawn at the size before
     // One long frame alone changes nothing; one that is far too long counts more.
-    if (us > r->budget_us) r->over += us > r->budget_us + r->budget_us / 5 ? 2 : 1;
-    else if (r->over) r->over--;
+    if (us > r->budget_us) r->over += us > r->budget_us + r->budget_us / 5 ? 2 : 1, r->heavy += us, r->heavy_n++;
+    else if (r->over && !--r->over) r->heavy = 0, r->heavy_n = 0;
     int up = 0;
     if (r->at + 1 < r->steps) {
-        // Measured with handheld clocks in Act 3: 853x480 took 1.24 times as long as 640x360, so at 640x360 31% of the time goes by the pixels
-        const uint64_t now = pixels[r->step[r->at]], then = pixels[r->step[r->at + 1]];
-        const uint64_t larger = us * (69 * (uint64_t)pixels[2] + 31 * then) / (69 * (uint64_t)pixels[2] + 31 * now);
-        if (larger < r->budget_us) r->calm++;
-        else r->calm = larger > r->budget_us + r->budget_us / 10 || r->calm < 10 ? 0 : r->calm - 10;
+        const uint32_t larger = at_size(us, r->step[r->at], r->step[r->at + 1]);
+        if (larger < r->budget_us) r->calm++, r->most = us > r->most ? us : r->most;
+        else if (larger > r->budget_us + r->budget_us / 10 || r->calm < 10) r->calm = r->most = 0;
+        else r->calm -= 10;
         up = r->calm >= r->wait;
     }
     if (r->over >= OVER && r->at > 0) {
         r->wait = r->since < SOON ? (r->wait * 2 < LONGEST ? r->wait * 2 : LONGEST) : r->wait;
-        r->at--, r->over = r->calm = r->since = 0;
-    } else if (up) r->at++, r->over = r->calm = r->since = 0;
-    else {
-        if (r->over > OVER) r->over = OVER;
-        if (r->since > 1800 && r->wait > CALM) r->wait = CALM, r->since = SOON; // a minute at one size: another place
+        const uint32_t mean = (uint32_t)(r->heavy / r->heavy_n);
+        int to = r->at - 1;
+        while (to > 0 && at_size(mean, r->step[r->at], r->step[to]) > r->budget_us) to--;
+        return go(r, to);
     }
+    if (up) {
+        int to = r->at + 1;
+        while (to + 1 < r->steps && at_size(r->most, r->step[r->at], r->step[to + 1]) < r->budget_us) to++;
+        return go(r, to);
+    }
+    if (r->over > OVER) r->over = OVER;
+    if (r->since > 1800 && r->wait > CALM) r->wait = CALM, r->since = SOON; // a minute at one size: another place
     return r->at;
 }
 
@@ -110,16 +126,22 @@ static void note(uint64_t now) {
     memmove(was, was + 1, sizeof was - sizeof *was), was[5] = us;
 }
 typedef struct { uint8_t *view; uint64_t width, height; } Resize; // of the output
-static void own_factor(void) { // before any frame is drawn with it
-    static int done;
-    if (done++) return;
-    float *f = (float *)(uintptr_t)(g_moved + FACTORS);
-    if (f[0] == 1.5f && f[1] == 1.7f && f[2] == 2.0f && f[3] == 3.0f) f[3] = 1.3333f; // the game rounds down: 960.02, 540.01
-    else fprintf(stderr, "[render] the factors aren't what was expected; mode 3 stays 426x240\n");
+static float bg3_render_factor(int high, int out) { return high >= out ? 1 : (float)out / ((float)high + 0.01f); } // the game rounds down, and 1280 / (720 / 600.) may be 1066.99
+static int g_high, g_out; // what the factors say now, and for which output; 0: what the game has
+static int factor(int high, int out) { // 0: it can't be set
+    static int fits = -1;
+    float *two = (float *)(uintptr_t)(g_moved + FACTORS), *one = (float *)(uintptr_t)(g_moved + FACTORS_1);
+    if (fits < 0) {
+        fits = two[0] == 1.5f && two[1] == 1.7f && two[2] == 2.0f && one[0] == 1.3f && one[1] == 1.5f && one[2] == 1.7f;
+        if (!fits) fprintf(stderr, "[render] the factors aren't what was expected; the size stays\n");
+    }
+    if (!fits) return 0;
+    two[OURS] = one[OURS_1] = bg3_render_factor(high, out), g_high = high, g_out = out;
+    return 1;
 }
 __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) { // 1: RESIZE is to be called with *out
     const uint64_t now = os_monotonic_ns();
-    own_factor();
+    if (!g_high) factor((g_turns.n ? g_turns.high : g_size[__atomic_load_n(&bg3_render_docked, __ATOMIC_RELAXED) != 0].step)[0], 720); // before anything is drawn
     note(now);
     uint8_t *settings = ptr((const uint8_t *)(uintptr_t)(g_moved + SETTINGS), 0), *views = ptr(windows, VIEWS);
     if (!settings || (settings[UPSCALER] != 1 && settings[UPSCALER] != 2) || !views || !at32(windows, HOW_MANY)) return 0;
@@ -130,22 +152,25 @@ __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) {
     const uint64_t was = world;
     world = bg3_world_frames;
     if (!bg3_played_from || world < bg3_played_from + 60 || world == was) return 0;
-    int mode;
-    if (g_turns.n) mode = g_turns.mode[now / 1000000000 / (uint64_t)g_turns.seconds % (uint64_t)g_turns.n];
+    int high;
+    if (g_turns.n) high = g_turns.high[now / 1000000000 / (uint64_t)g_turns.seconds % (uint64_t)g_turns.n];
     else {
         static uint32_t seen;
         uint32_t n;
         const uint32_t us = bg3_chip_us(&n);
         RenderSize *size = &g_size[__atomic_load_n(&bg3_render_docked, __ATOMIC_RELAXED) != 0];
         if (n != seen) seen = n, bg3_render_next(size, us);
-        mode = size->step[size->at];
+        high = size->step[size->at];
     }
     static uint32_t drawn;
     if (drawn != at32(view, DRAWN)) drawn = at32(view, DRAWN), fprintf(stderr, "[render] %.2f s: drawn at %ux%u\n", (double)now / 1e9, drawn, at32(view, DRAWN + 4));
     const int one = settings[UPSCALER] == 1;
-    uint8_t *at = &settings[one ? FSR1_MODE : FSR2_MODE], wanted = one ? fsr1_mode[mode] : (uint8_t)mode;
-    if (*at == wanted) return 0;
-    *at = wanted;
+    uint8_t *at = &settings[one ? FSR1_MODE : FSR2_MODE];
+    const uint8_t ours = one ? OURS_1 : OURS;
+    const int whole = (int)at32(view, OUTPUT + 4);
+    if (*at == ours && g_high == high && g_out == whole) return 0;
+    if (!factor(high, whole)) return 0;
+    *at = ours;
     *out = (Resize){view, at32(view, OUTPUT), at32(view, OUTPUT + 4)};
     note(0);
     return 1;
@@ -176,9 +201,9 @@ static int turns(const char *s) {
     if (g_turns.seconds < 1 || *end != ':') return 0;
     while ((*end == ':' || *end == ',') && g_turns.n < 8) {
         const char *from = end + 1;
-        const long m = strtol(from, &end, 10);
-        if (end == from || m < 0 || m >= BG3_SIZES) return 0;
-        g_turns.mode[g_turns.n++] = (int)m;
+        const int high = height(strtol(from, &end, 10));
+        if (end == from || !high) return 0;
+        g_turns.high[g_turns.n++] = high;
     }
     return !*end && g_turns.n;
 }

@@ -214,6 +214,16 @@ static void push_window_event(uint8_t win_ev, int32_t d1, int32_t d2) {
     bg3_sdl_push_event(&ev);
 }
 
+// Docked and in handheld mode the output may have different sizes
+static void window_size_check(void) {
+    const int w = g_win_w, h = g_win_h;
+    refresh_surface_dims();
+    if (!g_win_created || (w == g_win_w && h == g_win_h)) return;
+    fprintf(stderr, "[window] %dx%d instead of %dx%d\n", g_win_w, g_win_h, w, h);
+    push_window_event(5 /* SDL_WINDOWEVENT_RESIZED */, g_win_w, g_win_h);
+    push_window_event(6 /* SDL_WINDOWEVENT_SIZE_CHANGED */, g_win_w, g_win_h);
+}
+
 static int32_t shim_SDL_CreateWindow(SeCpu *c) {
     const char *title = (const char *)(uintptr_t)SYSV_ARG0(c);
     int w = (int)SYSV_ARG3(c);
@@ -303,6 +313,7 @@ static int32_t shim_SDL_PollEvent(SeCpu *c) {
     }
 #ifndef __ANDROID__
     plat_poll();
+    window_size_check();
 #endif
     return sysv_ret(c, (uint64_t)events_pop(out));
 }

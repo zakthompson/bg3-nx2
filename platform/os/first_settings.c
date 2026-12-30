@@ -119,8 +119,8 @@ void bg3_first_settings(const char *user) {
 
     const char *once = getenv("BG3_SETTINGS"), *upscaler = getenv("BG3_UPSCALER");
     char all[1024];
-    // FSR1Mode 1 is 853x480; from there on render_size.c chooses.
-    const char *type = !upscaler ? "" : !strcmp(upscaler, "1") ? "ResolutionUpscaleType=1 FSR1Mode=1" : !strcmp(upscaler, "2") ? "ResolutionUpscaleType=2" : "";
+    // FSR1Mode 1 and FSR2Mode 0 are 853x480; from there on render_size.c chooses, once the world is played.
+    const char *type = !upscaler ? "" : !strcmp(upscaler, "1") ? "ResolutionUpscaleType=1 FSR1Mode=1" : !strcmp(upscaler, "2") ? "ResolutionUpscaleType=2 FSR2Mode=0" : "";
     if (snprintf(all, sizeof all, "%s %s", once ? once : "", type) >= (int)sizeof all) fprintf(stderr, "[settings] BG3_SETTINGS is too long\n");
     else if (all[strspn(all, " ")] && write_all(once_names, all) && write_all(own, text)) {
         char name[64];

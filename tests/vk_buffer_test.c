@@ -7,6 +7,8 @@ int bg3_ab_off(const char *name) { return !strcmp(name, "buffer") && g_off; }
 int plat_vk_frame_rate(int fps) { return g_calls++, g_rate = fps, g_no && fps != 60 ? -1 : 0; }
 static int g_refreshes, g_times;
 int plat_vk_refreshes(int n) { assert(n == 2 || n == 3); return g_refreshes += n, g_times++, 0; }
+static int g_other;
+int plat_vk_screen_changed(void) { const int was = g_other; return g_other = 0, was; }
 int plat_vk_free_images(uint64_t *set) { return (void)set, -1; }
 int main(void) {
     setenv("BG3_BUFFER", "2", 1);

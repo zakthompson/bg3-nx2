@@ -7,27 +7,29 @@
 
 // What each costs was measured on a walk through Act 3 (README.md, "What the options cost").
 const Option bg3_options[] = {
-    // After the / in the first is what main.c has for docked; BG3_RENDER_DOCKED replaces that part.
-    {"Resolution in handheld mode", {{"480p", NULL, ""},
-                                     {"360p to 480p", "BG3_RENDER_SIZE=2,1,0:28/0,4:27", "By the load: softer, more even"},
-                                     {"600p", "BG3_RENDER_SIZE=4:28/0,4:27", "Sharpest, about 27 frames in cities instead of 30"}}},
-    {"Resolution when docked", {{"480p to 600p", NULL, "By the load"},
-                                {"480p", "BG3_RENDER_DOCKED=0:27", "Softer, always the same"},
-                                {"600p", "BG3_RENDER_DOCKED=4:27", "Sharpest, less even in busy places"}}},
+    // What the first is stands in main.c. BG3_RENDER_DOCKED replaces the part for docked.
+    {"Resolution in handheld mode", {{"Dynamic Resolution", NULL, "480p or higher"},
+                                     {"480p", "BG3_RENDER_SIZE=480:28/480,540,600,660,720:27", ""},
+                                     {"540p", "BG3_RENDER_SIZE=540:28/480,540,600,660,720:27", ""},
+                                     {"600p", "BG3_RENDER_SIZE=600:28/480,540,600,660,720:27", "Sharpest, but expect frame drops"}}},
+    {"Resolution when docked", {{"Dynamic Resolution", NULL, "480p or higher"},
+                                {"480p", "BG3_RENDER_DOCKED=480:27", ""},
+                                {"600p", "BG3_RENDER_DOCKED=600:27", ""},
+                                {"720p", "BG3_RENDER_DOCKED=720:27", "Sharpest, but expect frame drops"}}},
     // The two in the middle take the place of the game's FSR 2, so that has to be chosen in the game (runtime/src/upscale.c).
-    {"Upscaling", {{"FSR 2", NULL, "Smooth edges, more detail"},
-                   {"FSR 3.1", "BG3_UPSCALER=2|BG3_UPSCALE=fsr3", "On trial: newer, about as much work as FSR 2"},
-                   {"Arm ASR", "BG3_UPSCALER=2|BG3_UPSCALE=asr", "On trial: like FSR 2, a little less work"},
-                   {"FSR 1", "BG3_UPSCALER=1", "Rougher edges, less work for the graphics chip; 554p instead of 600p"}}},
+    {"Upscaling", {{"FSR 2", NULL, ""},
+                   {"FSR 3.1", "BG3_UPSCALER=2|BG3_UPSCALE=fsr3", "Experimental"},
+                   {"Arm ASR", "BG3_UPSCALER=2|BG3_UPSCALE=asr", "Experimental"},
+                   {"FSR 1", "BG3_UPSCALER=1", "Rougher edges"}}},
     // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
-    {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
-    {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
-    {"Shade in corners", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Softer shadows, less even in large battles"}}},
-    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"},
-                            {"Hidden sooner", "BG3_PEOPLE_DISTANCE=20", "Beyond 20 m, not 30; steadier in cities"}}},
+    {"Frame rate", {{"Locked at 30", NULL, "24 in conversations"}, {"Unlocked", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
+    {"Shadow distance", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Expect frame drops outdoors"}}},
+    {"Ambient occlusion", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Expect frame drops in large battles"}}},
+    {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Expect frame drops in large battles"}}},
     // Normal is 1100 MHz. Docked it always runs at 1523 (BG3_DOCKED_MHZ). What the steps are: platform/os/clock_plan.h
-    {"Processor speed (handheld only)", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities; warmer, shorter battery life"},
-                                         {"Highest", "BG3_CPU_MHZ=1300", "Steadiest; warmest, shortest battery life"}}},
+    {"Processor speed (handheld only)", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities, shorter battery life"},
+                                         {"Highest", "BG3_CPU_MHZ=1300", "Steadiest, shortest battery life"}}},
+    {"Button Layout", {{"Xbox", NULL, "As in the game's prompts"}, {"Switch", "BG3_BUTTONS=switch", "By the letters on the buttons"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},
 };

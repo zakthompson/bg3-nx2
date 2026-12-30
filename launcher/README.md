@@ -21,7 +21,6 @@ One page before the game: play, and a few options for those who prefer a better 
 - Every session needs a number of its own at the sign-in: without one, a second sign-in ended the first session of the same account (tried with two side by side). Not tried yet: beside Steam itself on a PC.
 - The previews of saves aren't in the cloud, so the game shows a black field for a fetched one.
   Of two confirmations by phone, through a separate tool, the first failed for a reason that isn't known. Steam replaces a code after 20 to 25 s when asked about it; one that isn't asked about could still be confirmed within the minute.
-- Not there yet: fetching and sending saves.
 - `qrcodegen/`: the QR code library of Project Nayuki, version 1.8.0 (MIT).
 
 For the console it also needs devkitPro's curl and zlib (`switch-curl`, `switch-zlib`); that curl uses the system's own TLS and certificates.
@@ -33,7 +32,18 @@ It needs two libraries beside each other in `~/.local/share/bg3-nx2/deps` (or `B
 | `borealis` | https://github.com/zakthompson/borealis | `6bd27895d190bf9ae1f34b9fc9da367c195f4edf` | Apache 2.0 |
 | `sdl3-brls` | https://github.com/XITRIX/SDL | `cca2894a6791954a1bbe5a5b502c6b6322535c58` | zlib |
 
+## The options
+
+- **Resolution:** "Dynamic Resolution" (the default for handheld and docked) draws at 480, 540, 600, 660 or 720 lines, as large as the graphics chip has time for. It never goes
+  below 480: 360 was too blurred on the console's own screen (Zak, 2026-12-30). Every size can also be fixed. How it chooses: `runtime/src/render_size.c`.
+- **Button Layout:** "Xbox" (the default) swaps A with B and X with Y, so that a button does what the game's own picture of it says. "Switch" goes by the letters.
+- **Processor speed** is for handheld mode only. Docked it is always 1523 MHz, the highest the system gives to games.
+- "Distant characters: hidden sooner" (from 20 m) is gone: too aggressive, it looked strange in play.
+- A choice in `settings.txt` that the launcher doesn't know any more, such as 360p, counts as the default; pressing "Play" writes the file anew.
+
 ## What the options cost
+
+This is older than the sizes above: 360p and "hidden sooner" don't exist any more, and the default was 480p.
 
 Measured on 2026-12-28 on the console at handheld clocks: the same walk through the Lower City in Act 3, seconds 270 to 383, held at 30 frames, one run each and two with the defaults (logs 384 to 390). A picture is late if it stands longer than 39 ms.
 
@@ -43,7 +53,7 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
 | 360p | 2.4% | 29.7 |
 | 480p (the default since 2026-12-29) | 3.5% | 29.6 |
 | 600p | 23.7% | 27.0 |
-| Sun shadows: far | 6.5% | 29.1 |
+| Shadow distance: far | 6.5% | 29.1 |
 | Distant characters: always move | 1.8% | 29.8 |
 
 - "Processor speed", measured on 2026-12-29 (docked, everything else at handheld clocks; the same walk from the moment the save is there, about 4,000 pictures, two walks each, logs 525 to 530). Battery life and heat in handheld mode have not been measured yet.
@@ -58,10 +68,12 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
   Together with "Processor speed: Higher" (1190 MHz): 13 late pictures, 0.3% (one walk, log 545).
 - "Upscaling: FSR 1" (2026-12-29, handheld clocks, 480p, the same walk): 40 late pictures, with FSR 2 29 (logs 551, 548; one walk each, so no difference). The graphics chip has
   about 3.5 ms less to do per frame, but on this walk the processor is what is late. It can help where the graphics chip is the limit.
+- "Upscaling: Arm ASR" (2026-12-29, the same walk, in turns with FSR 2): the graphics chip's time is 25.05 ms instead of 26.42 (log 561). It made the picture go black at times, which came
+  from bright light: a value of exactly 1.0 became 65,504 on the way back from the 8-bit picture. Repaired on 2026-12-30.
 - "Upscaling: FSR 3.1" (2026-12-29, the same walk, in turns of 3 s with FSR 2, 24 turns each): the graphics chip's time is the same within 0.2 ms, 26.7 and 26.6 ms (log 560). While they take turns FSR 2 does without our quicker shader for it, which
   saves 0.2 to 0.35 ms; so FSR 3.1 costs up to about half a millisecond more than FSR 2 as it is played.
 - Docked, 480p to 600p by the load: 1 late picture of 4,039 with the system's clocks, none of 4,040 with the processor at 1523 MHz (logs 549, 550).
-- "Shade in corners: always" came later and wasn't measured on this walk. In the end battle it takes 1.3 to 1.6 ms of the graphics chip's time per frame (logs 431 to 433).
+- "Ambient occlusion: always" came later and wasn't measured on this walk. In the end battle it takes 1.3 to 1.6 ms of the graphics chip's time per frame (logs 431 to 433).
 - 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.
 - 360p is no better than the size by the load here: what is late then isn't late because of the resolution.
 - That distant characters always move can't be told from the defaults on this walk. In the end battle it can: 0.9% late with fewer updates, 2.6 to 3.5 without (`docs/console-queue.md`).

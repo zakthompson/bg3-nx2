@@ -2,13 +2,15 @@
 #include "../os/devices.h"
 #include "../os/os.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <switch.h>
 
 extern volatile int g_bg3_should_quit;
 
-// ---- Controllers and the system. Every controller is the same player. Buttons go by their names, not their places, so
-// that A in the game's prompts is the button marked A.
+// ---- Controllers and the system. Every controller is the same player. The game shows an Xbox controller's buttons.
+//   BG3_BUTTONS=xbox  they go by their places, as on that controller: A is the lowest (marked B here), X the left one (marked Y)
+//              =switch, or unset: by their names, so that A in the game's prompts is the button marked A
 //
 // They are read by a thread of their own, as the game asks only once per frame: a tap can be shorter than that.
 static void read_pad(PadState *state) {
@@ -18,7 +20,13 @@ static void read_pad(PadState *state) {
         {HidNpadButton_Minus, PAD_BACK}, {HidNpadButton_Plus, PAD_START}, {HidNpadButton_StickL, PAD_L3}, {HidNpadButton_StickR, PAD_R3},
         {HidNpadButton_L, PAD_L}, {HidNpadButton_R, PAD_R}, {HidNpadButton_Up, PAD_UP}, {HidNpadButton_Down, PAD_DOWN},
         {HidNpadButton_Left, PAD_LEFT}, {HidNpadButton_Right, PAD_RIGHT}};
+    static int places = -1;
+    if (places < 0) { const char *e = getenv("BG3_BUTTONS"); places = e && !strcmp(e, "xbox"); }
     u64 held = padGetButtons(state);
+    if (places) {
+        const u64 four = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y;
+        held = (held & ~four) | (held & HidNpadButton_A ? HidNpadButton_B : 0) | (held & HidNpadButton_B ? HidNpadButton_A : 0) | (held & HidNpadButton_X ? HidNpadButton_Y : 0) | (held & HidNpadButton_Y ? HidNpadButton_X : 0);
+    }
     HidAnalogStickState l = padGetStickPos(state, 0), r = padGetStickPos(state, 1);
     Pad pad = {.axis = {(int16_t)l.x, (int16_t)-l.y, (int16_t)r.x, (int16_t)-r.y,
                         held & HidNpadButton_ZL ? 32767 : 0, held & HidNpadButton_ZR ? 32767 : 0}};

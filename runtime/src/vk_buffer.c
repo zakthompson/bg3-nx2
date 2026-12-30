@@ -38,6 +38,7 @@ int bg3_buffer_holds(int cap) {
     static int now;
     static uint64_t refused; // a bit for each rate
     const int want = cap > 0 && cap < 60 && !(refused >> cap & 1) && pictures() && !bg3_ab_off("buffer") ? cap : 0;
+    if (plat_vk_screen_changed()) now = -1;
     if (want != now) {
         const int no = plat_vk_frame_rate(want ? want : 60);
         static uint64_t said;

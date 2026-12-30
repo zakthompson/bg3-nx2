@@ -56,6 +56,12 @@ int main(void) {
     unsetenv("BG3_SETTINGS");
     bg3_first_settings(user);
     assert(value("ResolutionUpscaleType") == 2 && value("New") == -1 && value("Mine") == 2);
+    setenv("BG3_UPSCALER", "2", 1);
+    bg3_first_settings(user);
+    assert(value("ResolutionUpscaleType") == 2 && value("FSR2Mode") == 0);
+    unsetenv("BG3_UPSCALER");
+    bg3_first_settings(user);
+    assert(value("FSR2Mode") == 2);
     // What the player changes in the game during such a start stays, but not what that start itself had set.
     setenv("BG3_SETTINGS", "TextureDetail=3 New=7", 1), setenv("BG3_UPSCALER", "1", 1);
     bg3_first_settings(user);
