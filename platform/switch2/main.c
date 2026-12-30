@@ -14,6 +14,7 @@
 #include "switch2.h"
 #include "../os/pieces.h"
 #include "../os/first_settings.h"
+#include "../os/temp_saves.h"
 #include "../os/os.h"
 #include "../os/starts.h"
 #include <errno.h>
@@ -368,6 +369,7 @@ int main(int argc, char **argv) {
     mkdir(user, 0777);
     fprintf(stderr, "[main] saves and settings in %s\n", user);
     bg3_first_settings(user);
+    bg3_temp_saves(user);
     if (getenv("BG3_CLOUD") && !(own && *own)) { // the launcher syncs the usual folder only
         save_sender_start(getenv("BG3_CLOUD"), user, ROOT "/sync.txt");
         lx_save_written = save_sender_written, lx_save_deleted = save_sender_deleted, bg3_before_exit = finish_saves;

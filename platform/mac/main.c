@@ -8,6 +8,7 @@
 #include "bg3_cpu.h"
 #include "../os/archive_cache.h"
 #include "../os/first_settings.h"
+#include "../os/temp_saves.h"
 #include "../os/os.h"
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -153,6 +154,7 @@ int main(int argc, char **argv) {
     int n = 1;
     for (int i = 4; i < argc && n < 15; i++) args[n++] = argv[i];
     bg3_first_settings(user);
+    bg3_temp_saves(user);
     // BG3_CLOUD=<file with the sign-in>, BG3_CLOUD_STATE=<sync.txt>: saves go to the real Steam cloud, as on the console
     if (getenv("BG3_CLOUD") && getenv("BG3_CLOUD_STATE")) {
         save_sender_start(getenv("BG3_CLOUD"), user, getenv("BG3_CLOUD_STATE"));
