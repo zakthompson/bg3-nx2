@@ -16,8 +16,8 @@ const Option bg3_options[] = {
                                 {"600p", "BG3_RENDER_DOCKED=4:27", "Sharpest, less even in busy places"}}},
     // The two in the middle take the place of the game's FSR 2, so that has to be chosen in the game (runtime/src/upscale.c).
     {"Upscaling", {{"FSR 2", NULL, "Smooth edges, more detail"},
-                   {"FSR 3.1", "BG3_UPSCALER=2|BG3_UPSCALE=fsr3", "Newer, about the same work. New here: please report what looks wrong"},
-                   {"Arm ASR", "BG3_UPSCALER=2|BG3_UPSCALE=asr", "Like FSR 2, a little less work. New here: please report what looks wrong"},
+                   {"FSR 3.1", "BG3_UPSCALER=2|BG3_UPSCALE=fsr3", "On trial: newer, about as much work as FSR 2"},
+                   {"Arm ASR", "BG3_UPSCALER=2|BG3_UPSCALE=asr", "On trial: like FSR 2, a little less work"},
                    {"FSR 1", "BG3_UPSCALER=1", "Rougher edges, less work for the graphics chip; 554p instead of 600p"}}},
     // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
     {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
