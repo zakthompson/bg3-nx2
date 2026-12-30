@@ -1,5 +1,6 @@
 // The console's controllers, sound and system events.
 #include "../os/devices.h"
+#include "../os/events.h"
 #include "../os/os.h"
 #include "../os/save_sender.h"
 #include "switch2.h"
@@ -81,6 +82,29 @@ void plat_poll(void) {
         if (R_SUCCEEDED(rc)) rc = threadStart(&reader);
         if (R_FAILED(rc)) fprintf(stderr, "[pad] no thread to read it: 0x%x\n", rc);
     }
+}
+
+// ---- Text: the system's keyboard, on a thread of its own, so that the game goes on behind it. The game selects what a field holds, so what is typed replaces it.
+static int g_asking;
+static void ask_text(void *unused) {
+    (void)unused;
+    SwkbdConfig keyboard;
+    char text[256] = "";
+    Result rc = swkbdCreate(&keyboard, 0);
+    if (R_SUCCEEDED(rc)) {
+        swkbdConfigMakePresetDefault(&keyboard);
+        swkbdConfigSetReturnButtonFlag(&keyboard, 0); // one line
+        swkbdConfigSetStringLenMax(&keyboard, 60);
+        rc = swkbdShow(&keyboard, text, sizeof text);
+        swkbdClose(&keyboard);
+    }
+    fprintf(stderr, "[text] the keyboard: 0x%x, %zu bytes typed\n", rc, strlen(text)); // also when the player gives up
+    if (R_SUCCEEDED(rc)) events_text(text);
+    __atomic_store_n(&g_asking, 0, __ATOMIC_RELEASE);
+}
+void plat_ask_text(void) {
+    if (__atomic_exchange_n(&g_asking, 1, __ATOMIC_ACQ_REL)) return;
+    if (os_thread_start(ask_text, NULL, 0x10000)) __atomic_store_n(&g_asking, 0, __ATOMIC_RELEASE);
 }
 
 // ---- Sound. The game writes into a ring; a thread of its own hands that to the system in small pieces.

@@ -4,6 +4,7 @@
 // second ("lx+", "ry-"). A number behind it says for how many milliseconds: "y 2000". "ly- keep" holds it
 // during the next line as well. "film" films what comes next (vk_shot.c). tools/pad.sh adds them.
 #include "../os/devices.h"
+#include "../os/events.h"
 #include "../os/os.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,12 @@
 
 void bg3_shot_film(void); // vk_shot.c
 
+// BG3_TYPE=<text>  is typed into every field that waits for text
+void plat_ask_text(void) {
+    const char *text = getenv("BG3_TYPE");
+    fprintf(stderr, "[text] a field waits for text%s%s\n", text ? ", typed: " : "", text ? text : "");
+    if (text) events_text(text);
+}
 void plat_poll(void) {
     static const char *const button[] = {"a", "b", "x", "y", "back", "guide", "start", "l3", "r3", "l", "r", "up", "down", "left", "right"};
     static const char *const axis[] = {"lx", "ly", "rx", "ry", "lt", "rt"};

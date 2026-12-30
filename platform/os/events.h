@@ -7,5 +7,6 @@
 #define BG3_PLATFORM_EVENTS_H
 
 void events_push(const void *event); // 56 bytes, an SDL_Event; from any thread
+void events_text(const char *utf8);  // typed text, in as many events as it takes
 int events_pop(void *event);         // 0: no more in this round. `event` may be null.
 #endif

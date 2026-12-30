@@ -9,5 +9,6 @@ enum { PAD_LX, PAD_LY, PAD_RX, PAD_RY, PAD_LT, PAD_RT, PAD_AXES };
 typedef struct { uint32_t buttons; int16_t axis[PAD_AXES]; } Pad; // down is positive, as in SDL
 
 void plat_poll(void);            // called by the game's thread that asks SDL for events, before it gets them
+void plat_ask_text(void);        // a field of the game waits for text: whatever is typed goes to events_text. Doesn't wait for it
 void pad_update(const Pad *now); // sends the game what changed since the last call
 #endif

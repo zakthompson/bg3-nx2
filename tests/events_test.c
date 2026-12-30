@@ -34,6 +34,21 @@ int main(void) {
     for (int i = 1; i <= 5000; i++) axis(0, i), axis(1, -i); // a stick doesn't fill the queue
     button(0, 1), axis(0, 7), axis(0, 8), button(0, 0);
     ROUND("x0=5000 x1=-5000 +0 x0=8 "); ROUND("-0 "); ROUND("");
+    // Text: whole characters, 31 bytes at most, and nothing lost
+    const char *typed[] = {"", "Tav", "0123456789012345678901234567890", "01234567890123456789012345678901", "\u00e4\u00f6\u00fc\u00e4\u00f6\u00fc\u00e4\u00f6\u00fc\u00e4\u00f6\u00fc\u00e4\u00f6\u00fc\u00e4\u00f6\u00fc",
+                           "abc\U0001F409\U0001F409\U0001F409\U0001F409\U0001F409\U0001F409\U0001F409\U0001F409\u6f22\u5b57\u6f22\u5b57"};
+    const int events[] = {0, 1, 1, 2, 2, 2};
+    for (size_t i = 0; i < sizeof typed / sizeof *typed; i++) {
+        char all[256] = "";
+        Event e;
+        int n = 0;
+        for (events_text(typed[i]); events_pop(&e); n++) {
+            const char *part = (const char *)&e + 12; // SDL_TextInputEvent
+            if (e.type != 0x303 || strlen(part) > 31 || !*part || ((uint8_t)*part & 0xC0) == 0x80) { printf("text %zu: a wrong event\n", i); return 1; }
+            strcat(all, part);
+        }
+        if (n != events[i] || strcmp(all, typed[i])) { printf("text %zu: %d events, \"%s\"\n", i, n, all); return 1; }
+    }
     puts("ok");
     return 0;
 }

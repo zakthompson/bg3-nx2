@@ -37,6 +37,18 @@ void events_push(const void *event) {
     if (g_in - g_out < CAP) g_queue[g_in++ % CAP] = e;
     pthread_mutex_unlock(&g_lock);
 }
+void events_text(const char *utf8) {
+    enum { TEXT = 0x303, MOST = 31 }; // an event holds 32 bytes with the zero
+    for (size_t left = strlen(utf8), n; left; utf8 += n, left -= n) {
+        n = left < MOST ? left : MOST;
+        while (n < left && n > 1 && ((uint8_t)utf8[n] & 0xC0) == 0x80) n--; // no character in two halves
+        Event e = {.type = TEXT};
+        const uint32_t window = 1;
+        memcpy(e.data, &window, 4);
+        memcpy(e.data + 4, utf8, n);
+        events_push(&e);
+    }
+}
 int events_pop(void *event) {
     pthread_mutex_lock(&g_lock);
     const Event *e = &g_queue[g_out % CAP];

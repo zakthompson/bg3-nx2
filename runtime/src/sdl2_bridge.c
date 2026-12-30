@@ -398,7 +398,14 @@ static int32_t shim_SDL_FreeSurface(SeCpu *c) {
 static int32_t shim_SDL_SetSurfaceBlendMode(SeCpu *c) { return sysv_ret(c, 0); }
 static int32_t shim_SDL_UpperBlitScaled(SeCpu *c) { return sysv_ret(c, 0); }
 
-static int32_t shim_SDL_StartTextInput(SeCpu *c) { g_text_input = 1; return sysv_ret_void(c); }
+/* The game calls this once when a field for text gets the focus (a name, a save's name, a search), and Stop when it loses it. */
+static int32_t shim_SDL_StartTextInput(SeCpu *c) {
+    g_text_input = 1;
+#ifndef __ANDROID__
+    plat_ask_text();
+#endif
+    return sysv_ret_void(c);
+}
 static int32_t shim_SDL_StopTextInput(SeCpu *c) { g_text_input = 0; return sysv_ret_void(c); }
 static int32_t shim_SDL_IsTextInputActive(SeCpu *c) { return sysv_ret(c, (uint64_t)g_text_input); }
 static int32_t shim_SDL_HasClipboardText(SeCpu *c) { return sysv_ret(c, g_clipboard[0] != 0 ? 1 : 0); }
