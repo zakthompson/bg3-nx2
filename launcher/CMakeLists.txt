@@ -32,6 +32,7 @@ set(page page.cpp game_view.cpp game_files.c game_load.c steam_depot.c unpack.c 
 if(NINTENDO_SWITCH2)
   add_executable(launcher-nx2 main_switch2.cpp ../platform/switch2/spread.c ${page})
   if(BG3_PAGE_TRY) # see main_switch2.cpp
+    target_sources(launcher-nx2 PRIVATE page_try.cpp)
     target_compile_definitions(launcher-nx2 PRIVATE BG3_PAGE_TRY)
   endif()
   if(BG3_LOAD_TRY) # see load_try.cpp

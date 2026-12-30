@@ -16,6 +16,7 @@ extern "C" {
 #define SYNCED "sdmc:/bg3-nx2/sync.txt"
 #ifdef BG3_PAGE_TRY // the page with a folder of its own, to try the download beside a game that is there
 #define GAME_DIR "sdmc:/bg3-nx2/load-try"
+void page_try(); // page_try.cpp
 #else
 #define GAME_DIR "sdmc:/bg3-nx2"
 #endif
@@ -51,6 +52,9 @@ int main() {
     hidsysInitialize();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     network();
+#ifdef BG3_PAGE_TRY
+    page_try();
+#endif
     bool play = false;
     if (brls::Application::init()) {
         brls::Application::createWindow("bg3-nx2");
