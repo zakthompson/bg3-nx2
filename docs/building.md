@@ -67,3 +67,6 @@ walk a step if nothing comes. Off by default; meant for copies of saves, as it c
     ? GetPosition($host,,,)                              a question; empty places are its answers
     SetImmortal($host, 1)                                a call
     TeleportToPosition($host, -139, 70, -131, "", 1, 0, 0, 1, 1)
+    TeleportTo($host, <identifier>, "", 1, 1, 1, 1, 1)   to a figure or place
+
+`tools/story_names.py <save.lsv> <text>` prints the identifiers of the figures and places that the story knows, from one of your saves.
