@@ -119,11 +119,13 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
 
 ### Good to know
 
+- The buttons work as on an Xbox controller, as the game's prompts show them: its A is the lower button, its B the right one. "Button Layout"
+  in the launcher changes that to the letters on the console's own buttons.
 - "Quit Game" ends on the HOME menu, not in the homebrew menu.
 - The textures are at the game's lowest, and go back to that at every start: Act 3 fills the memory even so. Your other choices in the
   game's graphics menu stay.
 - Clothes, and people in the distance, move in larger steps than on a PC. "Distant characters" in the launcher changes that for people.
-- In handheld mode the processor can run faster ("Processor speed"). That is steadier in cities, but warmer, and the battery
+- In handheld mode the processor can run faster ("Processor speed"). That is steadier in cities, but the battery
   doesn't last as long.
 - Save often, and keep a copy of saves that matter to you. This is an early version.
 

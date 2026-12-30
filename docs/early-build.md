@@ -35,5 +35,6 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 - About 160 GB on a card formatted as exFAT, and exactly one version of the game.
 - Held at 30, in conversations at 24. In the city of Act 3 about 1% of the pictures come late.
 - Textures at their lowest, as Act 3 fills the memory.
-- Clothes and distant people move in larger steps.
+- Clothes and distant people move in larger steps; not those of the party, and not in conversations.
+- The buttons follow the Xbox prompts, so A is the lower one, unless "Button Layout" says otherwise.
 - Nobody has played it from start to end.

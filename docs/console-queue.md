@@ -400,14 +400,20 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 | The dynamic size should begin at 480p and have no cap; 360p is too blurred | 480, 540, 600, 660 and 720p by the load. 360p is no option any more. Walking through Act 3 at handheld clocks: 35 of 4,147 pictures late, 0.8 % (578), mostly at 480p |
 | "600p" with FSR 1 was faster than with FSR 2 | It was: FSR 1 drew 985x554 there. All upscalers now draw the same sizes |
 | Figures beyond 20 m left out: too aggressive | out of the launcher |
-| The player's own party should be animated in each picture, cloth too | built (`conversation.c`, `people_rate.c`), its cost not measured |
-| In conversations and cutscenes nothing should move less often for being far away | built; the crash scene plays through with it (588) |
-| ASR: black screen that fades in again | A small bright light came back from its 8-bit picture as up to 65,504 times as bright, and the game closed its eye. Found by calculation (`tools/build_upscalers.sh`); fixed, to be tried with bright spells in the dark |
+| The player's own party should be animated in each picture, cloth too | built (`conversation.c`, `people_rate.c`). It costs nothing that can be measured: 25.41 ms per picture with it, 25.46 without, 26 stretches each by turns in Act 3 with a party of four (590, handheld clocks, not held at 30) |
+| In conversations and cutscenes nothing should move less often for being far away | built; the crash scene plays through with it on the console (588), Lae'zel's, the helm's and the crash on the Mac |
+| ASR: black screen that fades in again | A small bright light came back from its 8-bit picture as up to 65,504 times as bright, and the game closed its eye. Found by calculation (`tools/build_upscalers.sh`); fixed; the crash scene with its fires in the dark has no black picture with ASR (Mac), bright spells are still to be tried |
 | The beach is seen before the crash scene | The server stood still until the loading screen was over, and then ticked at 150 ms. It now runs at the game's own rate for 9 s after a loading screen. Console, one run with a picture a second (588): the crash scene follows the loading screen at once, no beach and no T-poses before it |
 | Slower with the camera close | The graphics chip needs 19.4 instead of 15.4 ms at 480p, handheld clocks (587: walking the same way, by turns three times each); a picture 26.7 instead of 25.4 ms, not held at 30. Close up one looks along the street instead of down onto it: twice as many models in the shadow maps (3.6 instead of 1.4 ms) and in the picture. Not the cloth. The size that follows the load takes care of it |
 | Icons pop in each time a character's menu opens | The game throws away every picture of the interface that nothing has used for 5 s. Small ones (less than 256 pixels) stay for 10 minutes now (`keep_icons.c`). Mac, party of four: the second time a character's wheel opens none of the 9 to 33 icons is loaded again |
+| Docked: up to 720p, enlarged to 1080p | 589 held 30 without a late picture (0 of 4,166, the chip at 55 degrees), but at 600p, and only the last step was 1080p: the game was never told that its window had grown. Fixed (`sdl2_bridge.c`), the true 1080p is being measured |
+| 600p stayed although "Dynamic Resolution" was shown | The launcher left values of earlier versions in the settings' file. It takes them out at its start now |
 | Real-time reflections off | The Linux version switches them off itself. What shines in blood are highlights and fixed probes |
 | Loading takes long | see below |
+
+**The change of level after the Nautiloid's crash (588, 591; docked, clocks at their highest):** 45 s in both. Unloading 4.6 s, loading the level 25.8 (the server's thread alone), swapping 8.2,
+preparing 8.8 to 11.5. In the 8.2 s of swapping one worker unpacks the scene's models and animations (Granny's BitKnit, `1473acb90`: 74% of its samples); an ordinary load has 0.7 s there. Each step of the
+unpacking needs the one before, and the translated code is good, so native code would save perhaps a fifth (estimated). More would come from unpacking several files at once, which the game doesn't do. Not for the early build.
 
 **Where the loading time goes (logs 578 to 583).** The log now has a line for each large state of the game (`[state]`, `load_state.c`). Seconds, docked, one run each:
 
