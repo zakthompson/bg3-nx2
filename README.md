@@ -34,7 +34,7 @@ translator and most of the runtime are that project's work.
 
 - A Switch 2 that runs homebrew through [kaiHEN](https://github.com/ouncebrew/kaihen)
 - Baldur's Gate 3 on Steam
-- An SD card **formatted as exFAT**, with about 160 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
+- An SD card **formatted as exFAT**, with about 165 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
 
 ## Installing
 

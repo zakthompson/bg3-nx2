@@ -40,7 +40,7 @@ A zip for the SD card (`tools/package.sh`) with the launcher, the game's program
 
 ## Known, and to be told to players
 
-- About 160 GB on a card formatted as exFAT, and exactly one version of the game.
+- About 165 GB on a card formatted as exFAT, and exactly one version of the game.
 - Held at 30, in conversations at 24. In the city of Act 3 about 1% of the pictures come late.
 - Textures at their lowest, as Act 3 fills the memory.
 - Clothes and distant people move in larger steps; not those of the party, and not in conversations.

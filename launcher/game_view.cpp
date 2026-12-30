@@ -65,7 +65,12 @@ void Game::prepare(bool then_done) {
     textures = {};
     begin(TRANSLATING, "the game is being prepared", [this] {
         if (!fits && bg3_translate(at.bin.c_str(), at.image.c_str(), 5)) return false; // the sixth core is for the page
-        if (__atomic_load_n(&small_stop, __ATOMIC_RELAXED) || !textures_missing()) return true;
+        if (__atomic_load_n(&small_stop, __ATOMIC_RELAXED)) return true;
+        if (!textures_missing()) {
+            struct stat is;
+            if (stat(small().c_str(), &is)) note("no room for the small textures: fine textures will take longer to appear");
+            return true;
+        }
         small_failed = !small_textures_make((at.game + "/Data").c_str(), small().c_str(), 3, &textures, &small_stop); // the card isn't faster with more (log 425)
         note(small_failed ? "the small textures couldn't be made" : "the small textures are made");
         return true;
@@ -151,7 +156,7 @@ std::string Game::text() const {
 }
 std::string Game::help() const {
     if (seen.other_version) return "The game on the card is another version than the one this port is made for: 4.1.1.7854485 for Linux. The README says how to get that one.";
-    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nThe launcher can download it if your Steam account owns it: 128 GB, and 160 GB of room on the card. Or copy the folders bin and Data of its Linux version into bg3-nx2/game, see the README.";
+    if (!seen.there) return "Baldur's Gate 3 isn't on the card yet.\n\nThe launcher can download it if your Steam account owns it: 128 GB, and 165 GB of room on the card. Or copy the folders bin and Data of its Linux version into bg3-nx2/game, see the README.";
     const int n = seen.missing + seen.wrong;
     char size[32];
     snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);
