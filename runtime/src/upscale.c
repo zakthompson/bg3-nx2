@@ -4,6 +4,7 @@
 //
 //   BG3_UPSCALE=asr      Arm's Accuracy Super Resolution (upscale_asr.cpp), if it was built in
 //              =fsr3     the upscaler of AMD's FSR 3.1 (upscale_fsr3.cpp), the same
+//   BG3_UPSCALE_SHARP=<1 to 100>  sharpens at least so much; the game asks for 0, the weakest there is, and FSR 3.1 is softer than its FSR 2
 //   BG3_UPSCALE_SEE=1    writes to the log what the steps get, for three of the pictures that are played: image, format, size and constants;
 //                        and with turns (BG3_AB=upscale:<s>) when they change
 #include "upscale.h"
@@ -323,6 +324,9 @@ static int instead(VkCommandBuffer cb) {
         g_frame.far = far, g_frame.near = c->depth[1] / (1 - c->depth[0]), g_frame.angle = 2 * atanf(c->depth[3]);
         g_frame.ms = c->seconds * 1000, g_frame.exposure = c->exposure, g_frame.reset = c->frame == 0 || gap;
         g_frame.sharp = sharp && sharp[0] > 0 && sharp[0] <= 1 ? fmaxf(1 + log2f(sharp[0]) / 2, 0) : -1;
+        static float least = -1;
+        if (least < 0) { const char *e = getenv("BG3_UPSCALE_SHARP"); least = e && atoi(e) > 0 && atoi(e) <= 100 ? (float)atoi(e) / 100 : 0; }
+        if (least > 0) g_frame.sharp = fmaxf(g_frame.sharp, least);
     }
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     int ran = 0;
