@@ -430,12 +430,15 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
   to 1.9 million in the depth pass before it, and 1.7 to 2.0 million more in a pass that only notes how far things have moved since the last picture, for the upscaler: 5.2 to 6 ms there, about 1.1 ms
   elsewhere. Leaving out all that this pass draws, in turns, showed what it is: grass, flowers, shrubs, and the figures. Spread plants come with two lists of matrices and nothing else, so they can be told apart by the
   pipeline's layout, and only they are left out now (`BG3_STILL_PLANTS=1`, `still_plants_test`). Mac: 19.9 instead of 24.7 ms. Console, docked clocks: that pass 0.83 instead of 3.3 ms, all of the picture 19.3
-  to 20.1 instead of 21.8 to 22.1 (626 against 624). Blades right in front of the camera get a little softer; with the pass they are sharper, but in steps. The game's own reach of grass is at its lowest already.
+  to 20.1 instead of 21.8 to 22.1 (626 against 624). With handheld clocks at 480p, by turns in one run (629): 37.1 instead of 41.6 ms a picture, 27 instead of 24 fps; that pass 1.7 instead of 6.2 ms.
+  Not 30 yet: the picture itself takes 10.5 ms, the depth pass before it 5.5, both mostly grass (docs/ideas.md). Blades right in front of the camera get a little softer; with the pass they are sharper, but in steps. The game's own reach of grass is at its lowest already.
 - **A fifth of GameThread's time in the slow part of loading was a search by name:** PhysX converts the shapes of a level from another system's format and looks up the class of each field with one string
-  comparison after the other (`quick_names.c`). The place where a name was found is remembered and checked. The Druid Grove's level: 23.5 instead of 31.0 s (626 against 624, one run each).
+  comparison after the other (`quick_names.c`). The place where a name was found is remembered and checked. The Druid Grove's level: 23.5 instead of 31.0 s (626 against 624, one run each); Act 3's
+  50.2 instead of 53.3 (628, 627), as the server's thread, which has more to do there, isn't helped.
 - **The wait at 100 % can't just be cut short.** With 8 s at most instead of 20 the world was shown 11 s earlier, but without its statue, rocks and walls, and the figures without bodies (626). So levels
   wait as before. What makes it long is the graphics chip in the system's loading mode: 50 ms a picture at 306 MHz, 21.3 s (624), against 17 ms and 12.8 s at 1007 MHz (625). In handheld the loading mode now
-  ends where this wait begins, which gives the chip its 561 MHz back, and the first playable pictures the usual clocks.
+  ends where this wait begins, which gives the chip its 561 MHz back, and the first playable pictures the usual clocks. With handheld clocks from there on: 18.2 s (629).
+- **The slow seconds right after loading** were the loading mode itself: 19 to 23 fps while it was still on for 50 checks, 28 to 30 as soon as it ended (621).
 
 **The change of level after the Nautiloid's crash (588, 591; docked, clocks at their highest):** 45 s in both. Unloading 4.6 s, loading the level 25.8 (the server's thread alone), swapping 8.2,
 preparing 8.8 to 11.5. In the 8.2 s of swapping one worker unpacks the scene's models and animations (Granny's BitKnit, `1473acb90`: 74% of its samples); an ordinary load has 0.7 s there. Each step of the
