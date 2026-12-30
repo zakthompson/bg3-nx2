@@ -9,6 +9,7 @@
 // The game's shader is recognized as a whole, by all of its words, and only then changed: a block of instructions is taken out and ours put in its
 // place (vk_fsr_patch.h). The game's own stays, too, as it takes over in turns.
 #include "vk_fsr.h"
+#include "upscale.h"
 #include "vk_ab.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ static uint32_t g_shaders, g_pipelines;
 
 int bg3_fsr_wanted(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("BG3_QUICK_FSR"); on = e && atoi(e) > 0; }
+    if (on < 0) { const char *e = getenv("BG3_QUICK_FSR"); on = e && atoi(e) > 0 && !bg3_upscale_wanted(); }
     return on;
 }
 static int is_it(const uint32_t *w, size_t n) {

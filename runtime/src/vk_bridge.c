@@ -71,6 +71,7 @@
 #include "fetch_ahead.h"
 #include "pass_time.h"
 #include "bind_stages.h"
+#include "upscale.h"
 #include "lock_try.h"
 #include "cloth_mesh.h"
 #include "turns.h"
@@ -4593,6 +4594,7 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     }
     LOGI("vkCreateDevice (exts=%u) -> %d (dev=%p)", ec, r, (void *)*out_dev);
     if (r == VK_SUCCESS) bg3_vk_room_device(*out_dev, g_vk_gdpa);
+    if (r == VK_SUCCESS) bg3_upscale_device(g_vk_instance, g_vk_gipa, pd, *out_dev, g_vk_gdpa);
     if (r == VK_SUCCESS && g_prof_counts) bg3_effects_device(g_vk_gdpa, *out_dev, (float)g_prof_ts_period);
     if (r == VK_SUCCESS) bg3_visible_device(g_vk_gdpa, *out_dev), bg3_unseen_device(g_vk_gdpa, *out_dev);
     if (r == VK_SUCCESS && bg3_unseen_wanted()) bg3_box_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, *out_dev);
@@ -5550,6 +5552,7 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         return bg3_register_trampoline_ctx("vk:vkGetPhysicalDevicePresentRectanglesKHR", vk_custom_GetPhysicalDevicePresentRectanglesKHR, NULL);
     }
     if (!host_fn) return 0;
+    host_fn = (void *)bg3_upscale_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_bind_stages_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_slim_function(name, (PFN_vkVoidFunction)host_fn);
     host_fn = (void *)bg3_vk_room_function(name, (PFN_vkVoidFunction)host_fn);
