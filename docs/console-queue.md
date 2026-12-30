@@ -1035,4 +1035,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     `ideas.md` already says for the whole walk. Threads stuck in the driver (its eight places for submissions) are 6% of that waiting on the main thread, 1% in usual pictures.
 - **Log 545, the walk with 1190 MHz and people hidden beyond 20 m, one run: 13 of 4,005 pictures late (0.3%).** Each alone: 29 and 31 (527, 528), 33 and 33 (532, 533); neither: 62 and 44 (525, 530). First run of program 545, which is the published
   state (without the two switches taken out): ended regularly, no errors.
+- **Log 546, the slow view of Act 3, not held, `BG3_QUICK_SPHERES=1` in turns of 3 s (what to load, without working out what is settled):** the two tests take 0.117 and 0.148
+  instead of 0.279 and 0.240 ms per frame. Per picture 0.24 ± 0.30 ms, 27 pairs: too little to show. Same results as the game's own, so it is on by default.
+- **Log 547, the same view held at 30, `BG3_SPEAKERS=2` in turns of 3 s (not waiting for the sound engine to be told about the speakers):** the lock was taken in 223 of 500 asks. Per picture +0.32 ± 0.54 ms,
+  27 pairs: no gain shown. 384 of 3,466 pictures late (11.1%; 12.4% in log 544, the same view without it). The times of the turns with waiting are missing: there were fewer than 500 asks. On by default for the waits it
+  avoids (log 544: 89, of up to 8 ms).
+- **Log 548, the usual walk in Act 3 with both on (program 549), normal clocks, held at 30:** 29 of 4,046 pictures late (0.7%); without them 62 and 44 (525, 530). One walk. No errors, regular end.
 

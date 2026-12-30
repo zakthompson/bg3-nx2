@@ -231,6 +231,8 @@ int main(int argc, char **argv) {
     setenv("BG3_SHADOW_PARTS", "5", 0), setenv("BG3_QUICK_BIND", "1", 0); // 4.9 ms per frame together
     setenv("BG3_TREE_RATE", "4", 0);                                      // 2.6 ms
     setenv("BG3_QUICK_BOXES", "1", 0);                                    // 1.2 ms
+    setenv("BG3_QUICK_SPHERES", "1", 0);                                  // 0.25 ms over all threads
+    setenv("BG3_SPEAKERS", "1", 0);                                       // a wait of up to 8 ms for the sound thread
     setenv("BG3_QUICK_LOADS", "1", 0);                                    // 1.1 ms (log 85 against 84)
     setenv("BG3_QUICK_CLOTH", "1", 0), setenv("BG3_UI_EMPTY", "1", 0);    // 0.8 and 0.6 ms (logs 83 and 84)
     setenv("BG3_TILES_AT_ONCE", "256", 0), setenv("BG3_TILES_A_FRAME", "256", 0), setenv("BG3_TILES_AHEAD", "2", 0); // clothes were flat for 2 s when a conversation began: tweaks.c (logs 453 to 471)
