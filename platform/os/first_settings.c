@@ -25,7 +25,14 @@ static const char empty[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<save>\
                             "            </children>\n        </node>\n    </region>\n</save>\n";
 enum { SIZE = 64 << 10 };
 
-// Changes or adds one setting in the text of the file. 0 if it isn't such a file or has no room.
+enum { NONE = -1 };
+static int get(const char *text, const char *name) { // NONE: not there
+    char key[160];
+    snprintf(key, sizeof key, "id=\"MapKey\" type=\"FixedString\" value=\"%s\"/>", name);
+    const char *at = strstr(text, key), *end = at ? strstr(at, "</node>") : NULL, *value = at ? strstr(at, "id=\"Value\" type=\"int32\" value=\"") : NULL;
+    return value && end && value < end ? atoi(value + strlen("id=\"Value\" type=\"int32\" value=\"")) : NONE;
+}
+// Changes or adds one setting in the text of the file, or takes it out (NONE). 0 if it isn't such a file or has no room.
 static int set(char *text, const char *name, int value) {
     char key[160], entry[512];
     snprintf(key, sizeof key, "id=\"MapKey\" type=\"FixedString\" value=\"%s\"/>", name);
@@ -38,6 +45,7 @@ static int set(char *text, const char *name, int value) {
         end += strlen("</node>\n");
         memmove(old, end, strlen(end) + 1);
     }
+    if (value == NONE) return 1;
     char *at = strstr(text, "            </children>\n        </node>\n    </region>");
     int n = snprintf(entry, sizeof entry,
                      "                <node id=\"ConfigEntry\">\n"
@@ -73,18 +81,29 @@ static int write_all(const char *path, const char *text) {
 }
 
 void bg3_first_settings(const char *user) {
-    char folder[900], path[1024], own[1040], versions[1024], number[16];
+    char folder[900], path[1024], own[1040], versions[1024], number[16], once_names[1040];
     snprintf(folder, sizeof folder, "%s/Larian Studios", user);
     mkdir(user, 0777), mkdir(folder, 0777);
     snprintf(folder, sizeof folder, "%s/Larian Studios/Baldur's Gate 3", user);
     mkdir(folder, 0777);
     snprintf(path, sizeof path, "%s/graphicSettings.lsx", folder);
     snprintf(own, sizeof own, "%s.own", path);
+    snprintf(once_names, sizeof once_names, "%s.once", path);
     snprintf(versions, sizeof versions, "%s/settings-version", user);
     char *text = malloc(SIZE);
     if (!text) return;
-    // The last start was with BG3_SETTINGS.
-    if (read_all(own, text) && write_all(path, text)) unlink(own);
+    // The last start had settings of its own (`once` has which). Those go back to what the player had; what else they have changed in the game stays.
+    char *before = malloc(SIZE), *names = malloc(SIZE);
+    if (before && names && read_all(own, before)) {
+        if (read_all(once_names, names) && read_all(path, text)) {
+            char name[64];
+            int value, used, good = 1;
+            for (const char *s = names; sscanf(s, " %63[A-Za-z0-9]=%d%n", name, &value, &used) == 2; s += used) good &= set(text, name, get(before, name));
+            if (!good) strcpy(text, before);
+        } else strcpy(text, before);
+        if (write_all(path, text)) unlink(own), unlink(once_names);
+    }
+    free(before), free(names);
 
     int known = 0;
     if (read_all(versions, text)) known = atoi(text);
@@ -98,11 +117,15 @@ void bg3_first_settings(const char *user) {
     snprintf(number, sizeof number, "%d\n", VERSION);
     if (known < VERSION) write_all(versions, number);
 
-    const char *once = getenv("BG3_SETTINGS");
-    if (once && *once && write_all(own, text)) {
+    const char *once = getenv("BG3_SETTINGS"), *upscaler = getenv("BG3_UPSCALER");
+    char all[1024];
+    // FSR1Mode 1 is 853x480; from there on render_size.c chooses.
+    const char *type = !upscaler ? "" : !strcmp(upscaler, "1") ? "ResolutionUpscaleType=1 FSR1Mode=1" : !strcmp(upscaler, "2") ? "ResolutionUpscaleType=2" : "";
+    if (snprintf(all, sizeof all, "%s %s", once ? once : "", type) >= (int)sizeof all) fprintf(stderr, "[settings] BG3_SETTINGS is too long\n");
+    else if (all[strspn(all, " ")] && write_all(once_names, all) && write_all(own, text)) {
         char name[64];
         int value, used;
-        for (; sscanf(once, " %63[A-Za-z0-9]=%d%n", name, &value, &used) == 2; once += used)
+        for (const char *s = all; sscanf(s, " %63[A-Za-z0-9]=%d%n", name, &value, &used) == 2; s += used)
             fprintf(stderr, "[settings] %s=%d for this start%s\n", name, value, set(text, name, value) ? "" : ": failed");
         write_all(path, text);
     }

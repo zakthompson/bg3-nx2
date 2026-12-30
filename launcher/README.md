@@ -56,6 +56,7 @@ Measured on 2026-12-28 on the console at handheld clocks: the same walk through 
 - "Distant characters: hidden sooner" (beyond 20 m instead of 30), the same day and walk: 33 and 33 late pictures instead of 62 and 44 (logs 532 and 533 against 525 and 530). In the slowest view alone, a picture takes 1.1 ± 0.4 ms
   less (log 543). It passes the two story scenes that hold up when figures are slowed down too much (logs 541 and 542).
   Together with "Processor speed: Higher" (1190 MHz): 13 late pictures, 0.3% (one walk, log 545).
+- "Upscaling: FSR 1" and the two resolutions for docked: being measured (logs 549 to 551).
 - "Shade in corners: always" came later and wasn't measured on this walk. In the end battle it takes 1.3 to 1.6 ms of the graphics chip's time per frame (logs 431 to 433).
 - 600p and far shadows clearly cost something. 480p perhaps a little: it is just outside of what the two runs with the defaults differ by.
 - 360p is no better than the size by the load here: what is late then isn't late because of the resolution.

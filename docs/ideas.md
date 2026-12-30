@@ -257,17 +257,21 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Frame generation: draw 20 to 30 pictures and calculate those in between | would help the processor, too; the game is mostly turn-based, so the delay hurts less | open; costs graphics time that isn't there yet |
 | Game logic and picture in turns: draw from the state before while the next is worked out | hides peaks of the processor | open |
 
-## Upscalers, for picture quality (looked into on 2026-12-25; nothing run yet)
+## Upscalers, for picture quality (looked into on 2026-12-25 and 2026-12-29; only the game's own have been run)
 
-- **DLSS: maybe.** The game's Linux version contains it, and NVIDIA has a native ARM library. It needs a driver function
-  (`VK_NVX_binary_import`) which Mesa has but the console's driver was built without. So: rebuild the driver, stand in for a part
-  of NVIDIA's own driver, and load the library. Nobody seems to have done it. Estimated at 2 to 3.5 ms, about like FSR 2: it might
-  look better, but wouldn't be faster. No NVIDIA file may be in this repository; the player's own copy would be used.
-- **Nintendo's own: no.** No public way to it was found.
-- **Arm ASR, Snapdragon GSR 2: yes.** Both may be shipped. Quality from 640x360 is unknown.
-- **Times (from NVIDIA's guide, scaled to this chip):** about 2 to 2.5 ms for DLSS's older models at 720p, nearly 5 for the newest.
-- **First step:** provide the 15 functions with which the game calls DLSS ourselves. It would then hand over all that an upscaler
-  needs, and any of them could be put behind that and compared with FSR 2.
+FSR 2 takes about 4.2 ms of the graphics chip's time at 480p with handheld clocks. What others would take here is a guess until it is measured.
+
+| Upscaler | State |
+|---|---|
+| FSR 1, FSR 2 | In the game. The launcher's option "Upscaling" (`BG3_UPSCALER`) |
+| **FSR 3's upscaler** | **First of those to add** (Zak, 2026-12-29: a better picture at a similar price is what interests most). Shaders open, MIT in each file (FidelityFX SDK 2.4, `Kits/FidelityFX/upscalers/fsr3`); the SDK's own binaries have another licence and aren't needed |
+| **Arm ASR** | **Second.** FSR 2.2.2 reworked for mobile chips, MIT, Vulkan and GLSL, with cheaper presets. Guess: 1 to 2 ms less than FSR 2 |
+| Snapdragon GSR 2 | BSD-3-Clause; if ASR isn't enough |
+| FSR 4 | **Perhaps, after the two above.** AMD hands out only a signed binary, for its own graphics chips; the light version takes 5.6 ms at 1080p on a Z2 A (AMD's table). But [a rewrite](https://github.com/int3rrobang/fsr4-int8-reverse-engineering) (MIT, open shaders, Vulkan too, made for old chips) names 5.5 to 13 ms from 720p to 1080p on a Vega 8, a chip not far from ours in size; to 720p there are fewer than half the pixels. The trained numbers aren't in it: they are taken from the user's own copy of AMD's file. To check first: where its code really comes from, and whether that is allowed for us. Zak remembers a Switch 2 port with one of its own; a search didn't find it |
+| DLSS | **No** (Zak, 2026-12-29): it needs NVIDIA's closed library, and a driver function that ours was built without |
+| Nintendo's own | No public way to it was found |
+
+**First step for all of them:** catch what the game hands to its upscaler: the picture, depth, motion, the shift within a pixel, exposure. Either where it calls FSR 2, or at the 15 functions with which it calls DLSS, which we would provide ourselves. After the early build.
 
 ## A buffer of finished pictures (built 2026-12-26: `BG3_BUFFER`, `vk_buffer.c`)
 

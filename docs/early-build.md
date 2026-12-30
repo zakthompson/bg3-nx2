@@ -1,0 +1,36 @@
+# The first early build
+
+Decided by Zak on 2026-12-29: from now on stability and polish come first, so that others can try it. Work on speed goes on later.
+
+## What it is
+
+A zip for the SD card (`tools/package.sh`) with the launcher, the game's program, the README and the licences. The repository stays private until Zak says otherwise.
+
+## To do before it
+
+| What | State |
+|---|---|
+| Own resolutions for handheld mode and docked, FSR 1 beside FSR 2, processor speed for handheld mode only | built, being tried on the console |
+| Docked always with the processor at 1523 MHz, the highest rate that the system itself uses | built, off until the temperatures are measured |
+| What the player changes in the game's graphics menu is still there at the next start | fixed (it was lost at each start from the launcher), to be tried on the console |
+| Started without the launcher: the same settings as with it, not those for tests | built |
+| Logs: the newest 20 stay | built |
+| Says why it can't start: homebrew menu opened as an applet, the game's program missing | built, to be tried |
+| Version number in the launcher and the log; icon of our own | built |
+| Package, notices, licences | built |
+| The whole game downloaded by the launcher in one go | needs Zak's yes: 128 GB into a folder for tests, with Zak's Steam sign-in, deleted afterwards |
+| A long session: an hour and more in one go, with memory watched | open |
+| Fights: more spells, more kinds of enemies, a whole fight in each act | open |
+| Quitting ends on the HOME screen, not in the homebrew menu | stays so for now, the README says it: the game's threads can't be ended from outside, and the menu's loader needs its process empty |
+| Signing out of the Steam cloud: the key is deleted on the card, but Steam isn't told | the page and the README say how to remove the device |
+| README: how to report a problem, what is known not to work | written |
+| The programs name no folder of the computer they were built on | `tools/package.sh` checks it |
+| Loading again and again in one session | being tried on the Mac and the console (log 552) |
+
+## Known, and to be told to players
+
+- About 160 GB on a card formatted as exFAT, and exactly one version of the game.
+- Held at 30, in conversations at 24. In the city of Act 3 about 1% of the pictures come late.
+- Textures at their lowest, as Act 3 fills the memory.
+- Clothes and distant people move in larger steps.
+- Nobody has played it from start to end.

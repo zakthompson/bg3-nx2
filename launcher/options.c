@@ -7,18 +7,23 @@
 
 // What each costs was measured on a walk through Act 3 (README.md, "What the options cost").
 const Option bg3_options[] = {
-    {"Render resolution", {{"480p", NULL, "Docked up to 600p"},
-                           {"360p to 480p", "BG3_RENDER_SIZE=2,1,0:28/0,4:27", "By the load: softer, more even"},
-                           {"600p", "BG3_RENDER_SIZE=4:28", "Sharpest, about 27 frames in cities instead of 30"}}},
+    // After the / in the first is what main.c has for docked; BG3_RENDER_DOCKED replaces that part.
+    {"Resolution in handheld mode", {{"480p", NULL, ""},
+                                     {"360p to 480p", "BG3_RENDER_SIZE=2,1,0:28/0,4:27", "By the load: softer, more even"},
+                                     {"600p", "BG3_RENDER_SIZE=4:28/0,4:27", "Sharpest, about 27 frames in cities instead of 30"}}},
+    {"Resolution when docked", {{"480p to 600p", NULL, "By the load"},
+                                {"480p", "BG3_RENDER_DOCKED=0:27", "Softer, always the same"},
+                                {"600p", "BG3_RENDER_DOCKED=4:27", "Sharpest, less even in busy places"}}},
+    {"Upscaling", {{"FSR 2", NULL, "Smooth edges, more detail"}, {"FSR 1", "BG3_UPSCALER=1", "Faster, but rougher; 600p is 554p with it"}}},
     // 60 is what the pacer in vk_bridge.c allows at most; bg3_buffer_holds lets go of the screen's rate from there on.
     {"Frame rate", {{"Held at 30", NULL, "24 in conversations"}, {"Not held", "BG3_FPS_CAP=60", "Up to 60, but uneven"}}},
     {"Sun shadows", {{"Near", NULL, ""}, {"Far", "BG3_SUN_CASCADES=4", "Shadows into the distance, less even outdoors"}}},
     {"Shade in corners", {{"In conversations", NULL, ""}, {"Always", "BG3_CORNERS=1", "Softer shadows, less even in large battles"}}},
     {"Distant characters", {{"Move less often", NULL, ""}, {"Always move", "BG3_PEOPLE_RATE=0", "Slower in large battles"},
                             {"Hidden sooner", "BG3_PEOPLE_DISTANCE=20", "Beyond 20 m, not 30; steadier in cities"}}},
-    // Normal is 1100 MHz in handheld mode and 998 docked. What the steps are: platform/os/clock_plan.h
-    {"Processor speed", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities; warmer, shorter battery life"},
-                         {"Highest", "BG3_CPU_MHZ=1300", "Steadiest; warmest, shortest battery life"}}},
+    // Normal is 1100 MHz. Docked it always runs at 1523 (BG3_DOCKED_MHZ). What the steps are: platform/os/clock_plan.h
+    {"Processor speed (handheld only)", {{"Normal", NULL, ""}, {"Higher", "BG3_CPU_MHZ=1200", "Steadier in cities; warmer, shorter battery life"},
+                                         {"Highest", "BG3_CPU_MHZ=1300", "Steadiest; warmest, shortest battery life"}}},
     // main.c shows it by itself as long as we measure; for a release its default has to go.
     {"Frame counter", {{"Off", NULL, ""}, {"On", "BG3_SHOW_FPS=1", ""}}},
 };

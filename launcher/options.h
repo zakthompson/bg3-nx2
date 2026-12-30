@@ -3,7 +3,7 @@
 #ifndef BG3_LAUNCHER_OPTIONS_H
 #define BG3_LAUNCHER_OPTIONS_H
 #include <stddef.h>
-enum { CHOICES_MAX = 4, OPTIONS_MAX = 8 };
+enum { CHOICES_MAX = 4, OPTIONS_MAX = 12 };
 typedef struct {
     const char *label;
     const char *settings; // "NAME=value|NAME=value"; NULL: the default

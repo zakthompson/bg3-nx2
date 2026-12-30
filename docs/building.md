@@ -1,7 +1,7 @@
 # Building and testing
 
-There is no playable build yet. These steps work today, on an Apple Silicon Mac. The game runs there up to its first
-menu screen; the console program is built but untested.
+These steps work on an Apple Silicon Mac. The game runs there, too, in a test harness, with the same engine and runtime as on
+the console. How to install what comes out is in the [README](../README.md).
 
 ## Setup
 
@@ -40,12 +40,15 @@ It can be stopped and run again. It expects
 | `tools/run_mac.sh 300` | Runs the game in it for 300 seconds. `BG3_SHOT_EVERY=5` saves a picture every 5 seconds |
 | `tools/pad.sh down ry+` | Presses buttons and moves sticks in the running game |
 | `tools/build_switch2.sh` | Builds the console program |
+| `tools/build_launcher_switch2.sh` | Builds the launcher for the console; what it needs is in `launcher/README.md` |
+| `tools/package.sh` | Puts both together with the README and all licences: a zip for the SD card. It stops if a program carries this computer's folders. The version is in `platform/os/version.h` |
 | `tools/console.py code`, `data`, `logs <folder>` | Sends the program or the game's data to the console, or fetches the logs. Load `tools/env.sh` first |
 | `tools/test_jit.sh`, `tools/test_platform.sh` | Test the translator and the platform layer |
 | `BG3NX_FOREGROUND=1 tools/cpubench/run.sh` | Compares the speed of translated and native code |
 | `make -C platform/switch2/probe` | Builds the console check program (needs `DEVKITPRO` set) |
 
-The console program and `bg3.nxi` must come from the same version of the source; send both after a change.
+`bg3.nxi`, the translated game, must come from the same version of the translator as the console program. Started from the launcher,
+the console makes it by itself when it doesn't fit; without the launcher, send both after a change.
 
 On the console, start homebrew by holding R while opening a game. Opened any other way, it doesn't get enough memory.
 

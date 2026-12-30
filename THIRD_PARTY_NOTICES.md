@@ -21,6 +21,8 @@ No copyrighted game binaries, shaders, scripts, textures, audio, or other game a
 ## Switch 2
 
 - **`baldurs-gate-3-android`** by zwaetschge — MIT. This project is a fork of it.
-- Console programs link **libounce**, **OunceVK / Mesa NVK** and **libkaihen** from the ounce-devkit. They are not included in this repository.
+- Console programs link **libounce** and **libnx** (ISC), **OunceVK / Mesa NVK** (MIT) and **libkaihen** (ISC) from the ounce-devkit, and **curl** and **zlib** (their own permissive licences) from devkitPro. They are not included in this repository.
+- The launcher links **borealis** (Apache-2.0) with **Yoga**, **Tweeny**, **{fmt}**, **libpulsar**, **libromfs** (MIT) and **NanoVG** (zlib), and **SDL 3** (zlib). They are not included in this repository either; a release has their licence texts in `switch/bg3-nx2/licences`.
+- **QR Code generator library** (`launcher/qrcodegen`) by Project Nayuki — MIT.
 - **LZMA SDK** (`launcher/lzma`, from 7-Zip 24.09) by Igor Pavlov — public domain. Only the decoder.
 - **Zstandard** (`launcher/zstd`, 1.5.7) by Meta Platforms, Inc. — BSD-3-Clause, see `launcher/zstd/LICENSE`. Only the decoder, put into one file with its own script.

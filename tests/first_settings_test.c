@@ -56,6 +56,19 @@ int main(void) {
     unsetenv("BG3_SETTINGS");
     bg3_first_settings(user);
     assert(value("ResolutionUpscaleType") == 2 && value("New") == -1 && value("Mine") == 2);
+    // What the player changes in the game during such a start stays, but not what that start itself had set.
+    setenv("BG3_SETTINGS", "TextureDetail=3 New=7", 1), setenv("BG3_UPSCALER", "1", 1);
+    bg3_first_settings(user);
+    assert(value("TextureDetail") == 3 && value("ResolutionUpscaleType") == 1 && value("FSR1Mode") == 1 && value("New") == 7);
+    edit("value=\"Mine\"/>", "value=\"Yours\"/>");
+    edit("value=\"DOF\"/>", "value=\"NoDOF\"/>"); // the game leaves out what has its default
+    unsetenv("BG3_UPSCALER");
+    bg3_first_settings(user);
+    assert(value("TextureDetail") == 3 && value("ResolutionUpscaleType") == 2 && value("FSR1Mode") == -1 && value("Yours") == 2 && value("DOF") == -1);
+    unsetenv("BG3_SETTINGS");
+    bg3_first_settings(user);
+    assert(value("TextureDetail") == 2 && value("New") == -1 && value("Yours") == 2 && value("Mine") == -1 && value("DOF") == -1);
+    assert(strstr(text, "</children>\n        </node>\n    </region>\n</save>\n"));
     char command[300];
     snprintf(command, sizeof command, "rm -r '%s'", user);
     assert(!system(command));

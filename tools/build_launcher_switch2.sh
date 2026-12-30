@@ -17,7 +17,7 @@ cp -R "$deps/borealis/resources/img/sys" "$out/romfs/img/"
 cp -R "$deps/borealis/resources/xml/"{cells,views} "$out/romfs/xml/"
 cp "$deps/borealis/resources/i18n/en-US/"{hints,scroll}.json "$out/romfs/i18n/en-US/"
 elf="$(find "$out" -maxdepth 1 -name 'launcher-nx2*' -type f ! -name '*.nro' | head -1)"
-"$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2) launcher" "bg3-nx2" "0.1.0" "$out/launcher.nacp" > /dev/null
-"$DEVKITPRO/tools/bin/elf2nro" "$elf" "$out/bg3-launcher.nro" --nacp="$out/launcher.nacp" --icon="$DEVKITPRO/libounce/default_icon.jpg" --romfsdir="$out/romfs" > /dev/null
+"$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2) launcher" "bg3-nx2" "$(sed -n 's/^#define BG3_VERSION "\(.*\)"/\1/p' platform/os/version.h)" "$out/launcher.nacp" > /dev/null
+"$DEVKITPRO/tools/bin/elf2nro" "$elf" "$out/bg3-launcher.nro" --nacp="$out/launcher.nacp" --icon=launcher/icon.jpg --romfsdir="$out/romfs" > /dev/null
 grep -A4 'launcher/.*warning:' "$log" || true
 echo "$out/bg3-launcher.nro"

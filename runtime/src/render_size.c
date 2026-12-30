@@ -3,10 +3,13 @@
 // It has no size that follows the load, but its options menu can change the byte while the game runs: 143ed63b0 then sets the new size
 // and marks the images of that size as out of date. This does the same, at the same place: at the start of 1436682f0, where the game
 // takes over changes of its windows once per frame, before it begins with the frame.
+// With FSR 1 the byte is another one, FSR1Mode, with sizes of its own: 0: 985x554  1: 853x480  2: 752x423  3: 640x360. The modes below are
+// always FSR 2's; FSR 1 gets the nearest it has.
 //
 //   BG3_RENDER_SIZE=<mode>[,<mode>…]:<ms>        the size follows the graphics chip's time per frame, so that it stays under so many ms;
 //                                                smallest size first, for example 2,1,0:29
 //                                                After a / the same for docked, for example 2,1,0:28/0,4:30
+//   BG3_RENDER_DOCKED=<mode>[,<mode>…]:<ms>      docked instead of what BG3_RENDER_SIZE says for that (an option of its own in the launcher)
 //   BG3_RENDER_TURNS=<seconds>:<mode>[,<mode>…]  goes through these modes, for trying out what a change costs
 #include "render_size.h"
 #include "chip_time.h"
@@ -20,7 +23,8 @@ enum { HEADER = 64 };
 static const uint64_t WINDOWS = 0x1436682f0, RESIZE = 0x143ed63b0, SETTINGS = 0x147d6b180;
 enum { VIEWS = 0x18, HOW_MANY = 0x24 };                       // of what WINDOWS gets
 enum { DRAWN = 0x18, OUTPUT = 0x20, KIND = 0x38 };            // of a view: two sizes; kind 2 has no size of its own to draw at
-enum { UPSCALER = 0x77, FSR2_MODE = 0x79 };                   // of the settings; upscaler 2: FSR 2
+enum { UPSCALER = 0x77, FSR1_MODE = 0x78, FSR2_MODE = 0x79 }; // of the settings; upscaler 1: FSR 1, 2: FSR 2
+static const uint8_t fsr1_mode[BG3_SIZES] = {1, 2, 3, 3, 0};   // for each of FSR 2's
 static const uint32_t windows_code[4] = {0xa9bf7bfd /* stp x29, x30, [sp, #-16]! */, 0xa9bf148f /* stp x15, x5, [x4, #-16]! */, 0xa9bf388d /* stp x13, x14 */, 0xa9bf3083 /* stp x3, x12 */};
 static const uint32_t resize_code[3] = {0xa9bf7bfd, 0xa9bf3c8e /* stp x14, x15, [x4, #-16]! */, 0xa9bf348c /* stp x12, x13 */};
 uint64_t bg3_render_go_on, bg3_render_resize; // where WINDOWS goes on, and RESIZE
@@ -108,7 +112,7 @@ __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) {
     const uint64_t now = os_monotonic_ns();
     note(now);
     uint8_t *settings = ptr((const uint8_t *)(uintptr_t)(g_moved + SETTINGS), 0), *views = ptr(windows, VIEWS);
-    if (!settings || settings[UPSCALER] != 2 || !views || !at32(windows, HOW_MANY)) return 0;
+    if (!settings || (settings[UPSCALER] != 1 && settings[UPSCALER] != 2) || !views || !at32(windows, HOW_MANY)) return 0;
     uint8_t *view = ptr(views, 0);
     if (!view || at32(view, KIND) == 2 || !at32(view, OUTPUT)) return 0;
     // Behind a loading screen the world only opens once all is ready, and a change of the size starts that again.
@@ -128,8 +132,10 @@ __attribute__((used)) int bg3_render_size(const uint8_t *windows, Resize *out) {
     }
     static uint32_t drawn;
     if (drawn != at32(view, DRAWN)) drawn = at32(view, DRAWN), fprintf(stderr, "[render] %.2f s: drawn at %ux%u\n", (double)now / 1e9, drawn, at32(view, DRAWN + 4));
-    if (settings[FSR2_MODE] == mode) return 0;
-    settings[FSR2_MODE] = (uint8_t)mode;
+    const int one = settings[UPSCALER] == 1;
+    uint8_t *at = &settings[one ? FSR1_MODE : FSR2_MODE], wanted = one ? fsr1_mode[mode] : (uint8_t)mode;
+    if (*at == wanted) return 0;
+    *at = wanted;
     *out = (Resize){view, at32(view, OUTPUT), at32(view, OUTPUT + 4)};
     note(0);
     return 1;
@@ -170,6 +176,12 @@ int bg3_render_size_code(const uint8_t *meta, uint32_t fns, uint8_t *code, uint6
     const char *e = getenv("BG3_RENDER_TURNS"), *z = getenv("BG3_RENDER_SIZE");
     if ((!e || !*e) && (!z || !*z)) return 0;
     if (e && *e ? !turns(e) : !bg3_render_read(z, g_size)) return fprintf(stderr, "[render] can't read %s\n", e && *e ? "BG3_RENDER_TURNS" : "BG3_RENDER_SIZE"), 0;
+    const char *docked = getenv("BG3_RENDER_DOCKED");
+    if (docked && *docked && !(e && *e)) {
+        RenderSize r;
+        if (strchr(docked, '/') || !read_one(docked, &r)) fprintf(stderr, "[render] can't read BG3_RENDER_DOCKED\n");
+        else g_size[1] = r;
+    }
     const Fn *f = (const Fn *)(meta + HEADER);
     uint64_t windows = 0, resize = 0;
     int found = 0;

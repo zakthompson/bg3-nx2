@@ -24,8 +24,8 @@ translator and most of the runtime are that project's work.
 | Part | State |
 |---|---|
 | The game | Starts, loads and saves; tried in places of all three acts, including the final battle. Nobody has played it from start to end yet |
-| Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 3 to 4% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
-| Picture | Drawn at 480p in handheld mode, 480p to 600p docked, and enlarged by FSR 2. A softer and a sharper choice are in the launcher |
+| Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 1% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
+| Picture | Drawn at 480p in handheld mode, 480p to 600p docked, and enlarged by FSR 2. Other sizes for either, and FSR 1, are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
 | Translating the game | On the console, at the first start: 27 seconds |
 | Downloading the game with the launcher | Being tried. The whole game hasn't been downloaded in one go yet |
@@ -40,6 +40,9 @@ translator and most of the runtime are that project's work.
 
 There is no release to download yet; [Building and testing](docs/building.md) says how to make the two programs. There are
 two ways to get the game's files: the launcher downloads them on the Switch 2, or you do that on a computer and copy them.
+
+**Open the homebrew menu with the console's whole memory:** hold R while you start any game, and the menu opens in its place.
+Opened from the album it has too little memory, and the launcher says so.
 
 ### Everything on the Switch 2
 
@@ -110,7 +113,27 @@ smaller copies of its largest textures (3.5 GB), so that they load faster. Then 
 **Your saves, if you like:** choose "Steam cloud" in the launcher and scan the code with the Steam app. From then on, saves
 are synced by themselves whenever the console is online.
 
+To end the sign-in, sign out in the launcher, and also remove the device in your Steam account's list of authorized devices.
+
 **Updating:** replace the two `.nro` files. If something has to be prepared again, the launcher does it.
+
+### Good to know
+
+- "Quit Game" ends on the HOME menu, not in the homebrew menu.
+- The textures are at the game's lowest, and go back to that at every start: Act 3 fills the memory even so. Your other choices in the
+  game's graphics menu stay.
+- Clothes, and people in the distance, move in larger steps than on a PC. "Distant characters" in the launcher changes that for people.
+- In handheld mode the processor can run faster ("Processor speed"). That is steadier in cities, but warmer, and the battery
+  doesn't last as long.
+- Save often, and keep a copy of saves that matter to you. This is an early version.
+
+### Reporting a problem
+
+Please say what you did, where in the game you were, and whether it happens again. Then add the log: the folder with the
+highest number in `bg3-nx2/logs` on the SD card. The newest 20 are kept. For trouble with the launcher, the download or the
+Steam cloud it is `bg3-nx2/launcher.txt`.
+
+A log names your saves, and so your characters. **Never share `bg3-nx2/steam.txt`:** whoever has it can use your Steam account.
 
 ## Documentation
 

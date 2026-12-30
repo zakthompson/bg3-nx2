@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <curl/curl.h>
 #include <switch.h>
+#include <unistd.h>
 
 #define GAME "sdmc:/switch/bg3-nx2/bg3-nx2.nro"
 #define SETTINGS "sdmc:/bg3-nx2/settings.txt"
@@ -54,6 +55,19 @@ int main() {
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
         const auto game = std::make_shared<Game>(GamePlace{GAME_DIR "/game", GAME_DIR "/game/bin", GAME_DIR "/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, GAME_DIR "/download.bin"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
+            // What would otherwise end on a black screen or back in the menu without a word
+            const AppletType t = appletGetAppletType();
+            const char *why = access(GAME, F_OK) ? "bg3-nx2.nro is missing. It belongs beside the launcher, in switch/bg3-nx2 on the card."
+                              : t != AppletType_Application && t != AppletType_SystemApplication
+                                  ? "The game needs the console's whole memory. Close the homebrew menu, then hold R while you start any game: the homebrew menu opens in its place."
+                              : !envHasNextLoad() ? "This homebrew menu can't start another program. Start bg3-nx2.nro from it instead."
+                                                  : nullptr;
+            if (why) {
+                auto *say = new brls::Dialog(why);
+                say->addButton("OK", [] {});
+                say->open();
+                return;
+            }
             play = true;
             brls::Application::quit();
         })));
@@ -69,6 +83,6 @@ int main() {
     setExit();
     plExit();
     romfsExit();
-    if (play && envHasNextLoad()) envSetNextLoad(GAME, GAME " --play"); // see player_defaults in platform/switch2/main.c
+    if (play) envSetNextLoad(GAME, GAME " --play"); // see player_defaults in platform/switch2/main.c
     return 0;
 }

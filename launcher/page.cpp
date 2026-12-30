@@ -3,6 +3,7 @@
 #include "steam_view.hpp"
 extern "C" {
 #include "options.h"
+#include "../platform/os/version.h"
 }
 #include <cstdio>
 
@@ -107,6 +108,6 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     auto *scroll = new ScrollingFrame();
     scroll->setContentView(list);
     auto *frame = new AppletFrame(scroll);
-    frame->setTitle("bg3-nx2");
+    frame->setTitle("bg3-nx2 " BG3_VERSION);
     return frame;
 }

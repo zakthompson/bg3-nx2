@@ -5,6 +5,8 @@
 //   sdmc:/bg3-nx2/bg3.nxi               its translated code
 //   sdmc:/bg3-nx2/models.bin            orders of models' triangles that were worked out earlier (order_cache.h)
 //   sdmc:/bg3-nx2/user                  saves and settings; user-<name> with BG3_USER=<name>
+#include "../os/log_folder.h"
+#include "../os/version.h"
 #include "../os/small_textures.h"
 #include "../os/save_sender.h"
 #include "../os/blocks.h"
@@ -161,8 +163,23 @@ static void player_defaults(void) {
     };
     for (size_t i = 0; i < sizeof own / sizeof *own; i++) setenv(own[i][0], own[i][1], 0);
 }
+static int whole_memory(void) { // not when the homebrew menu was opened as an applet
+    const AppletType t = appletGetAppletType();
+    return t == AppletType_Application || t == AppletType_SystemApplication;
+}
 int main(int argc, char **argv) {
-    const bool played = argc > 1 && !strcmp(argv[1], "--play"); // from the launcher: no list of starts
+    bool played = argc > 1 && !strcmp(argv[1], "--play"); // from the launcher: no list of starts
+    if (!whole_memory()) {
+        PadState pad;
+        open_text(&pad);
+        printf("\n  Baldur's Gate 3 needs the console's whole memory.\n\n  Close the homebrew menu, then hold R while you start any game.\n  The homebrew menu opens in its place, with the memory of a game.\n\n  Press + to close.\n");
+        for (; appletMainLoop(); consoleUpdate(NULL)) {
+            padUpdate(&pad);
+            if (padGetButtonsDown(&pad) & HidNpadButton_Plus) break;
+        }
+        close_text();
+        return 0;
+    }
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);
@@ -170,23 +187,23 @@ int main(int argc, char **argv) {
     int offered = played ? 0 : starts_read(ROOT "/starts.txt", starts);
     const Start *start = offered ? choose(starts, offered) : NULL;
     if (offered && !start) return 0;
+    if (!offered) played = true; // a player without the launcher; the list of starts is for tests
     static char logs[64], text[80];
-    int n = 1;
-    do snprintf(logs, sizeof logs, ROOT "/logs/%d", n);
-    while (mkdir(logs, 0777) && errno == EEXIST && ++n);
+    if (!log_folder_new(ROOT "/logs", offered ? 0 : 20, logs, sizeof logs)) return 1;
     snprintf(text, sizeof text, "%s/bg3.txt", logs);
     if (!freopen(text, "w", stderr)) return 1;
     setvbuf(stderr, NULL, _IOLBF, 0);
     switch2_log_start();
     snprintf(text, sizeof text, "%s/stuck.txt", logs);
     switch2_stuck_file(text);
+    fprintf(stderr, "[main] bg3-nx2 " BG3_VERSION "\n");
     read_settings(ROOT "/settings.txt");
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);
         starts_use(start);
     }
     if (played) {
-        fprintf(stderr, "[main] started by the launcher\n");
+        fprintf(stderr, "[main] a player's start, %s\n", argc > 1 ? "from the launcher" : "without the launcher");
         player_defaults();
     }
     if (getenv("BG3_LOG_SOON") && atoi(getenv("BG3_LOG_SOON"))) switch2_log_soon();

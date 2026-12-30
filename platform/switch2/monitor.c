@@ -166,33 +166,61 @@ static void hand_check(void) { // every 100 ms
     }
     mutexUnlock(&g_clock_lock);
 }
-// BG3_CPU_MHZ, see clock_plan.h. Not together with the clocks for measuring.
+// BG3_CPU_MHZ in handheld mode and BG3_DOCKED_MHZ docked, see clock_plan.h. Not together with the clocks for measuring.
 static ClockChoice g_choice;
-static u32 g_choice_hz;
+static int is_docked(void) { return appletGetOperationMode() == AppletOperationMode_Console; }
 static void choice_check(void) { // every 100 ms
     static unsigned calls, said;
-    static int want = -1, docked = -1;
-    if (want < 0) {
-        const char *s = getenv("BG3_CPU_MHZ");
-        want = s && (atoi(s) == 1200 || atoi(s) == 1300) && !(getenv("BG3_HANDHELD_CLOCKS") && atoi(getenv("BG3_HANDHELD_CLOCKS"))) && !getenv("BG3_CPU_TEST");
-        if (want && !allowed(PcvModuleId_CpuBus, clock_processor(atoi(s)))) want = 0;
-        if (want) g_choice_hz = clock_processor(atoi(s));
+    static int ready, docked = -1;
+    static u32 wanted[2]; // in handheld mode, docked
+    if (!ready) {
+        ready = 1;
+        const char *hand = getenv("BG3_CPU_MHZ"), *dock = getenv("BG3_DOCKED_MHZ"), *as_hand = getenv("BG3_HANDHELD_CLOCKS");
+        if (!(as_hand && atoi(as_hand)) && !getenv("BG3_CPU_TEST")) {
+            if (hand && (atoi(hand) == 1200 || atoi(hand) == 1300)) wanted[0] = clock_processor(atoi(hand));
+            if (dock && atoi(dock) == 1523) wanted[1] = clock_docked_most;
+        }
+        for (int i = 0; i < 2; i++) if (wanted[i] && !allowed(PcvModuleId_CpuBus, wanted[i])) wanted[i] = 0;
     }
-    if (!want || ++calls % 10) return;
-    const int dock = appletGetOperationMode() == AppletOperationMode_Console, moved = dock != docked;
+    if ((!wanted[0] && !wanted[1]) || ++calls % 10) return;
+    const int dock = is_docked(), moved = dock != docked;
     docked = dock;
     const int active = bg3_played_from && bg3_world_frames >= bg3_played_from && !g_fast_load && appletGetFocusState() == AppletFocusState_InFocus;
     mutexLock(&g_clock_lock);
     const int over = g_choice.over;
-    const u32 is = hertz(PcvModuleId_CpuBus), to = clock_choice(&g_choice, g_choice_hz, is, active, moved, os_monotonic_ns());
+    const u32 is = hertz(PcvModuleId_CpuBus), to = clock_choice(&g_choice, wanted[dock], is, active, dock, moved, os_monotonic_ns());
     if (to) {
         const Result rc = set_clock(PcvModuleId_CpuBus, to);
         const u32 now = hertz(PcvModuleId_CpuBus);
-        if (active && !clock_is(now, to)) g_choice.over = 1;
-        if (said++ < 40) fprintf(stderr, "[clock] processor %u to %u MHz, as chosen: 0x%x; now CPU %u, GPU %u, memory %u MHz\n", is / 1000000, to / 1000000, rc, now / 1000000, mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
+        if (g_choice.set && !clock_is(now, to)) g_choice.over = 1;
+        if (said++ < 40) fprintf(stderr, "[clock] processor %u to %u MHz, %s: 0x%x; now CPU %u, GPU %u, memory %u MHz\n", is / 1000000, to / 1000000, dock ? "docked" : "in handheld mode", rc, now / 1000000, mhz(PcvModuleId_GPU), mhz(PcvModuleId_EMC));
     }
     if (g_choice.over && !over) fprintf(stderr, "[clock] the system wants its own rate: the choice is over for this run\n");
     mutexUnlock(&g_clock_lock);
+}
+// How warm it is, in the log. What this console has of these isn't documented, so whatever fails is left out from then on.
+static void heat(char *out, size_t room) {
+    static int ready;
+    static TsSession part[2];
+    static int has[3];
+    if (!ready) {
+        ready = 1;
+        const Result ts = tsInitialize();
+        Result rc[2] = {ts, ts};
+        if (R_SUCCEEDED(ts)) rc[0] = tsOpenSession(&part[0], TsDeviceCode_LocationInternal), rc[1] = tsOpenSession(&part[1], TsDeviceCode_LocationExternal);
+        const Result tc = tcInitialize();
+        has[0] = R_SUCCEEDED(rc[0]), has[1] = R_SUCCEEDED(rc[1]), has[2] = R_SUCCEEDED(tc);
+        fprintf(stderr, "[heat] board 0x%x, chip 0x%x, skin 0x%x\n", rc[0], rc[1], tc);
+    }
+    static const char *const name[] = {"board", "chip"};
+    size_t n = 0;
+    out[0] = 0;
+    for (int i = 0; i < 2; i++) {
+        float c = 0;
+        if (has[i] && (has[i] = R_SUCCEEDED(tsSessionGetTemperature(&part[i], &c)))) n += (size_t)snprintf(out + n, room - n, " %s %.1f", name[i], (double)c);
+    }
+    s32 milli = 0;
+    if (has[2] && (has[2] = R_SUCCEEDED(tcGetSkinTemperatureMilliC(&milli)))) snprintf(out + n, room - n, " skin %.1f", milli / 1000.0);
 }
 extern int bg3_render_docked; // render_size.c
 static void docked_check(void) {
@@ -206,7 +234,7 @@ void switch2_clock_end(void) { // also after a crash, so it doesn't wait for a l
     for (int i = 0; i < 20 && !(locked = mutexTryLock(&g_clock_lock)); i++) svcSleepThread(10000000);
     g_plan.over = 1, g_hand.over = 1;
     cpu_clock(0), hand_back();
-    const u32 usual = clock_choice(&g_choice, g_choice_hz, hertz(PcvModuleId_CpuBus), 0, 0, 0);
+    const u32 usual = clock_choice(&g_choice, 0, hertz(PcvModuleId_CpuBus), 0, is_docked(), 0, 0);
     if (usual) set_clock(PcvModuleId_CpuBus, usual), fprintf(stderr, "[clock] the processor's usual rate again: %u MHz\n", mhz(PcvModuleId_CpuBus));
     g_choice.over = 1;
     if (locked) mutexUnlock(&g_clock_lock);
@@ -245,6 +273,9 @@ static void monitor(void *unused) {
                 taken >> 20, blocks >> 20, region >> 20, pieces_taken() >> 20, pieces_reserved() >> 20, pages_taken() >> 20, cache >> 20,
                 ((ssize_t)taken - (ssize_t)blocks) / (1 << 20), (size_t)bg3_graphics_memory() >> 20,
                 (ssize_t)(os_free_memory() - blocks_unused()) >> 20, blocks_largest() >> 20, blocks_room(PIECE) * (PIECE >> 20));
+        char warm[80];
+        heat(warm, sizeof warm);
+        if (warm[0]) fprintf(stderr, "[monitor] degrees:%s\n", warm);
         static char heap[700];
         switch2_heap_report(heap, sizeof heap);
         fprintf(stderr, "[monitor] heap: %s\n", heap);
