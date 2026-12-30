@@ -14,6 +14,7 @@ const Option bg3_options[] = {
                                      {"600p", "BG3_RENDER_SIZE=600:28/480,540,600,660,720:27", "Sharpest, but expect frame drops"}}},
     {"Resolution when docked", {{"Dynamic Resolution", NULL, "480p or higher"},
                                 {"480p", "BG3_RENDER_DOCKED=480:27", ""},
+                                {"540p", "BG3_RENDER_DOCKED=540:27", ""},
                                 {"600p", "BG3_RENDER_DOCKED=600:27", ""},
                                 {"720p", "BG3_RENDER_DOCKED=720:27", "Sharpest, but expect frame drops"}}},
     // The two in the middle take the place of the game's FSR 2, so that has to be chosen in the game (runtime/src/upscale.c).
