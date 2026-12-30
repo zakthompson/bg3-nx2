@@ -1025,4 +1025,9 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   playing as with 30 m (490), 0.27 against 0.13% late; at the helm the scene and ten turns of the battle run, 0.61 and 0.43% late. In the launcher as "Distant characters: Hidden sooner";
   whether it is good enough to look at is for Zak to say, walking around. (That the slow seven seconds are the same in every run was known already, see log 408 above and
   `ideas.md`, "Act 3's slow places".)
+- **Log 543, two minutes in the slow view of Act 3 alone** (`heavy480.sh`, not held, 23 pairs of turns, 34.3 ms per picture on average): **people hidden beyond 20 instead of 30 m: 1.13 ± 0.44
+  ms, and 12 ± 4 points fewer pictures over 35 ms (of 34%)**, nothing of the chip's time. Near sun map empty 0.84 ± 0.44, far one 0.82 ± 0.41 (upper limits; the chip's time 2.2 and 1.6).
+  So 20 m is the largest single saving found there that is ready to use.
+- **Log 544, the same held at 30, with samples:** 426 of 3,444 pictures late, 27 to 29 per second. GameThread computes 26.3 ms per frame, ServerWorker 25.9, the drawing's workers 16, 13.6, 12.5
+  and 10.8, the cores are 57 to 80% busy. The profile is in `q-3/544`, 194,000 stacks: the first of this view alone.
 
