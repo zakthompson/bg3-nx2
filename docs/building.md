@@ -20,6 +20,8 @@ the console. How to install what comes out is in the [README](../README.md).
    `$BG3NX_STORE/tools/moltenvk-1.4.2/`.
 4. To send files to the console, add `export BG3NX_CONSOLE=<its address>:<port>` to `tools/env.local.sh`, and run an FTP
    server on it.
+5. If wanted: `brew install glslang` and `tools/get_upscalers.sh`, for the upscalers FSR 3.1 and Arm ASR beside the game's own
+   (`BG3_UPSCALE=fsr3` or `asr`).
 
 Scripts use 3 parallel jobs at background priority, to leave the computer usable. `BG3NX_JOBS=8` changes the number;
 `BG3NX_FOREGROUND=1` uses normal priority.

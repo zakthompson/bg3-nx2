@@ -29,6 +29,9 @@ for n in yoga tweeny fmt switch-libpulsar nanovg nanovg-vulkan libromfs; do
   cp "$f" "$l/$n.txt"
 done
 cp launcher/zstd/LICENSE "$l/zstd.txt"
+up="${BG3_UPSCALERS:-$HOME/.local/share/bg3-nx2/deps/upscalers}" # built in if they are there: tools/build_upscalers.sh
+if [[ -d $up/asr/src/backends/vk ]]; then cp "$up/asr/LICENSES/MIT.txt" "$l/arm-asr.txt"; fi
+if [[ -d $up/ffx1/sdk/src/backends/shared ]]; then cp "$up/ffx1/LICENSE.txt" "$l/fidelityfx.txt"; fi
 sed -n '1,/\*\//p' launcher/qrcodegen/qrcodegen.h > "$l/qrcodegen.txt"
 cp "$DEVKITPRO"/libounce/licenses/*.txt "$l/"
 cp "$DEVKITPRO/portlibs/switch2/share/licenses/ouncevk/mesa-license.rst" "$l/mesa.txt"

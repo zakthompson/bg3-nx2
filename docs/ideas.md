@@ -257,15 +257,15 @@ model that left no frame over 45 ms, where the old way counted 1 to 3%. How many
 | Frame generation: draw 20 to 30 pictures and calculate those in between | would help the processor, too; the game is mostly turn-based, so the delay hurts less | open; costs graphics time that isn't there yet |
 | Game logic and picture in turns: draw from the state before while the next is worked out | hides peaks of the processor | open |
 
-## Upscalers, for picture quality (looked into on 2026-12-25 and 2026-12-29; only the game's own have been run)
+## Upscalers, for picture quality (looked into on 2026-12-25 and 2026-12-29)
 
 FSR 2 takes about 4.2 ms of the graphics chip's time at 480p with handheld clocks. What others would take here is a guess until it is measured.
 
 | Upscaler | State |
 |---|---|
 | FSR 1, FSR 2 | In the game. The launcher's option "Upscaling" (`BG3_UPSCALER`) |
-| **FSR 3's upscaler** | **First of those to add** (Zak, 2026-12-29: a better picture at a similar price is what interests most). Shaders open, MIT in each file (FidelityFX SDK 2.4, `Kits/FidelityFX/upscalers/fsr3`); the SDK's own binaries have another licence and aren't needed |
-| **Arm ASR** | **Second.** FSR 2.2.2 reworked for mobile chips, MIT, Vulkan and GLSL, with cheaper presets. Guess: 1 to 2 ms less than FSR 2 |
+| **FSR 3.1's upscaler** | **Runs in the game on the Mac** (`BG3_UPSCALE=fsr3`, 2026-12-29), from the SDK 1.1.4, which has GLSL and Vulkan; its time on the console is being measured. Zak: a better picture at a similar price is what interests most. Shaders open, MIT in each file (FidelityFX SDK 2.4, `Kits/FidelityFX/upscalers/fsr3`); the SDK's own binaries have another licence and aren't needed |
+| **Arm ASR** | **Runs in the game on the Mac** (`BG3_UPSCALE=asr`, 2026-12-29); its time on the console is being measured. FSR 2.2.2 reworked for mobile chips, MIT, Vulkan and GLSL, with cheaper presets. Guess: 1 to 2 ms less than FSR 2 |
 | Snapdragon GSR 2 | BSD-3-Clause; if ASR isn't enough |
 | FSR 4 | **Perhaps, after the two above.** AMD hands out only a signed binary, for its own graphics chips; the light version takes 5.6 ms at 1080p on a Z2 A (AMD's table). But [a rewrite](https://github.com/int3rrobang/fsr4-int8-reverse-engineering) (MIT, open shaders, Vulkan too, made for old chips) names 5.5 to 13 ms from 720p to 1080p on a Vega 8, a chip not far from ours in size; to 720p there are fewer than half the pixels. The trained numbers aren't in it: they are taken from the user's own copy of AMD's file. To check first: where its code really comes from, and whether that is allowed for us. Zak remembers a Switch 2 port with one of its own; a search didn't find it |
 | DLSS | **No** (Zak, 2026-12-29): it needs NVIDIA's closed library, and a driver function that ours was built without |
@@ -275,7 +275,7 @@ What a cheaper one brings: FSR 1 takes about 3.5 ms off the graphics chip per fr
 well worth exploring (2026-12-29). Calculated: 600p takes the chip about 5 ms more per frame than 480p in handheld mode. First without a new upscaler: 480p to 600p by the load in handheld
 mode, too (`BG3_RENDER_SIZE=0,4:28`, logs 553 and 554). Sizes between the game's own could be had by changing its function for them, `1475e7060`.
 
-**First step for all of them:** catch what the game hands to its upscaler: the picture, depth, motion, the shift within a pixel, exposure. Either where it calls FSR 2, or at the 15 functions with which it calls DLSS, which we would provide ourselves. After the early build.
+**How they get their pictures:** `runtime/src/upscale.c` knows the seven steps of the game's FSR 2 by their shaders, takes from what is bound to them the picture, depth, motion, masks, the shift within a pixel and the camera, lets only the first step (the masks) run, and the other upscaler in place of the last. If that fails, the game's own goes on.
 
 ## A buffer of finished pictures (built 2026-12-26: `BG3_BUFFER`, `vk_buffer.c`)
 
