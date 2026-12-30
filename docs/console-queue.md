@@ -1047,4 +1047,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **Many loads in one session, on the Mac (Act 3, `W/k/again_mac.sh`):** with every load the game's allocator reserved about three more ranges of addresses, and every eighth doubles their size: 18.7 of the 32 GB there are after five loads, with about 5 GB of memory in
   use throughout. Ranges from 1 GiB are refused now (`pieces_too_large`), and it asks for what it needs: 8.4 GB of addresses from the third load to the eighth, all nine loads fine. The program's memory went from 8.7 to about 10 GB over eight loads; how much of that is the
   Mac's graphics driver isn't known. On the console: log 552 without the fix.
+- **Log 552, the same on the console, still without that fix (prog-552, docked, 998 MHz):** nine loads, 0 errors, regular end. Memory stays level: 7.5 to 7.8 GB taken from the second load to the ninth, 0.87 to 1.25 GB of room for the game's pieces; 18.5 of 32 GB of addresses
+  at the end. **A reload takes about 100 s,** and for most of that the server's thread is busy all the time (31 of 33 ms per frame, the loading screen at 30 fps, the bar at 100 %) while the others have little to do; the processor is at 1523 MHz then. Shorter only with less work
+  on that thread: being profiled on the Mac (`W/k/prof_load.sh`).
 
