@@ -285,6 +285,7 @@ int main(int argc, char **argv) {
     setenv("BG3_QUICK_CELLS", "1", 0); // 1.7 s of loading Act 3 (log 582)
     setenv("BG3_QUICK_WORDS", "1", 0); // most of 5.7 s when the game loads its module (log 580)
     setenv("BG3_KEEP_ICONS", "600", 0);
+    setenv("BG3_GAME_LEAKS", "3", 0); // memory that the game forgets while one walks: 11 MB a minute (log 613)
     setenv("BG3_TITLE_WAIT", "1", 0); // the first picture of the title is as sharp as one 10 s later (log 586, with 3)
     setenv("BG3_LOAD_FPS", "60", 0); // the wait at the end of a loading screen is counted in pictures: load_state.c
     setenv("BG3_LOAD_CLOCKS", "1", 0); // while loading the memory as fast as in the dock, and the graphics chip not slower than usual

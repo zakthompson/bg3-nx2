@@ -438,8 +438,16 @@ unpacking needs the one before, and the translated code is good, so native code 
 - **The level is one thread's work:** the server's, 47 of 54 s (582). The largest part, 8.9 s, is the story engine reading its state. 1.7 s went into searching the lists of the
   map's cells from the front (`quick_cells.c`).
 
-**Memory while walking for an hour (Mac, 2026-12-30):** the pieces of memory in use grow from 4,423 MiB after 5 minutes to 5,058 after 40 and 5,540 after 65; nearly all of it in one thread's
-blocks of 257 to 8,192 bytes and of 64 KiB to 1 MiB. Not explained yet.
+**Memory while walking: two leaks of the game itself (2026-12-30).** An hour at the Last Light Inn on the console took 11 MB more every minute (log 613), an hour in Act 3 on the
+Mac 1.1 GB. Standing still nothing grows. Snapshots before and after a walk (`tools/heap.py`'s format) showed what is new, and nothing in the game points at most of it any more:
+
+- PhysX shapes, thin upright boxes 50 cm wide, that the search for a way puts along the edges of the ground's cells: 340 a second, 272 bytes each. The game makes a shape, gives it to a
+  body and doesn't let go of it itself (`PxShape::release`), so it outlives the body.
+- Requests for a way, all of the figure that is steered with the stick: 3.5 KB each, asked for a point just ahead, up to 18 a second, and never given back.
+
+The same walk with none of our changes leaves both behind, too (74,000 shapes, 1,500 requests). `BG3_GAME_LEAKS=3` (`runtime/src/game_leaks.c`, on by default on the console) lets go of the
+shape and gives the request back. Mac, nine minutes with it: 0 of these shapes left, 71 requests (6,300 without it, after half the time), and all the memory in use 3,035 MiB before and 3,030 after. The same
+nine minutes without it: 71 MiB more. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
 
 # Done
 
