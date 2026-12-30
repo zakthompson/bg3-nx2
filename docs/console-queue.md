@@ -401,9 +401,11 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 | "600p" with FSR 1 was faster than with FSR 2 | It was: FSR 1 drew 985x554 there. All upscalers now draw the same sizes |
 | Figures beyond 20 m left out: too aggressive | out of the launcher |
 | The player's own party should be animated in each picture, cloth too | built (`conversation.c`, `people_rate.c`), its cost not measured |
-| In conversations and cutscenes nothing should move less often for being far away | built, to be tried in the crash scene |
+| In conversations and cutscenes nothing should move less often for being far away | built; the crash scene plays through with it (588) |
 | ASR: black screen that fades in again | A small bright light came back from its 8-bit picture as up to 65,504 times as bright, and the game closed its eye. Found by calculation (`tools/build_upscalers.sh`); fixed, to be tried with bright spells in the dark |
-| The beach is seen before the crash scene | The server stood still until the loading screen was over, and then ticked at 150 ms. It now runs at the game's own rate for 9 s after a loading screen; to be tried |
+| The beach is seen before the crash scene | The server stood still until the loading screen was over, and then ticked at 150 ms. It now runs at the game's own rate for 9 s after a loading screen. Console, one run with a picture a second (588): the crash scene follows the loading screen at once, no beach and no T-poses before it |
+| Slower with the camera close | The graphics chip needs 19.4 instead of 15.4 ms at 480p, handheld clocks (587: walking the same way, by turns three times each); a picture 26.7 instead of 25.4 ms, not held at 30. Close up one looks along the street instead of down onto it: twice as many models in the shadow maps (3.6 instead of 1.4 ms) and in the picture. Not the cloth. The size that follows the load takes care of it |
+| Icons pop in each time a character's menu opens | The game throws away every picture of the interface that nothing has used for 5 s. Small ones (less than 256 pixels) stay for 10 minutes now (`keep_icons.c`). Mac, party of four: the second time a character's wheel opens none of the 9 to 33 icons is loaded again |
 | Real-time reflections off | The Linux version switches them off itself. What shines in blood are highlights and fixed probes |
 | Loading takes long | see below |
 
@@ -423,6 +425,8 @@ name the threads that compute most, in ms per frame: a single one near 33 ms wou
 - **Zeroing.** Before each line of the rules the game sets 135 KiB to zero, 5.7 s in all; 6 KiB are enough (`quick_words.c`).
 - **The wait at 100 %** ends when no piece of a texture has been missing for 6 pictures in a row, or after 20 s. It counts pictures, so loading screens run at 60 now
   (`BG3_LOAD_FPS`). Mac, title: 16.7, 12.4 and 13.9 s at 30, 7.2 to 9.7 s in six runs at 60. After a level the times scatter too much to tell.
+- **The title at once:** its first picture, with at most 3 s of that wait, is as sharp as the one 10 s later (586). So the title waits 1 s at most (`BG3_TITLE_WAIT`); levels wait as before.
+- **One picture of 5 s before the title** (578 to 586, the same each time) is the interface library reading the descriptions of its pages, on one thread, in many small parts. Left alone.
 - **The faster clocks ended too early,** as soon as a world had been drawn for 5 s, though that happens behind the loading screen; and the system set the graphics chip to
   306 MHz just after we had set it. Now they last until the loading screen is gone and are looked at each second (583). The chip stayed below 49 degrees.
 - **The level is one thread's work:** the server's, 47 of 54 s (582). The largest part, 8.9 s, is the story engine reading its state. 1.7 s went into searching the lists of the
