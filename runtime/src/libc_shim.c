@@ -58,6 +58,7 @@
 #define GUEST_STRERROR(e) lx_strerror(e)
 #include "../../platform/os/alloc.h"
 #include "../../platform/os/linux_names.h"
+#include "../../platform/os/pieces.h"
 #endif
 
 #ifdef __ANDROID__
@@ -787,7 +788,8 @@ static int32_t shim_mmap64(SeCpu *c) {
         int f2 = flags & ~(MAP_FIXED | 0x100000);
         p = mmap(NULL, len, prot, f2, fd, off);
     }
-    if (p == MAP_FAILED) {
+    if (p == MAP_FAILED && pieces_on() && pieces_ahead(len, prot & 3)) sync_errno(); // refused on purpose, see pieces.h
+    else if (p == MAP_FAILED) {
         LOGE("mmap64(orig=%p len=0x%zx prot=0x%x orig_flags=0x%x fd=%d) FAILED: %s",
              orig_addr, len, prot, orig_flags, fd, strerror(errno));
         sync_errno();

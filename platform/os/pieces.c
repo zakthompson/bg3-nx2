@@ -94,6 +94,14 @@ static int range(void *start, size_t size, int on) {
     }
     return 0;
 }
+int pieces_ahead(size_t size, int usable) { return !usable && size >= (size_t)1 << 30 && !(size & (size - 1)); } // a whole power of two, not to be used yet
+int pieces_too_large(size_t size, int usable) {
+    if (!pieces_ahead(size, usable)) return 0;
+    static size_t times;
+    const size_t n = __atomic_add_fetch(&times, 1, __ATOMIC_RELAXED);
+    if (!(n & (n - 1))) fprintf(stderr, "[mem] a range of %zu MiB refused, so that the game asks for less (%zu times); %zu of %zu MiB of addresses\n", size >> 20, n, pieces_reserved() >> 20, g_count * PIECE >> 20);
+    return 1;
+}
 void *pieces_map(size_t size, int usable) {
     const size_t n = (size + PIECE - 1) / PIECE, step = PIECES_ALIGN / PIECE;
     if (!n || n > g_count) return NULL;
@@ -124,6 +132,12 @@ void *pieces_map(size_t size, int usable) {
     pthread_mutex_unlock(&g_lock);
     if (!p) tell_refused(size);
     // The game's allocator asks for ever larger ranges, one more with each load of a save; whether the addresses last is to be seen in the log
+    static size_t least_told = (size_t)4 << 30;
+    const size_t all = pieces_reserved(), told = __atomic_load_n(&least_told, __ATOMIC_RELAXED);
+    if (all > told + ((size_t)1 << 30)) {
+        __atomic_store_n(&least_told, all, __ATOMIC_RELAXED);
+        fprintf(stderr, "[mem] %zu of %zu MiB of addresses, the last for %zu KiB\n", all >> 20, g_count * PIECE >> 20, size >> 10);
+    }
     if (size >= (size_t)512 << 20) fprintf(stderr, "[mem] a range of %zu MiB: %s; %zu of %zu MiB of addresses\n", size >> 20, p ? "given" : "refused", pieces_reserved() >> 20, g_count * PIECE >> 20);
     tell();
     return p;

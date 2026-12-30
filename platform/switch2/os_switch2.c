@@ -199,6 +199,7 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     pthread_once(&once, start_pieces);
     if (pieces_on() && flags & MAP_ANONYMOUS) {
         if (flags & MAP_FIXED && pieces_owns(at)) return pieces_replace(at, len, prot & 3) ? errno = ENOMEM, MAP_FAILED : at;
+        if (!(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && pieces_too_large(len, prot & 3)) return errno = ENOMEM, MAP_FAILED;
         void *in = !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && len >= PIECES_LEAST ? pieces_map(len, prot & 3) : NULL;
         if (in) return in;
     }

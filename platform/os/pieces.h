@@ -19,6 +19,11 @@ int pieces_start(void *range, size_t size, PiecesHow how); // range: free addres
 int pieces_wanted(void); // BG3_PIECES=1
 int pieces_on(void);
 int pieces_owns(const void *at);
+// The game's allocator (mimalloc) reserves ranges of 64 MiB and doubles that after every eighth. It takes about three more with each load of
+// a save, so before long they'd be of 1, 2 and 4 GiB and use up any addresses. Without such a range it asks for just what it needs.
+// pieces_ahead: whether this is such a range, from 1 GiB. pieces_too_large: the same, and says so in the log; 1: refuse it, with ENOMEM.
+int pieces_ahead(size_t size, int usable);
+int pieces_too_large(size_t size, int usable);
 void *pieces_map(size_t size, int usable);      // usable: with memory at once. NULL: no addresses or no memory
 void pieces_unmap(void *at, size_t size);
 int pieces_use(void *at, size_t size);          // 0: fine, -1: no memory

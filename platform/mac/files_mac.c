@@ -133,6 +133,7 @@ void *lx_mmap(void *at, size_t len, int prot, int flags, int fd, int64_t off) {
     pthread_once(&once, start_pieces);
     if (pieces_on() && flags & 0x20) {
         if (flags & 0x10 && pieces_owns(at)) return pieces_replace(at, len, prot & 3) ? errno = ENOMEM, MAP_FAILED : at;
+        if (!(flags & (0x10 | 0x100000)) && pieces_too_large(len, prot & 3)) return errno = ENOMEM, MAP_FAILED;
         void *p = !(flags & (0x10 | 0x100000)) && len >= PIECES_LEAST ? pieces_map(len, prot & 3) : NULL;
         if (p) return touch_range(p, len), p;
     }

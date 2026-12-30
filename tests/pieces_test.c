@@ -39,6 +39,8 @@ int main(void) {
     assert(raw != MAP_FAILED && !pieces_on() && !pieces_owns(range));
     assert(!pieces_start(range, size, (PiecesHow){back, unback, is_free}) && pieces_on() && pieces_owns(range) && !pieces_owns(range + size));
 
+    assert(!pieces_too_large(512ull * M, 0) && pieces_too_large(1024ull * M, 0) && pieces_too_large(4096ull * M, 0));
+    assert(!pieces_too_large(1024ull * M, 3) && !pieces_too_large(1024ull * M + 0x1000, 0)); // what is to be used, or isn't the allocator's own size
     uint8_t *a = pieces_map(64 * M, 0), *b = pieces_map(33 * M, 1), *c = pieces_map(16 * M, 1);
     assert(a == range && b == a + 64 * M && c == b + 64 * M); // each on a boundary of 32 MiB
     assert(pieces_taken() == 34 * M + 16 * M && pieces_reserved() == (64 + 34 + 16) * M);
