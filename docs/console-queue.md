@@ -355,7 +355,7 @@ fine; 3 held better than 4; no flicker in 5 (where the far shadows weren't activ
 - Times of the game's systems (log 82, start 15; one run): the main thread's part of the update is 15.8 ms per frame standing and 20.9 walking. On the longest way through it, standing and walking: waiting
   for cloth 1.07 and 2.41, `CharacterManager` 1.19 and 1.80, the interface 1.22 and 1.36, `VisualStream` 0.83 and 0.86, `Transform` 0.60 and 0.78, `Timeline` 0.59 and 0.63, crowds 0.30 and 0.49. Changes
   handed out after the update: 0.76 and 1.53. The server's thread goes from 9.0 to 15.8 meanwhile. So walking costs more nearly everywhere, and cloth most.
-- **Nearly all functions translated the direct way** (log 77, commit ef99de4): standing 29.0 ms against 31.3 in log 76 without the cloth change, which are otherwise the same
+- **Nearly all functions translated the direct way** (log 77, commit de36769): standing 29.0 ms against 31.3 in log 76 without the cloth change, which are otherwise the same
   settings but another run, so the gain of 2.3 ms may be off by about 1. Start 14 has the older translation for a second comparison. Walking 38.6 ms against 40.2 (log 76, half of the time with less cloth)
   and 43.0 (log 75); the ways differ.
 - **A texture cache of 128 MiB** (same run): at the worst moment of the walk there was room for 236 MiB more of the game's pieces, not 24 to 48; the driver was never refused memory.
@@ -483,7 +483,7 @@ change 2,420 and 2,256. It costs no time: ten laps without it 0 of 8,644 picture
 way and not in the run after it. **Act 3 on the Mac**, the same way through the city: 4,333 MiB in use after 4 minutes and 5,056 after 36 without
 it, 4,419 and 4,576 with it, level from minute 20 on. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
 
-- **The release candidate, 2026-12-30 (commit ec0eac2):** unpacked onto the card from the zip, one tile in the homebrew menu, launcher, Play, title screen: no errors (log 650). Cloud sync with the real Steam cloud and own test saves: 20 of 20 checks on the Mac
+- **The release candidate, 2026-12-30 (commit 17cea54):** unpacked onto the card from the zip, one tile in the homebrew menu, launcher, Play, title screen: no errors (log 650). Cloud sync with the real Steam cloud and own test saves: 20 of 20 checks on the Mac
   with two pretend consoles, then on the Switch one sent, one fetched with the old version kept as a copy. **The log onto the card every 2 s (log 649, Act 3, handheld clocks, 30 turns each):** 13.7 % of the pictures over 35 ms, without it 12.1 %; perhaps
   chance, but now it is every 5 s (that interval isn't measured by itself).
 
@@ -640,10 +640,10 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   code, which matters for `142739b20` (what has been changed) at most. Little is to be expected; it goes along in the next run by chance, and comes out again without a gain.
 - **Clothes and sounds left to others while GameThread works out the interface** (log 143, start 12, `beside/stream:3` by chance, 126 pairs of turns walking): **0.82 ± 0.23 ms less walking**, frames over 35 ms 4.0 ± 1.4 points
   fewer; standing 0.15 ± 0.15. No hang. On the Mac it also ran through the inventory, the journal, the map and the way to the camp and back into play. `BG3_CLOTH_BESIDE=2` is the default on the console now.
-- Distances only every third frame (log 143): nothing, 0.22 ± 0.23 ms more walking. Taken out again (556454f has it).
+- Distances only every third frame (log 143): nothing, 0.22 ± 0.23 ms more walking. Taken out again (1de39d1 has it).
 - Calculated from log 142: by what the systems say they use, another order gains 0.5 ms at most, except for the interface.
 - The same again with the walks that pass over kinds (log 144, start 12, three by chance, 117 pairs walking): clothes 0.68 ± 0.26 ms, frames over 35 ms 2.5 ± 1.5 points fewer, so log 143 holds. `kinds`: nothing, 0.11 ± 0.26 ms more;
-  taken out again (5076ae2 has it). That was the third try at these loops (logs 90 and 111). No hang.
+  taken out again (2a6e429 has it). That was the third try at these loops (logs 90 and 111). No hang.
 - **Single frames with today's defaults** (log 145, start 15, 32 frames standing, 45 walking; medians). Walking: 18.2 ms before GameThread's signal, 12.6 for the drawing. Before the signal 1.3 threads have a job besides GameThread, during the drawing
   4.7 of 6. Nearly everything waits for the camera's visibility test (`1424e8540`, 4.3 ms on one thread, done at 5.9) and the sun's (`1423970d0`, done at 4.8); after that the two longest recording jobs (`142884800`, `1423aae30`, 4 to 5 ms each) decide.
   Both visibility tests use `1428ac670`, about 4.5 ms of processor time per frame over all threads with what it calls (calculated from log 139's profile). Splitting the camera's alone would gain 1 ms at most, as the sun's is next.
@@ -664,7 +664,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
   Runs differ, as other people cross the way each time, but that is a guess. Next: log 150, start 8, `beside+ranges+lua:3`: the three together.
 - **Log 149** (start 15, single frames, `waker/wake:3`, 280 frames): with WorkerThreadScheduler first the time in which a worker sleeps though a job is ready falls from 3.1 to 1.8 ms per frame (2.17 to 1.40 ± 0.21 where it is to be woken, 0.92 to 0.41 ± 0.08 where all that are wanted are busy).
   The drawing isn't shorter for it (10.9 and 10.4 ± 0.3 ms), nor the frame (−0.04 ± 0.27 ms walking). So the jobs that wait aren't those the frame waits for: a few long ones after each other and GameThread's own work are. More work side by side doesn't help here,
-  shorter long jobs do. Both ways and `BG3_QUICK_HIDDEN` are out of the program again (last in commit d939f48).
+  shorter long jobs do. Both ways and `BG3_QUICK_HIDDEN` are out of the program again (last in commit 3b817fe).
 - **What splitting the drawing's long jobs could gain** (calculated: `tools/replay_drawing.py` plays the 281 frames of log 149 again on six threads; unchanged 10.26 ms, measured 10.60): the camera's visibility test on two threads 0.45 ms, the sun's as well 0.66, both on
   three 0.75, with the three longest recording jobs in two 0.99. During the drawing 4.7 of 6 threads have a job, so even perfectly spread it would gain about 2 ms. Not built. The update before it takes 17.6 ms, most of it on GameThread alone: that is where more can be had.
 - **What makes the slow frames slow now** (242 single walking frames of log 149; the slowest quarter against the middle half): 35.6 instead of 28.8 ms, 4.1 of them in the update and 2.7 in the drawing. Nearly every job takes longer; no single one stands out. Loading
@@ -1033,7 +1033,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
 - **New target (Zak, 2026-12-29): 480p at 30 fps, 24 in conversations.** 360p is too blurry in handheld mode, 600p looked great but ran poorly.
 - **Act 3 at fixed 480p with handheld clocks (log 419, one run): 3.2% late pictures** walking, against 2.7 to 3.2% with the size that follows the load (406 to 408). The graphics chip works 27.2 instead of about 25 ms per frame.
 - **From the press to the conversation's first camera in the city (log 420, with `BG3_SERVER_HURRY`):** 1.06 to 1.81 s, 1.37 on average of three. Not compared without it there.
-- **The end battle ran at 24 fps from beginning to end (log 421): our mistake in 56a4a9b.** Scene cameras counted as a conversation, and this battle has two of its own all the time. While the character that is being steered is in combat it no longer counts (`conversation.c`, list `7c33930`; on the Mac it goes from 0 to 1 when the battle loads, and the battle then runs at 30.0 fps with both cameras there).
+- **The end battle ran at 24 fps from beginning to end (log 421): our mistake in 016eeea.** Scene cameras counted as a conversation, and this battle has two of its own all the time. While the character that is being steered is in combat it no longer counts (`conversation.c`, list `7c33930`; on the Mac it goes from 0 to 1 when the battle loads, and the battle then runs at 30.0 fps with both cameras there).
   In the same run the chip took 30.2 ms per frame on average at 480p, of 33.3: little room. Largest passes: G-buffer 4.7 ms, shadow maps 3.8, FSR 2 2.2, what can be seen through 2.0 (almost five times the picture's pixels, in two or three passes per frame).
 - **Flat clothes at the start of conversations (logs 417, 418, 420):** after a cut the game first sends streamed pieces, 128 per frame at most, for about 0.6 s, then whole textures, mostly 4096x4096, for 1.5 to 4.5 s: about 700 million texels for one conversation. In the 15 s around it 929 MiB came from the card.
   Leaving out the finest level before reading isn't possible: each file is one LZ4 block with the finest level first (all but 25 of 8413 in `Textures.pak`).
@@ -1072,7 +1072,7 @@ Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
     The box test's own "in the first job" in the log only has the boxes within the lists, not the calls of the whole function; so it looks smaller there than it is.
   - **Planes that leave out none of sixteen boxes are skipped (`quick_boxes.c`, log 477, in turns of 3 s): 2.82 instead of 3.34 ms per frame for all box tests (-0.52 +- 0.06, 14 blocks),** 14.6 instead of 20.0% of frames over 35 ms (23 turns each). Same
     result to the bit. Part of `BG3_QUICK_BOXES=1`; `BG3_AB=planes:3` compares.
-  - **Fetching ahead for the recording brings nothing (logs 478 to 480), taken out again (commit bb63f8c has it).** Tried were the index buffers, with a list of what was bound in the last frame (95 to 100% right on the Mac), and the game's own list of draws
+  - **Fetching ahead for the recording brings nothing (logs 478 to 480), taken out again (commit ab4c159 has it).** Tried were the index buffers, with a list of what was bound in the last frame (95 to 100% right on the Mac), and the game's own list of draws
     (things and materials of the next two). Log 480, 14 blocks, time per bound index buffer: -24 +- 95 and +130 +- 153 ns of 6,700 (depth only) and 8,700 (picture) with the first, -51 +- 72 and -126 +- 104 with the second.
   - **What it was instead (log 408, `k/lines.py`):** in `bg3_depth_draw` 55% of the samples are behind one compare-and-swap that also lets go of all writes before it (the driver's commands), 37% behind the read of an entry that the other recording
     thread has just written. Counted for the whole program (`k/orders.py`), only our read/write locks have more of these; they are called from all over the game.
