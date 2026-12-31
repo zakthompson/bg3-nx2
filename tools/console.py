@@ -73,7 +73,7 @@ def send(ftp, local, remote):
 def files(what):
     store, fast = os.environ["BG3NX_STORE"] + "/game-linux", os.environ["BG3NX_FAST"]
     if what == "code":
-        yield f"{fast}/build/switch2/bg3-nx2.nro", "/switch/bg3-nx2/bg3-nx2.nro"
+        yield f"{fast}/build/switch2/bg3-nx2.nro", "/switch/bg3-nx2/bg3-game.nro"
         for name in ("bg3", "libOsiris.so", "libBink2x64.so"):
             yield f"{store}/bin/{name}", f"{ROOT}/game/bin/{name}"
         yield os.path.join(os.path.dirname(__file__), "../platform/switch2/settings/starts.txt"), f"{ROOT}/starts.txt"

@@ -11,7 +11,8 @@ extern "C" {
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-#define GAME "sdmc:/switch/bg3-nx2/bg3-nx2.nro"
+// The launcher itself is bg3-nx2.nro there: of a folder the homebrew menu shows only the program with the folder's name, if there is one
+#define GAME "sdmc:/switch/bg3-nx2/bg3-game.nro"
 #define SETTINGS "sdmc:/bg3-nx2/settings.txt"
 #define STEAM_KEY "sdmc:/bg3-nx2/steam.txt"
 #define SAVES "sdmc:/bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public"
@@ -83,10 +84,10 @@ int main() {
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {
             // What would otherwise end on a black screen or back in the menu without a word
             const AppletType t = appletGetAppletType();
-            const char *why = access(GAME, F_OK) ? "bg3-nx2.nro is missing. It belongs beside the launcher, in switch/bg3-nx2 on the card."
+            const char *why = access(GAME, F_OK) ? "bg3-game.nro is missing. It belongs beside the launcher, in switch/bg3-nx2 on the card."
                               : t != AppletType_Application && t != AppletType_SystemApplication
                                   ? "The game needs the console's whole memory. Close the homebrew menu, then hold R while you start any game: the homebrew menu opens in its place."
-                              : !envHasNextLoad() ? "This homebrew menu can't start another program. Start bg3-nx2.nro from it instead."
+                              : !envHasNextLoad() ? "The launcher can't start the game from this homebrew menu. Please open it from hbmenu."
                                                   : nullptr;
             if (why) {
                 auto *say = new brls::Dialog(why);

@@ -48,8 +48,8 @@ If it has too little memory, the launcher says so when you choose Play.
 
 1. Copy the two programs to the SD card:
    ```
-   switch/bg3-nx2/bg3-launcher.nro     the launcher, which you start
-   switch/bg3-nx2/bg3-nx2.nro          the port itself
+   switch/bg3-nx2/bg3-nx2.nro          the launcher, which you start
+   switch/bg3-nx2/bg3-game.nro         the port itself, which the launcher starts
    ```
 2. Start the launcher from the homebrew menu, choose "Steam cloud" and scan the code with the Steam app on your phone.
    This also syncs your saves; see below.
@@ -98,8 +98,8 @@ remove that device in your Steam account's list of authorized devices.
 **2. Copy everything to the SD card**, so that it looks like this:
 
 ```
-switch/bg3-nx2/bg3-launcher.nro     the launcher, which you start
-switch/bg3-nx2/bg3-nx2.nro          the port itself
+switch/bg3-nx2/bg3-nx2.nro          the launcher, which you start
+switch/bg3-nx2/bg3-game.nro         the port itself, which the launcher starts
 bg3-nx2/game/bin/bg3                and libOsiris.so, libBink2x64.so; the rest of bin isn't needed
 bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folders
 ```

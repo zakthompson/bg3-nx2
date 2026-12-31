@@ -36,6 +36,6 @@ mkdir -p "$out/libc" && (cd "$out/libc" && aarch64-none-elf-ar x "$libc" libc_a-
 aarch64-none-elf-gcc -specs="$DEVKITPRO/libounce/switch.specs" -g $ARCH -Wl,--gc-sections -Wl,--wrap=mutexLock,--wrap=gsvGpuMap,--wrap=gsvGpuRegisterMemory,--wrap=gsvGpuUnregisterMemory,--wrap=malloc,--wrap=calloc,--wrap=memalign,--wrap=aligned_alloc,--wrap=posix_memalign,--wrap=free,--wrap=realloc,--wrap=malloc_usable_size,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_memalign_r,--wrap=_realloc_r,--wrap=_free_r,--wrap=heapGetFreeSize -Wl,-Map,"$out/bg3-nx2.map" "${objects[@]}" \
   "$out"/libc/*.o -lm "$BG3NX_FAST/build/rt/aarch64-unknown-none/release/libbg3rt.a" ${upscalers:+"$upscalers"} $LDFLAGS -L"$DEVKITPRO/portlibs/switch/lib" -lcurl -lz -lvulkan -lkaihen -lnx -lstdc++ -lm -o "$out/bg3-nx2.elf"
 [[ -n ${BG3NX_DRIVER_AS_IS:-} ]] || python3 tools/patch_driver.py "$out/bg3-nx2.elf" # its commands in cached memory
-"$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2)" "bg3-nx2" "$(sed -n 's/^#define BG3_VERSION "\(.*\)"/\1/p' platform/os/version.h)" "$out/bg3-nx2.nacp" >/dev/null
+"$DEVKITPRO/tools/bin/nacptool" --create "Baldur's Gate 3 (NX2) game" "bg3-nx2" "$(sed -n 's/^#define BG3_VERSION "\(.*\)"/\1/p' platform/os/version.h)" "$out/bg3-nx2.nacp" >/dev/null
 "$DEVKITPRO/tools/bin/elf2nro" "$out/bg3-nx2.elf" "$out/bg3-nx2.nro" --nacp="$out/bg3-nx2.nacp" --icon=launcher/icon.jpg >/dev/null
 echo "$out/bg3-nx2.nro"
