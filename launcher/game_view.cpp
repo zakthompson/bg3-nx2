@@ -206,7 +206,8 @@ std::string Game::help() const {
     if (seen.no_language && has_game()) return std::string("The game is set to ") + bg3_languages[seen.language].name + ", but that language's files aren't on the card or cut short. The launcher can download them, or choose another language on this page.";
     const int n = seen.missing + seen.wrong;
     char size[32];
-    snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);
+    if (seen.bytes < 1000000000) snprintf(size, sizeof size, "%.0f MB", (double)seen.bytes / 1e6 + 0.5);
+    else snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);
     std::string s = std::to_string(n) + " of the game's " + std::to_string(bg3_game_file_count) + " files " + (n == 1 ? "is" : "are") + " missing or cut short (" + size + ")" + (n == 1 ? ": " : ", the first is ") + seen.first + ".";
     if (seen.too_large == n) s += "\n\nOnly files over 4 GB are affected. On a card formatted as FAT32 they have to be split when they come from a computer; the README says how. The launcher's own download does that by itself.";
     return s;

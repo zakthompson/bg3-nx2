@@ -2,6 +2,16 @@
 
 Tests waiting for a person at the console, to run in one sitting. Start each from hbmenu in title takeover (hold R).
 
+## Q-4: the texts in other languages (0.2.0)
+Everything below works on the Mac. On the console, in handheld mode and docked alike:
+
+1. In the launcher, open "Text language": can every name be read, also those of Chinese, Japanese and Korean? (On the Mac one Chinese character is missing in its font.)
+2. Choose Japanese, signed in to Steam: it is downloaded in a few seconds ("Downloading: … MB" beside Play), and the page shows Japanese afterwards.
+3. Play: menu, a loaded save, a conversation. Then a save, and is the name of the save right in the Steam cloud and in English again?
+4. Choose English again: at once, without a download. Then Japanese once more: also at once.
+5. Memory in Act 3 with a Chinese or Japanese font: `[memory]` in the log against a run in English.
+6. The keyboard of the console when naming a save in another language.
+
 ## Q-3: the game's first run
 Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`; since 2026-12-30, 21:30 that is the launcher, and the game is `bg3-game.nro` beside it). If it can't start, it
 now says why on the screen; + closes it.
