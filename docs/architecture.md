@@ -1,11 +1,15 @@
 # How it works
 
 ```
-on the computer    bg3, libOsiris.so, libBink2x64.so (x86-64)  ->  bg3-aot  ->  bundle  ->  bg3-link  ->  bg3.nxi
-on the console     loader + engine + bg3.nxi  ->  the game's code runs, and its library calls go to the runtime
+once, at the first start   bg3, libOsiris.so, libBink2x64.so (x86-64)  ->  translator  ->  linker  ->  bg3.nxi
+every start                loader + engine + bg3.nxi  ->  the game's code runs, and its library calls go to the runtime
 ```
 
-There is no translator on the console ([why](decisions/002-no-translator-on-the-console.md)).
+The console does both itself. For tests, a computer can make the same `bg3.nxi` with `bg3-aot` and `bg3-link`.
+
+Nothing is translated while playing: that starts faster, needs less memory, and a fault shows up while translating. So every address the game
+can jump to must be known in advance. `switch` tables and C++ exception handlers are worked out by analysis; an address that was missed ends the
+program with a message that names it.
 
 | Folder | Contents |
 |---|---|

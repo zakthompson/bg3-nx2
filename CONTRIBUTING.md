@@ -9,4 +9,3 @@
 - **Speed claims need numbers:** before and after, on the same scene or test, saying which device.
 - Translator changes: run `tools/test_jit.sh`. If the generated code changes, raise `CACHE_VERSION` in
   `jit/src/cache.rs`.
-- Record choices between approaches in `docs/decisions/`.

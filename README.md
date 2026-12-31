@@ -6,8 +6,7 @@ https://github.com/user-attachments/assets/2a777835-02bf-431d-8d09-03cfc43dea1b
 
 An experimental port of Baldur's Gate 3 to the Nintendo Switch 2, as homebrew.
 
-**It runs, but there is no release yet.** All three acts run on a real console, at 30 fps most of the time; of Act 2 only the beginning has been tried there. See
-[Status](#status).
+**This is an early release: expect bugs.** All three acts run on a real console, at 30 fps most of the time. See [Status](#status).
 
 It starts from the game's own Linux (Steam Deck) build. The game's x86-64 code is translated to ARM64 ahead of time, on
 the console itself and from your own copy, which takes half a minute, once. A small runtime on the console then stands in for Linux: it loads the game and gives
@@ -27,7 +26,7 @@ translator and most of the runtime are that project's work.
 
 | Part | State |
 |---|---|
-| The game | Starts, loads and saves; tried in many places of all three acts, with large fights, up to the end and the credits; most of them in the test version on a Mac, some on the console. Nobody has played it from start to end yet |
+| The game | Starts, loads and saves; places in all three acts have been tried, with large fights. Nobody has played it from start to end yet |
 | Speed, handheld | Held at 30 fps, or not held, as you choose. Walking through the city of Act 3 at 480p, about 1% of the pictures come late; conversations and cutscenes are held at 24. Measured at handheld clocks |
 | Picture | Drawn at 480p to 720p, by the load, and enlarged by FSR 2 to 720p in handheld mode and 1080p on a television. Fixed sizes and other upscalers are in the launcher |
 | Launcher | A page with a few options, and saves synced with the Steam cloud both ways |
@@ -42,24 +41,30 @@ translator and most of the runtime are that project's work.
 
 ## Installing
 
-There is no release to download yet; [Building and testing](docs/building.md) says how to make the two programs. There are
-two ways to get the game's files: the launcher downloads them on the Switch 2, or you do that on a computer and copy them.
+**Copy the port to the SD card:** download `bg3-nx2-<version>.zip` from the [newest release](https://github.com/zakthompson/bg3-nx2/releases/latest),
+unpack it, and drag the `switch` folder in it onto the SD card. Everything is in its place then:
+
+```
+switch/bg3-nx2/bg3-nx2.nro          the launcher, which you start
+switch/bg3-nx2/bg3-game.nro         the port itself, which the launcher starts
+```
+
+If the card already has a `switch` folder, Windows merges the two. **On a Mac, don't choose "Replace"**, which would delete your other
+homebrew: open both `switch` folders and drag only `bg3-nx2` across.
 
 **Open the homebrew menu with the console's whole memory:** hold R while you start any game, and the menu opens in its place.
 If it has too little memory, the launcher says so when you choose Play.
 
+Then there are two ways to get the game's files: the launcher downloads them on the Switch 2, or you do that on a computer and
+copy them.
+
 ### Everything on the Switch 2
 
-1. Copy the two programs to the SD card:
-   ```
-   switch/bg3-nx2/bg3-nx2.nro          the launcher, which you start
-   switch/bg3-nx2/bg3-game.nro         the port itself, which the launcher starts
-   ```
-2. Start the launcher from the homebrew menu, choose "Steam cloud" and scan the code with the Steam app on your phone.
+1. Start the launcher from the homebrew menu, choose "Steam cloud" and scan the code with the Steam app on your phone.
    This also syncs your saves; see below.
-3. Go back, choose Play and then "Download from Steam". It is 128 GB; put the console on its charger. You can stop at any
+2. Go back, choose Play and then "Download from Steam". It is 128 GB; put the console on its charger. You can stop at any
    time, and it goes on from there later. Every piece is checked.
-4. At the end the launcher prepares the game, once, which takes about a minute and a half: it translates the game's program
+3. At the end the launcher prepares the game, once, which takes about a minute and a half: it translates the game's program
    for the console, and writes smaller copies of its largest textures (3.5 GB), so that they load faster. Then choose Play.
 
 The launcher isn't made by Valve. It speaks to Steam's servers the way Steam's own program does, which Steam's
@@ -99,11 +104,9 @@ on when you run the command again. Scan the code within a minute: after that the
 steam3 credentials". Then, too, just run the command again. DepotDownloader keeps the sign-in on the computer; to end it,
 remove that device in your Steam account's list of authorized devices.
 
-**2. Copy everything to the SD card**, so that it looks like this:
+**2. Copy the game's files to the SD card**, into a folder `bg3-nx2` beside `switch`, so that it looks like this:
 
 ```
-switch/bg3-nx2/bg3-nx2.nro          the launcher, which you start
-switch/bg3-nx2/bg3-game.nro         the port itself, which the launcher starts
 bg3-nx2/game/bin/bg3                and libOsiris.so, libBink2x64.so; the rest of bin isn't needed
 bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folders
 ```
@@ -120,14 +123,11 @@ are synced by themselves whenever the console is online.
 
 To end the sign-in, sign out in the launcher, and also remove the device in your Steam account's list of authorized devices.
 
-**Updating:** replace the two `.nro` files. If something has to be prepared again, the launcher does it.
+**Updating:** copy the new release's `switch` folder to the card in the same way. The game, your saves and your settings are in the other
+folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher does it.
 
 ### Good to know
 
-- The buttons work as on an Xbox controller, as the game's prompts show them: its A is the lower button, its B the right one. "Button Layout"
-  in the launcher changes that to the letters on the console's own buttons.
-- For names, of your character or of a save, the console's keyboard opens.
-- The opening film can be skipped: hold B (on the right, as on an Xbox controller).
 - English only for now: the texts of the other languages are separate downloads on Steam, which the launcher doesn't know yet.
 - One player only: the game has no network here. Its menus for multiplayer, the Larian account and the Mod Manager open, but nothing
   can be reached with them.
@@ -149,7 +149,7 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
 - Loading another save while playing takes long in Act 3, well over a minute.
 - English only, exFAT only, one player only, and no mods from the game's Mod Manager.
 - FSR 3.1 and Arm ASR in the launcher are experimental.
-- Much of the story has only been tried on the test version on a Mac, in parts. Expect bugs.
+- Much of the story hasn't been tried on a Switch 2 yet.
 
 ### Reporting a problem
 
@@ -177,10 +177,6 @@ can use your Steam account.
 
 - [Building and testing](docs/building.md)
 - [How it works](docs/architecture.md)
-- [Findings and measurements](docs/feasibility.md)
-- [Plan](PLAN.md): goals, phases and performance ideas. It was written before the first tests; where they differ,
-  the findings are right.
-- [Decisions](docs/decisions/)
 - [Contributing](CONTRIBUTING.md)
 
 ## Licence

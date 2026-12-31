@@ -506,10 +506,10 @@ In turns on the last save, for a later list: `BG3_ASK_FENCES=1` (`fences`), `BG3
 clicks feel different?).
 
 ## Q-2: probe 2 (2026-12-24)
-Log: `~/.local/share/bg3-nx2/console/q-2/probe2.txt`. Vulkan, memory and card space are fine; see `feasibility.md`.
+Log: `~/.local/share/bg3-nx2/console/q-2/probe2.txt`. Vulkan, memory and card space are fine.
 
 ## Q-1: capability probe (2026-12-24)
-Log: `$BG3NX_STORE/console/q-1/probe.txt`. Results are in `feasibility.md`.
+Log: `$BG3NX_STORE/console/q-1/probe.txt`.
 - Log 105 (start 15, single frames, program of log 104; medians, 90% range in brackets) against log 97. Standing: `1424e8540` takes 3.4 (3.2 to 3.5) instead of 4.4 ms
   (3.6 to 5.9), the drawing 9.5 instead of 10.7. Walking: the drawing takes the same, 13.5 against 13.8 ms, but what GameThread does before it 20.4 (18.8 to 20.9)
   against 16.4 (15.2 to 18.4). Runs 102 to 105 were all slower while walking (31.2 to 31.6 ms) than 97 and 99 (28.7 to 29.2). Whether that is the program
