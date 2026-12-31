@@ -5,13 +5,16 @@
 //     SetImmortal($host, 1)        a call of the game, with numbers and names as in its scripts
 //     ? GetPosition($host,,,)      a question; empty places are answers. It is asked for a call that isn't known as one, too
 //     PROC_Something("a", 2)       a procedure of the story
+//     wait <seconds>               what comes after it is done that much later
 //     find <text>                  logs the names that contain the text, with the kinds of their arguments (1 whole number, 2 long, 3 fraction, others text)
-//   $host is the player's character.
+//   $host is the player's character. The file is only taken while the world runs, so it may lie there before the game starts (on the
+//   console no file can be brought while the game runs).
 //
 // The game calls COsiris::Event on its server's thread whenever something has happened. This stands before it, so the lines are carried out where
 // the story's own calls are.
 #define _GNU_SOURCE // strcasestr
 #include "story.h"
+#include "load_state.h"
 #include "../include/bg3_cpu.h"
 #include "../../platform/os/os.h"
 #include <ctype.h>
@@ -154,21 +157,30 @@ static void line(SeCpu *c, char *s) {
     fprintf(stderr, "[story] %s: %s%s\n", was, r ? "done" : "REFUSED", out);
 }
 static void look(SeCpu *c) {
-    static uint64_t last;
+    enum { RUNNING = 18 };
+    static uint64_t last, later;
+    static char text[8192];
+    static char *rest; // after a "wait"
     static int inside;
     const uint64_t now = os_monotonic_ns();
     if (inside || now - last < 500000000ull) return;
     last = now;
-    FILE *f = fopen(g_file, "r");
-    if (!f) return;
-    static char text[8192];
-    const size_t n = fread(text, 1, sizeof text - 1, f);
-    fclose(f);
-    if (remove(g_file)) return; // otherwise it would be done again and again
-    text[n] = 0, inside = 1; // a call may bring the next event at once
-    for (char *p = text, *next; p; p = next) {
+    if (bg3_load_state() != RUNNING || (rest && now < later)) return;
+    char *p = rest;
+    rest = NULL;
+    if (!p) {
+        FILE *f = fopen(g_file, "r");
+        if (!f) return;
+        const size_t n = fread(text, 1, sizeof text - 1, f);
+        fclose(f);
+        if (remove(g_file)) return; // otherwise it would be done again and again
+        text[n] = 0, p = text;
+    }
+    inside = 1; // a call may bring the next event at once
+    for (char *next; p; p = next) {
         next = strchr(p, '\n');
         if (next) *next++ = 0;
+        if (!strncmp(p, "wait ", 5)) { rest = next, later = now + strtoull(p + 5, NULL, 10) * 1000000000ull; break; }
         line(c, p);
     }
     inside = 0;
