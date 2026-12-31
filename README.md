@@ -2,6 +2,8 @@
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/zakthompson)
 
+https://github.com/user-attachments/assets/2a777835-02bf-431d-8d09-03cfc43dea1b
+
 An experimental port of Baldur's Gate 3 to the Nintendo Switch 2, as homebrew.
 
 **It runs, but there is no release yet.** All three acts run on a real console, at 30 fps most of the time; of Act 2 only the beginning has been tried there. See
