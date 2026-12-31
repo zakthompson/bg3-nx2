@@ -3,7 +3,7 @@
 Tests waiting for a person at the console, to run in one sitting. Start each from hbmenu in title takeover (hold R).
 
 ## Q-3: the game's first run
-Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`). If it can't start, it
+Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`; since 2026-12-30, 21:30 that is the launcher, and the game is `bg3-game.nro` beside it). If it can't start, it
 now says why on the screen; + closes it.
 
 The first two starts (2026-12-24, logs 1 and 2) ended at once: the console's allocator refused the first large block. See
@@ -482,6 +482,10 @@ nine minutes without it: 71 MiB more. **On the console** (log 614 against 613, t
 change 2,420 and 2,256. It costs no time: ten laps without it 0 of 8,644 pictures late, with it 1 of 8,735 (615, 616); the 120 of 33,634 in log 614 came at one spot of the
 way and not in the run after it. **Act 3 on the Mac**, the same way through the city: 4,333 MiB in use after 4 minutes and 5,056 after 36 without
 it, 4,419 and 4,576 with it, level from minute 20 on. **What is left:** about 0.5 MB a minute, 320 bytes at a time: tasks of movement for the same figure that nobody holds. Not looked into further.
+
+- **The release candidate, 2026-12-30 (commit ec0eac2):** unpacked onto the card from the zip, one tile in the homebrew menu, launcher, Play, title screen: no errors (log 650). Cloud sync with the real Steam cloud and own test saves: 20 of 20 checks on the Mac
+  with two pretend consoles, then on the Switch one sent, one fetched with the old version kept as a copy. **The log onto the card every 2 s (log 649, Act 3, handheld clocks, 30 turns each):** 13.7 % of the pictures over 35 ms, without it 12.1 %; perhaps
+  chance, but now it is every 5 s (that interval isn't measured by itself).
 
 # Done
 
