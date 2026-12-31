@@ -37,7 +37,7 @@ translator and most of the runtime are that project's work.
 
 - A Switch 2 that runs homebrew through [kaiHEN](https://github.com/ouncebrew/kaihen)
 - Baldur's Gate 3 on Steam
-- An SD card with about 165 GB free, formatted as exFAT or FAT32
+- An SD card with about 165 GB free, **formatted as exFAT**. FAT32 should work since 0.1.1, but hasn't been tried on a real FAT32 card yet
 
 ## Installing
 
@@ -114,7 +114,7 @@ bg3-nx2/game/bin/libOsiris.so
 bg3-nx2/game/bin/libBink2x64.so
 ```
 
-**If your card is formatted as FAT32**, it takes no files over 4 GB, and four of the game's are larger. Let these commands copy everything
+**If your card is formatted as FAT32** (should work, but untested on a real card), it takes no files over 4 GB, and four of the game's are larger. Let these commands copy everything
 instead, in the same window as before. They split the four files on the way, and the launcher joins the parts on the card. Change the first line
 to your card.
 
@@ -181,6 +181,7 @@ folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher
 - Some busy places drop below 30 fps, above all in the city of Act 3, for example the square in front of Sorcerous Sundries.
 - Loading another save while playing takes long in Act 3, well over a minute.
 - English only, one player only, and no mods from the game's Mod Manager.
+- FAT32 cards are untested. If you have one, please [tell us](https://github.com/zakthompson/bg3-nx2/issues/new/choose) how it goes, also if all is well; the file `bg3-nx2/launcher.txt` helps.
 - FSR 3.1 and Arm ASR in the launcher are experimental.
 - Much of the story hasn't been tried on a Switch 2 yet.
 

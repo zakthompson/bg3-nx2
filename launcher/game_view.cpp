@@ -13,6 +13,7 @@ extern "C" {
 bool Game::look() {
     complete = game_look(at.game.c_str(), &seen);
     fits = bg3_translation_fits(at.image.c_str());
+    if (seen.joined) note((std::to_string(seen.joined) + " large files came in parts and are joined").c_str());
     return complete;
 }
 bool Game::signed_in() const {
@@ -32,6 +33,8 @@ void Game::begin(int what, const char *why, std::function<bool()> work, std::fun
     timer.setCallback([this] {
         const int e = __atomic_load_n(&ended, __ATOMIC_ACQUIRE);
         if (!e) {
+            const int large = __atomic_load_n(&progress.large, __ATOMIC_ACQUIRE);
+            if (state == LOADING && large != large_said && (large_said = large)) note(large == 2 ? "the card refuses files over 4 GB (FAT32): they are written in parts" : "the card takes files over 4 GB");
             if (state == LOADING && ++ticks % 25 == 0) {
                 const uint64_t came = __atomic_load_n(&progress.done, __ATOMIC_RELAXED);
                 const double now = came > came_before && came_before ? (double)(came - came_before) / 5 : 0;

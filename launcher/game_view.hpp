@@ -48,6 +48,7 @@ class Game { // for the interface's thread
     uint64_t came_before = 0;    // for the speed, about every 5 seconds
     double speed = 0;
     int ticks = 0;
+    int large_said = 0; // in the log, once
     SmallTextures textures{}; // __atomic
     int small_stop = 0;       // __atomic
     bool small_failed = false; // not again before the next start

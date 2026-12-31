@@ -67,8 +67,8 @@ int main(void) {
         snprintf(p, sizeof p, "%s/%02d", f->path, last + 1), put(p, 1);
         CHECK(!game_look(dir, &l) && l.missing == 1 && g_marks == before);
         CHECK(!unlink(at(p)));
-        CHECK(game_look(dir, &l) && g_marks == before + 1);
-        CHECK(game_look(dir, &l) && g_marks == before + 1);
+        CHECK(game_look(dir, &l) && g_marks == before + 1 && l.joined == 1);
+        CHECK(game_look(dir, &l) && g_marks == before + 1 && !l.joined);
     }
     CHECK(g_marks == 4);
     // clearing takes the parts and what a Mac adds, and nothing else

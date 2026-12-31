@@ -81,6 +81,7 @@ void load_try(const char *key, int sessions) {
         watch.join();
         snprintf(s, sizeof s, "%d connections: %.1f MB/s over the line, %.1f MB/s of files, for %.0f s; stopping took %.1f s; %s%s", threads, (double)came0 / 1e6 / (to - from), (double)done0 / 1e6 / (to - from), to - from, end - stopped, all ? "complete " : "", why ? why : "");
         say(s);
+        say(p.large == 2 ? "written in parts" : p.large == 1 ? "written as an ordinary file" : "nothing large");
         went = true;
         if (all) break;
     }

@@ -75,7 +75,7 @@ int game_look(const char *game, GameLook *l) {
         char path[600];
         struct stat st;
         int there = snprintf(path, sizeof path, "%s/%s", game, f->path) < (int)sizeof path && !stat(path, &st);
-        if (there && S_ISDIR(st.st_mode) && f->size >> 32 && big_file_join(path, f->size)) there = !stat(path, &st);
+        if (there && S_ISDIR(st.st_mode) && f->size >> 32 && big_file_join(path, f->size)) l->joined++, there = !stat(path, &st);
         there = there && S_ISREG(st.st_mode);
         if (there && (uint64_t)st.st_size == f->size) { l->there++; continue; }
         if (there) l->wrong++;

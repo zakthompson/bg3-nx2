@@ -69,6 +69,44 @@ static void speed(const char *path, uint64_t size, unsigned seed) {
     say("%s: %.0f MB/s in a row; 64 KB anywhere %.3f ms each, at the most %.1f%s", path, row, since(t) / 3, most * 1000, ok ? "" : ", FAILED");
     close(f);
 }
+// FAT32 keeps no word on files that lie in one piece: each jump follows a chain through the file. A file scattered over an exFAT card needs its
+// chain, too. If the console followed it from the start each time, the end of the file would be slower than its beginning
+static void zone(int f, const char *what, uint64_t from, uint64_t to, bool turns) {
+    uint64_t r = 7;
+    double most = 0;
+    const auto t = Clock::now();
+    bool ok = true;
+    for (int i = 0; i < 1500; i++) {
+        r = r * 6364136223846793005ull + 1442695040888963407ull;
+        uint64_t at = from + (r >> 20) % ((to - from - 65536) >> 16 << 16);
+        if (turns && i % 2) at = (r >> 20) % (64 << 20); // back to the beginning every other time
+        const auto one = Clock::now();
+        lseek(f, (off_t)(at & ~65535ull), SEEK_SET), ok = all(f, a.data(), 65536, false) && ok;
+        if (const double s = since(one); s > most) most = s;
+    }
+    say("  %s: %.3f ms each, at the most %.1f%s", what, since(t) / 1.5, most * 1000, ok ? "" : ", FAILED");
+}
+static void scattered() {
+    const uint64_t size = 4000ull << 20;
+    const size_t bit = 256 << 10;
+    int f[3];
+    const char *name[3] = {DIR "/scattered", DIR "/between", DIR "/whole"};
+    for (int i = 0; i < 3; i++) f[i] = open(name[i], O_RDWR | O_CREAT | O_TRUNC, 0666);
+    bool ok = f[0] >= 0 && f[1] >= 0 && f[2] >= 0;
+    for (uint64_t at = 0; ok && at < size; at += bit) ok = all(f[0], a.data(), bit, true) && all(f[1], b.data(), bit, true);
+    for (uint64_t at = 0; ok && at < size; at += STEP) ok = all(f[2], a.data(), STEP, true);
+    for (int i = 0; i < 3; i++) close(f[i]);
+    say("a file of 4.2 GB in pieces of 256 KB, and one written in a row: %s", ok ? "made" : "NOT MADE");
+    for (int i = 0; ok && i < 3; i += 2) {
+        const int g = open(name[i], O_RDONLY);
+        const auto t = Clock::now();
+        for (int k = 0; k < 64; k++) all(g, a.data(), STEP, false);
+        say("%s: %.0f MB/s in a row", i ? "in a row" : "scattered", 64.0 * STEP / 1e6 / since(t));
+        zone(g, "its first 200 MB", 0, 200 << 20, false), zone(g, "its last 200 MB", size - (200 << 20), size, false), zone(g, "anywhere", 0, size, false), zone(g, "end and beginning in turns", size - (200 << 20), size, true);
+        close(g);
+    }
+    for (const char *n : name) remove(n);
+}
 void split_try() {
     appletSetMediaPlaybackState(true); // the console stays awake
     bool file;
@@ -111,6 +149,7 @@ void split_try() {
         ok = !close(out) && ok;
     }
     close(in);
+    for (const char *p : {"/parts/._00", "/parts/._01", "/parts/.DS_Store"}) if (FILE *f = fopen((std::string(DIR) + p).c_str(), "w")) fputs("a Mac's", f), fclose(f);
     const bool joined = big_file_join(DIR "/parts", size);
     is = size_of(DIR "/parts", &file);
     say("parts: written %s, joined %s; seen as %s of %llu bytes", ok ? "well" : "BADLY", joined ? "well" : "NOT", file ? "a file" : "NOT A FILE", (unsigned long long)is);
@@ -119,6 +158,7 @@ void split_try() {
     mkdir(DIR "/loose", 0777);
     for (const char *p : {"/loose/00", "/loose/01", "/loose/._00"}) if (FILE *f = fopen((std::string(DIR) + p).c_str(), "w")) fputs("x", f), fclose(f);
     say("loose parts: cleared %s", big_file_clear(DIR "/loose") ? "well" : "NOT");
+    scattered();
     const int gone = remove(DIR "/grown") || remove(DIR "/parts") || rmdir(DIR);
     say("everything away: %s", gone ? "NOT" : "yes");
     say("end");

@@ -13,7 +13,8 @@ typedef struct {
     bool split;             // large files in parts, even if the card could do without (big_file.h); for tests
 } LoadPlace;
 // For who waits, from any thread, with __atomic. Bytes as they are on the card; `came` as they came over the line, in this run
-typedef struct { uint64_t all, done, came; } LoadProgress;
+// large: files over 4 GB are among the missing ones and are written as they are (1) or in parts, as the card refuses them (2)
+typedef struct { uint64_t all, done, came; int large; } LoadProgress;
 // Steam's part: the keys and lists of the game's two depots, and the servers. false: `why` says it for the player
 bool game_load_ask(SteamLine *s, LoadDepot depot[2], char hosts[][128], int most, int *servers, const char **why);
 void game_load_forget(LoadDepot depot[2]);

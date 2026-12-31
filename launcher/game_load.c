@@ -102,7 +102,8 @@ static bool takes_large(const Load *l) {
     snprintf(path, sizeof path, "%s/size.part", l->at->game);
     const int fd = open(path, O_RDWR | O_CREAT, 0666);
     if (fd < 0) return true; // another trouble, which shows by itself
-    const bool ok = !ftruncate(fd, (off_t)g_large + 1);
+    struct stat st;
+    const bool ok = !ftruncate(fd, (off_t)g_large + 1) && !fstat(fd, &st) && (uint64_t)st.st_size == g_large + 1;
     if (ftruncate(fd, 0)) {} // so that nothing is filled with zeros
     close(fd), remove(path);
     return ok;
@@ -211,6 +212,7 @@ bool game_load_run(const LoadPlace *at, const LoadDepot *depot, int depots, char
     struct statvfs fs;
     if (room && !statvfs(at->game, &fs) && fs.f_frsize && (uint64_t)fs.f_bavail * fs.f_frsize < room + (64u << 20)) { fail(&l, "There isn't enough room on the card"); goto end; }
     l.split = at->split || (large && !takes_large(&l));
+    __atomic_store_n(&p->large, !large ? 0 : l.split ? 2 : 1, __ATOMIC_RELEASE);
     for (int n = 0; n < l.items; n++)
         if (!l.item[n].there && !l.item[n].left && !finish_item(&l, &l.item[n])) { fail(&l, "The card can't be written to, or it is full"); goto end; }
     int started = 0;

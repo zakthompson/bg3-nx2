@@ -148,7 +148,7 @@ int main(void) {
     CHECK(twice <= 6 * turns); // those on their way when it was stopped
     // FAT32: only the files that are too large are made as large ones, once each, also when it is stopped and goes on
     clean(), g_large = g_limit = 1000000, g_bigs = 0; // Gustav.pak has 1249999 bytes, the next 445001
-    CHECK(load(&p, &why) && !why && right() && g_bigs == 1);
+    CHECK(load(&p, &why) && !why && right() && g_bigs == 1 && p.large == 2);
     clean(), g_bigs = 0;
     for (bool done = false; !done;) g_stop_after = 40, done = load(&p, &why), CHECK(!why);
     g_stop_after = 0;
@@ -158,7 +158,7 @@ int main(void) {
     strcat(path, "/00"), CHECK(!close(open(path, O_WRONLY | O_CREAT, 0644)));
     CHECK(load(&p, &why) && right() && g_ask == 250);
     g_limit = UINT64_MAX, clean(), g_bigs = 0;
-    CHECK(load(&p, &why) && right() && !g_bigs); // a card that takes them
+    CHECK(load(&p, &why) && right() && !g_bigs && p.large == 1); // a card that takes them
     g_large = (uint64_t)1 << 32;
     // a part deleted meanwhile, a state of other files, a broken state
     clean(), g_stop_after = 200, CHECK(!load(&p, &why)), g_stop_after = 0;
