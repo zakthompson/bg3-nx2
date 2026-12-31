@@ -104,11 +104,14 @@ on when you run the command again. Scan the code within a minute: after that the
 steam3 credentials". Then, too, just run the command again. DepotDownloader keeps the sign-in on the computer; to end it,
 remove that device in your Steam account's list of authorized devices.
 
-**2. Copy the game's files to the SD card**, into a folder `bg3-nx2` beside `switch`, so that it looks like this:
+**2. Copy the game's files to the SD card.** Make a folder `bg3-nx2` beside `switch`, with a folder `game` in it. Copy the whole `Data`
+folder there, and these three files from `bin`; the rest of `bin` isn't needed:
 
 ```
-bg3-nx2/game/bin/bg3                and libOsiris.so, libBink2x64.so; the rest of bin isn't needed
-bg3-nx2/game/Data/Gustav.pak        and everything else in Data, with its folders
+bg3-nx2/game/Data/                  the whole folder
+bg3-nx2/game/bin/bg3
+bg3-nx2/game/bin/libOsiris.so
+bg3-nx2/game/bin/libBink2x64.so
 ```
 
 **3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
@@ -137,8 +140,6 @@ folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher
 - The textures are at the game's lowest, and go back to that at every start: Act 3 fills the memory even so. Your other choices in the
   game's graphics menu stay.
 - Clothes, and people in the distance, move in larger steps than on a PC. "Distant characters" in the launcher changes that for people.
-- In handheld mode the processor can run faster ("Processor speed"). That is steadier in cities, but the battery
-  doesn't last as long.
 - Photo mode works (press both sticks). Hold the button to take a photo; it is a PNG file on the card, in
   `bg3-nx2/user/Larian Studios/Baldur's Gate 3/Screenshots`.
 - Save often, and keep a copy of saves that matter to you. This is an early version.
