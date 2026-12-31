@@ -7,7 +7,7 @@ Everything below works on the Mac. On the console, in handheld mode and docked a
 
 1. In the launcher, open "Text language": can every name be read, also those of Chinese, Japanese and Korean? (On the Mac one Chinese character is missing in its font.)
 2. Choose Japanese, signed in to Steam: it is downloaded in a few seconds ("Downloading: … MB" beside Play), and the page shows Japanese afterwards.
-3. Play: menu, a loaded save, a conversation. Then a save, and is the name of the save right in the Steam cloud and in English again?
+3. Play: menu, a loaded save, a conversation. Then a quicksave and a normal save. The game puts the character's and the place's name in its language into the names of the folder and the file (`アスタリオン-…__地獄のノーチロイド - 0時間06分.lsv`). Written, listed and loaded on the Mac, and the sync has tests with such names; still to be seen are the console's file system and the real Steam cloud.
 4. Choose English again: at once, without a download. Then Japanese once more: also at once.
 5. Memory in Act 3 with a Chinese or Japanese font: `[memory]` in the log against a run in English.
 6. The keyboard of the console when naming a save in another language.

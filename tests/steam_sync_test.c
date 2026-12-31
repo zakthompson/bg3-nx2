@@ -51,6 +51,19 @@ int main(void) {
     snprintf(root, sizeof root, "%s/Public", top), snprintf(copies, sizeof copies, "%s/copies", top), snprintf(state, sizeof state, "%s/sync.txt", top);
     SyncList none = {0}, here, back; SyncPlan p; SyncFile now; Bytes b = {0}; char t[300];
     CHECK(sync_scan(root, &none, &here) && here.n == 0); // before the first start of the game
+    // The game names saves in its language: both ways through folders and the state file
+    const char *own = "アスタリオン-48__地獄のノーチロイド - 0時間06分/地獄のノーチロイド - 0時間06分.lsv", *theirs = "Астарион-1__QuickSave_3/QuickSave_3.lsv";
+    char far[300], near[300];
+    snprintf(t, sizeof t, "Savegames/Story/%s", own), put(t, "own"), snprintf(far, sizeof far, S "%s", own);
+    CHECK(sync_scan(root, &none, &here) && here.n == 1 && sync_find(&here, far));
+    snprintf(near, sizeof near, "%s/Savegames/Story/%s", root, own), sync_list_free(&here);
+    CHECK(!unlink(near));
+    CloudFile other = cloud("", "their", 1);
+    snprintf(other.name, sizeof other.name, S "%s", theirs), bytes_add(&b, "their", 5);
+    CHECK(sync_put(root, copies, &other, &b, NULL, &now) && !strcmp(now.name, other.name));
+    b.len = 0;
+    snprintf(near, sizeof near, "%s/Savegames/Story/%s", root, theirs);
+    CHECK(holds(near, "their") && !unlink(near));
     CloudFile first = cloud(S "f/f.lsv", "f", 1); // not even the profile's folder is there
     bytes_add(&b, "f", 1); CHECK(sync_put(root, copies, &first, &b, NULL, &now)); b.len = 0;
     snprintf(t, sizeof t, "%s/Savegames/Story/f/f.lsv", root); CHECK(holds(t, "f") && !unlink(t));

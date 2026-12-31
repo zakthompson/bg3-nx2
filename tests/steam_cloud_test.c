@@ -19,6 +19,7 @@ int main(void) {
     CHECK(cloud_list_read(&a, &l) && !l.n && !l.files); // an empty cloud is a list too
     pb_u64(&a, 1, 42), file(&a, "_SAVE_Public/Savegames/Story/One/One.lsv", -1, 0), file(&a, "old.lsv", -1, 1);
     CHECK(cloud_list_read(&a, &l) && l.n == 2 && l.change == 42);
+    CHECK(cloud_name_ok("_SAVE_Public/Savegames/Story/アスタリオン-1__下層都市 - 93h 18m/下層都市 - 93h 18m.lsv") && cloud_name_ok("_SAVE_Public/Savegames/Story/Астарион-1__Нижний город/Нижний город.WebP")); // the game names saves in its language
     CHECK(!strcmp(l.files[0].name, "_SAVE_Public/Savegames/Story/One/One.lsv") && !l.files[0].deleted && l.files[0].size == 2141 && l.files[0].time == 1794925871);
     CHECK(!memcmp(l.files[0].sha, "abcdefghijklmnopqrst", 20) && l.files[1].deleted);
     cloud_list_free(&l);
