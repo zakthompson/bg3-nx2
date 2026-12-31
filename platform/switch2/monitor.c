@@ -323,6 +323,9 @@ static void monitor(void *unused) {
         char warm[80];
         heat(warm, sizeof warm);
         if (warm[0]) fprintf(stderr, "[monitor] degrees:%s\n", warm);
+        uint32_t syncs, longest;
+        switch2_log_syncs(&syncs, &longest);
+        fprintf(stderr, "[monitor] log put onto the card %u times, the longest took %.1f ms\n", syncs, longest / 1000.0);
         static char heap[700];
         switch2_heap_report(heap, sizeof heap);
         fprintf(stderr, "[monitor] heap: %s\n", heap);

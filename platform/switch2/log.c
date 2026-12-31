@@ -1,12 +1,15 @@
 // The log goes to the card in a thread of its own: a line takes a millisecond or more there, and the game prints dozens at
 // once while the camera moves. Until then it is in memory; switch2_log_flush writes what is left, for a crash or the end.
+// A crash ends the program without a word, and what the system hasn't put onto the card by then is lost: up to 15 s of it. So
+// it is told to every SYNC_S seconds. With BG3_AB=log:<seconds> in turns with leaving it to the system.
 #include "switch2.h"
 #include "../os/os.h"
+#include "../../runtime/src/vk_ab.h"
 #include <stdio.h>
 #include <unistd.h>
 #include <switch.h>
 
-enum { ROOM = 1 << 20, PIECE = 1 << 15 };
+enum { ROOM = 1 << 20, PIECE = 1 << 15, SYNC_S = 2 };
 static char g_ring[ROOM];
 static uint64_t g_in, g_out; // bytes ever put in and written
 static Mutex g_putting, g_writing;
@@ -20,14 +23,28 @@ static int write_piece(void) { // with g_writing held; returns how much
     __atomic_store_n(&g_out, out + n, __ATOMIC_RELEASE);
     return (int)n;
 }
-static int g_soon; // BG3_LOG_SOON=1: everything is on the card within a few ms, to see what came last before a crash; else what the last 15 s wrote may be lost
+static int g_soon; // BG3_LOG_SOON=1: everything is on the card within a few ms, to see what came last before a crash; else what the last 2 s wrote may be lost
+static uint32_t g_syncs, g_longest_us;
+void switch2_log_syncs(uint32_t *times, uint32_t *longest_us) {
+    *times = __atomic_load_n(&g_syncs, __ATOMIC_RELAXED), *longest_us = __atomic_load_n(&g_longest_us, __ATOMIC_RELAXED);
+}
 static void writer(void *unused) {
     (void)unused;
+    uint64_t synced = os_monotonic_ns();
+    int waiting = 0; // something is written, but perhaps not on the card
     for (;;) {
         mutexLock(&g_writing);
         int n = write_piece();
         const int soon = __atomic_load_n(&g_soon, __ATOMIC_RELAXED);
-        if (soon && n) fsync(g_fd);
+        const uint64_t now = os_monotonic_ns();
+        waiting |= n > 0;
+        if (waiting && (soon || (now - synced > SYNC_S * 1000000000ull && !bg3_ab_off("log")))) {
+            fsync(g_fd);
+            waiting = 0, synced = os_monotonic_ns();
+            const uint32_t us = (uint32_t)((synced - now) / 1000);
+            __atomic_store_n(&g_syncs, g_syncs + 1, __ATOMIC_RELAXED);
+            if (us > g_longest_us) __atomic_store_n(&g_longest_us, us, __ATOMIC_RELAXED);
+        }
         mutexUnlock(&g_writing);
         if (n < PIECE) os_sleep_ns(soon ? 5000000 : 100000000);
     }

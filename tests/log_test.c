@@ -1,4 +1,5 @@
-// platform/switch2/log.c: nothing is lost or mixed up, with many threads and more text than it has room for.
+// platform/switch2/log.c: nothing is lost or mixed up, with many threads and more text than it has room for, and
+// it is told to go onto the card every two seconds while there is something new, and not when there isn't.
 #include <assert.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -17,6 +18,10 @@ static struct { ssize_t (*_write)(struct _reent *, void *, const char *, size_t)
 #define stderr (&g_err)
 #define fileno(f) ((f)->fd)
 #define fflush(f) 0
+static int g_told, g_old_way;
+static int tell_card(int fd) { (void)fd; return __atomic_add_fetch(&g_told, 1, __ATOMIC_SEQ_CST), 0; }
+#define fsync tell_card
+int bg3_ab_off(const char *name) { return !strcmp(name, "log") && __atomic_load_n(&g_old_way, __ATOMIC_SEQ_CST); }
 #include "../platform/switch2/log.c"
 
 enum { THREADS = 6, LINES = 30000 };
@@ -48,5 +53,21 @@ int main(void) {
     }
     assert(all == THREADS * LINES);
     unlink(path);
+    fclose(f);
+    // one line: once onto the card within about two seconds, and then no more
+    os_sleep_ns(2300000000ull);
+    int told = __atomic_load_n(&g_told, __ATOMIC_SEQ_CST);
+    g_err._write(NULL, NULL, "one\n", 4);
+    os_sleep_ns(2500000000ull);
+    assert(__atomic_load_n(&g_told, __ATOMIC_SEQ_CST) == told + 1);
+    os_sleep_ns(2300000000ull);
+    assert(__atomic_load_n(&g_told, __ATOMIC_SEQ_CST) == told + 1);
+    __atomic_store_n(&g_old_way, 1, __ATOMIC_SEQ_CST);
+    g_err._write(NULL, NULL, "two\n", 4);
+    os_sleep_ns(2500000000ull);
+    assert(__atomic_load_n(&g_told, __ATOMIC_SEQ_CST) == told + 1);
+    uint32_t times, longest;
+    switch2_log_syncs(&times, &longest);
+    assert(times >= 1);
     puts("ok");
 }

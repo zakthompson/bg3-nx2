@@ -14,6 +14,10 @@ made="$(tools/build_upscalers.sh switch2)" # so that this ends here if they fail
 { read -r UPSCALER_DEFINES || true; read -r upscalers || true; } <<<"$made"
 export UPSCALER_DEFINES
 todo=()
+# The log names the commit it was built from
+build="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"; git diff --quiet HEAD 2>/dev/null || build+="+"
+[[ $build == "$(cat "$out/build.txt" 2>/dev/null)" ]] || { rm -f "$out/main.o"; echo "$build" > "$out/build.txt"; }
+export BG3_BUILD="$build"
 # Reading this clock ends the program on the console (logs 175, 176), but not on the Mac
 if grep -n 'mrs.*cntvct_el0' "${sources[@]}" runtime/src/*.h platform/os/*.h; then echo "use os_monotonic_ns() or armGetSystemTick()" >&2; exit 1; fi
 for s in "${sources[@]}"; do
@@ -23,7 +27,7 @@ for s in "${sources[@]}"; do
 done
 if (( ${#todo[@]} )); then
   printf '%s\n' "${todo[@]}" | xargs -P "$BG3NX_JOBS" -I{} sh -c \
-    'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC $UPSCALER_DEFINES -ffunction-sections -fdata-sections $CPPFLAGS -I"$DEVKITPRO/portlibs/switch/include" -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
+    'aarch64-none-elf-gcc -std=gnu11 $ARCH -O2 -g -Wall -DBG3_BIG_MALLOC "-DBG3_BUILD=\"$BG3_BUILD\"" $UPSCALER_DEFINES -ffunction-sections -fdata-sections $CPPFLAGS -I"$DEVKITPRO/portlibs/switch/include" -Iruntime/include -c "$1" -o "$2/$(basename "$1" .c).o"' _ {} "$out"
 fi
 # Rust's library brings plain versions of these, 8 bytes at a time, and maths functions, and would come first for the whole program
 # and for the game. So the console's own go before it.

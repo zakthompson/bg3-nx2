@@ -47,3 +47,6 @@ else()
   target_link_libraries(launcher-mac PRIVATE borealis SDL3::SDL3 "${BG3_RT}" curl z "-framework CoreWLAN") # that of borealis' desktop platform
 endif()
 set_source_files_properties(main_mac.cpp main_switch2.cpp ${page} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wno-unused-parameter")
+if(BG3_BUILD)
+  set_source_files_properties(main_switch2.cpp PROPERTIES COMPILE_DEFINITIONS "BG3_BUILD=\"${BG3_BUILD}\"")
+endif()

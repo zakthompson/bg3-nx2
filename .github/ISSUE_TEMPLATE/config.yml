@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: What is known not to work yet
+    url: https://github.com/zakthompson/bg3-nx2#known-problems
+    about: Please look here first.

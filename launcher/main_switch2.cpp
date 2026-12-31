@@ -2,10 +2,13 @@
 #include "page.hpp"
 extern "C" {
 #include "options.h"
+#include "../platform/os/version.h"
 }
 #include <cstdio>
 #include <curl/curl.h>
+#include <ctime>
 #include <switch.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #define GAME "sdmc:/switch/bg3-nx2/bg3-nx2.nro"
@@ -41,6 +44,20 @@ static void network() {
     socketInitializeDefault();
 }
 
+// For whoever reads the log of somebody else's console
+static void about_this_console() {
+    FILE *f = fopen("sdmc:/bg3-nx2/launcher.txt", "a");
+    if (!f) return;
+    const u32 v = hosversionGet();
+    char when[32] = "";
+    const time_t t = time(nullptr);
+    if (const tm *l = localtime(&t)) strftime(when, sizeof when, "%F %T", l);
+    struct statvfs card;
+    const double left = statvfs("sdmc:/", &card) ? -1 : (double)card.f_bavail * (double)card.f_frsize / 1e9;
+    fprintf(f, "%s launcher " BG3_VERSION ", build " BG3_BUILD "; system %u.%u.%u, %.1f GB free on the card\n", when, HOSVER_MAJOR(v), HOSVER_MINOR(v), HOSVER_MICRO(v), left);
+    fclose(f);
+}
+
 int main() {
     // What borealis asks: files, fonts, language, theme, battery, network and the buttons' events
     romfsInit();
@@ -60,6 +77,7 @@ int main() {
         brls::Application::createWindow("bg3-nx2");
         brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
         options_tidy(SETTINGS);
+        about_this_console();
         const auto steam = bg3_steam_start({STEAM_KEY, SAVES, COPIES, SYNCED, "sdmc:/bg3-nx2/launcher.txt"});
         const auto game = std::make_shared<Game>(GamePlace{GAME_DIR "/game", GAME_DIR "/game/bin", GAME_DIR "/bg3.nxi", "sdmc:/bg3-nx2/launcher.txt", STEAM_KEY, GAME_DIR "/download.bin"});
         brls::Application::pushActivity(new brls::Activity(bg3_launcher_page(SETTINGS, steam, game, [&play] {

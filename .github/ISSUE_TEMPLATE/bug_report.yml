@@ -1,0 +1,147 @@
+name: Something doesn't work
+description: A crash, a freeze, wrong graphics, frame drops, trouble with saves, the download or the launcher
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping! This is an early version, so bugs are expected. What helps most is **the log** and **how to make it happen again**.
+
+        Please report one problem at a time, and look through [the known problems](https://github.com/zakthompson/bg3-nx2#known-problems) and the open issues first.
+
+        > **Never share `bg3-nx2/steam.txt`.** Whoever has it can use your Steam account. Please don't attach any of the game's own files either.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - Crash (the game closes, or the console shows an error)
+        - Freeze (the picture stands still, or no button works)
+        - It doesn't start
+        - Graphics
+        - Frame rate
+        - Sound
+        - Controls
+        - Loading or saving
+        - Steam cloud (sign-in or syncing saves)
+        - Download or preparing the game
+        - The launcher
+        - Something in the story, a quest or a fight
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: |
+        After the long rest the screen stayed black. The music went on, and no button did anything.
+        I expected to wake up in the camp.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: Step by step, from loading a save or starting the game. If you don't know, say what you did in the minutes before.
+      placeholder: |
+        1. Load a save in the Emerald Grove
+        2. Go down to the sacred pool
+        3. Talk to Kagha and choose the second answer
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time I do this
+        - Sometimes
+        - Once so far; I tried again and it was fine
+        - Once so far; I haven't tried again
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game?
+      description: The act and the place, and the position under the map in the corner (X and Y) if you can see it. Please keep story spoilers out of the title.
+      placeholder: Act 3, Lower City, in front of Sorcerous Sundries, X 25 Y -83
+  - type: input
+    id: when
+    attributes:
+      label: When did it happen?
+      description: Roughly how long after starting the game, and at what time of day. This finds the place in the log.
+      placeholder: About 40 minutes after the start, around 21:15
+  - type: input
+    id: version
+    attributes:
+      label: Version of bg3-nx2
+      description: At the top of the launcher
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How were you playing?
+      options:
+        - Handheld
+        - Docked
+        - Both, it makes no difference
+        - It happened while docking or undocking
+        - It happened after sleep or the HOME menu
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: What did you change from the defaults?
+      description: Options in the launcher, and graphics options in the game's own menu. If you changed something, does it also happen with the defaults?
+      placeholder: Upscaling on Arm ASR. With FSR 2 it doesn't happen.
+  - type: textarea
+    id: console
+    attributes:
+      label: Your console
+      description: The system version (System Settings, System), the version of kaiHEN, the SD card (make, size, exFAT or FAT32), and the controller
+      placeholder: |
+        System:
+        kaiHEN:
+        SD card:
+        Controller:
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: |
+        The logs are on the SD card, in the folder `bg3-nx2/logs`. Every start of the game makes a new folder there; the highest number is the newest. Only the newest 20 are kept, so please copy yours soon.
+
+        - **After a crash: start the game once more, up to the title, and quit it.** Only then does it write down what the console noted about the crash. Then put the **two** newest folders into one zip file.
+        - **When it froze:** wait a minute before you close the game, so that it can note where it stands. Then zip the newest folder.
+        - **Anything else in the game:** zip the newest folder.
+        - **The launcher, the download or the Steam cloud:** the file `bg3-nx2/launcher.txt`.
+
+        Drop the file into this field. A log holds the names of your saves, and so of your characters, but nothing about your Steam account.
+      placeholder: Drop the zip file here
+    validations:
+      required: true
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Screenshots or a video
+      description: For anything you can see. The console's capture button works in the game.
+  - type: textarea
+    id: save
+    attributes:
+      label: A save from shortly before, if you like
+      description: |
+        This is often the quickest way to find a problem. Zip the save's folder from `bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/Savegames/Story`. GitHub takes files of up to 25 MB; for a larger one, add a link. Everybody can download what you add here.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have not attached `steam.txt` or any of the game's own files.
+          required: true
+        - label: My game files are from my own copy, unchanged and without mods.
+          required: true

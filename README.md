@@ -139,13 +139,35 @@ To end the sign-in, sign out in the launcher, and also remove the device in your
   `bg3-nx2/user/Larian Studios/Baldur's Gate 3/Screenshots`.
 - Save often, and keep a copy of saves that matter to you. This is an early version.
 
+### Known problems
+
+- Some busy places drop below 30 fps, above all in the city of Act 3, for example the square in front of Sorcerous Sundries.
+- Loading another save while playing takes long in Act 3, well over a minute.
+- English only, exFAT only, one player only, and no mods from the game's Mod Manager.
+- FSR 3.1 and Arm ASR in the launcher are experimental.
+- Much of the story has only been tried on the test version on a Mac, in parts. Expect bugs.
+
 ### Reporting a problem
 
-Please say what you did, where in the game you were, and whether it happens again. Then add the log: the folder with the
-highest number in `bg3-nx2/logs` on the SD card. The newest 20 are kept. For trouble with the launcher, the download or the
-Steam cloud it is `bg3-nx2/launcher.txt`.
+[Open an issue](https://github.com/zakthompson/bg3-nx2/issues/new/choose); the form asks for what is needed. The most useful part is
+the log. Every start of the game makes a new folder in `bg3-nx2/logs` on the SD card, and the highest number is the newest. The
+newest 20 are kept.
 
-A log names your saves, and so your characters. **Never share `bg3-nx2/steam.txt`:** whoever has it can use your Steam account.
+| What happened | What to add |
+|---|---|
+| A crash | Start the game **once more**, up to the title, and quit it: only then does it write down what the console noted about the crash. Then the **two** newest folders, in one zip file |
+| A freeze | Wait a minute before you close the game, so that it can note where it stands. Then the newest folder |
+| Anything else in the game | The newest folder. For something you can see, also a screenshot or a video |
+| The launcher, the download or the Steam cloud | The file `bg3-nx2/launcher.txt` |
+
+If you can make a crash happen again, add the line `BG3_LOG_SOON=1` to `bg3-nx2/settings.txt` before you do: the log then reaches the
+card at once and shows what came last. Take the line out afterwards.
+
+A save from shortly before often helps most. They are in `bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/Savegames/Story`,
+a folder for each.
+
+A log names your saves, and so your characters, but nothing of your Steam account. **Never share `bg3-nx2/steam.txt`:** whoever has it
+can use your Steam account.
 
 ## Documentation
 

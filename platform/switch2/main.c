@@ -24,6 +24,8 @@
 #include <string.h>
 #include <sys/iosupport.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
 #include <unistd.h>
 #include <switch.h>
 
@@ -55,6 +57,18 @@ void __libnx_exception_handler(ThreadExceptionDump *d) {
     switch2_log_flush(); // the next part reads a file, and could wait for ever if this thread was doing that
     if (ts) bg3_print_stack(ts, fn ? d->cpu_gprs[4].x : ts->cpu.r[R_RSP]);
     switch2_log_flush();
+}
+// For whoever reads the log of somebody else's console
+static void about_this_console(void) {
+    const u32 v = hosversionGet();
+    char when[32] = "?";
+    const time_t now = time(NULL);
+    struct tm at;
+    if (gmtime_r(&now, &at)) strftime(when, sizeof when, "%F %T", &at);
+    struct statvfs card;
+    const double free = statvfs("sdmc:/", &card) ? -1 : (double)card.f_bavail * (double)card.f_frsize / 1e9;
+    fprintf(stderr, "[main] started %s UTC; system %u.%u.%u, %s, %.1f GB free on the card\n", when, HOSVER_MAJOR(v), HOSVER_MINOR(v), HOSVER_MICRO(v),
+            appletGetOperationMode() == AppletOperationMode_Console ? "docked" : "handheld", free);
 }
 // The C library's would end the program without a word.
 void abort(void) {
@@ -202,7 +216,8 @@ int main(int argc, char **argv) {
     switch2_log_start();
     snprintf(text, sizeof text, "%s/stuck.txt", logs);
     switch2_stuck_file(text);
-    fprintf(stderr, "[main] bg3-nx2 " BG3_VERSION "\n");
+    fprintf(stderr, "[main] bg3-nx2 " BG3_VERSION ", build " BG3_BUILD "\n");
+    about_this_console();
     read_settings(ROOT "/settings.txt");
     if (start) {
         fprintf(stderr, "[main] chosen: %s\n", start->title);
