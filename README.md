@@ -104,6 +104,37 @@ on when you run the command again. Scan the code within a minute: after that the
 steam3 credentials". Then, too, just run the command again. DepotDownloader keeps the sign-in on the computer; to end it,
 remove that device in your Steam account's list of authorized devices.
 
+<details>
+<summary><b>The game's texts in another language than English</b></summary>
+
+If you sign in to Steam in the launcher, you can choose the language there later. Otherwise run one more command, after the two above, with
+the numbers of your language in place of `<depot>` and `<manifest>`:
+
+```sh
+DepotDownloader -app 1086940 -depot <depot> -manifest <manifest> -os linux -osarch 64 -qr -remember-password -dir game
+```
+
+| Language | Depot | Manifest | Size |
+|---|---|---|---|
+| Brazilian Portuguese (Português, Brasil) | 2378518 | 7212152489944764740 | 14 MB |
+| Chinese, Simplified (简体中文) | 2378509 | 5181006796769475075 | 24 MB |
+| Chinese, Traditional (繁體中文) | 2378511 | 5414521376271634252 | 33 MB |
+| French (Français) | 2378504 | 3132155349980417532 | 16 MB |
+| German (Deutsch) | 2378505 | 3447218534656765741 | 15 MB |
+| Italian (Italiano) | 2378506 | 7923601365835977537 | 16 MB |
+| Japanese (日本語) | 2378514 | 8322345182061807751 | 21 MB |
+| Korean (한국어) | 2378515 | 595166872000450002 | 20 MB |
+| Polish (Polski) | 2378507 | 7628336154768400390 | 16 MB |
+| Russian (Русский) | 2378508 | 4467612452786687498 | 17 MB |
+| Spanish (Español) | 2378512 | 8954343453077147435 | 15 MB |
+| Spanish, Latin America (Español, Latinoamérica) | 2378517 | 6648954009968723469 | 15 MB |
+| Turkish (Türkçe) | 2378513 | 6484664793776716467 | 14 MB |
+| Ukrainian (Українська) | 2378516 | 561864979097566442 | 16 MB |
+
+It adds the language to the folder `game` and sets the game to it. Several can lie side by side; "Text language" in the launcher changes between them.
+
+</details>
+
 **2. Copy the game's files to the SD card.** Make a folder `bg3-nx2` beside `switch`, with a folder `game` in it. Copy the whole `Data`
 folder there, and these three files from `bin`; the rest of `bin` isn't needed:
 
@@ -163,7 +194,7 @@ folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher
 
 ### Good to know
 
-- English only for now: the texts of the other languages are separate downloads on Steam, which the launcher doesn't know yet.
+- The game's texts come in 15 languages: "Text language" in the launcher. A language that isn't on the card yet is downloaded from Steam first (14 to 33 MB). The voices are English in all of them, as on a PC, and so is the launcher.
 - One player only: the game has no network here. Its menus for multiplayer, the Larian account and the Mod Manager open, but nothing
   can be reached with them.
 - "Quit Game" ends on the HOME menu, not in the homebrew menu.
@@ -180,7 +211,7 @@ folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher
 
 - Some busy places drop below 30 fps, above all in the city of Act 3, for example the square in front of Sorcerous Sundries.
 - Loading another save while playing takes long in Act 3, well over a minute.
-- English only, one player only, and no mods from the game's Mod Manager.
+- One player only, and no mods from the game's Mod Manager.
 - FAT32 cards are untested. If you have one, please [tell us](https://github.com/zakthompson/bg3-nx2/issues/new/choose) how it goes, also if all is well; the file `bg3-nx2/launcher.txt` helps.
 - FSR 3.1 and Arm ASR in the launcher are experimental.
 - Much of the story hasn't been tried on a Switch 2 yet.
