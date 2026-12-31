@@ -1,6 +1,7 @@
 // See game_files.h. Names and sizes of Steam's Linux files (depot 2378501, manifest 2237837045496325922; the program: depot 2330359, manifest 7214081855074270273), game version 4.1.1.7854485.
 #include "game_files.h"
 #include "big_file.h"
+#include "language.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -27,7 +28,7 @@ const GameFile bg3_game_files[] = {
     {"Data/Icons.pak", 26884871},
     {"Data/Localization/English_Animations.pak", 3946081721},
     {"Data/Localization/English.pak", 14303901},
-    {"Data/Localization/language.lsx", 573},
+    {LANGUAGE_FILE, 573}, // in English; it may name another language
     {"Data/Localization/Voice.pak", 14997414385},
     {"Data/Localization/VoiceMeta.pak", 47948463},
     {"Data/LowTex.pak", 34457940},
@@ -70,6 +71,8 @@ const int bg3_game_file_count = sizeof bg3_game_files / sizeof *bg3_game_files;
 
 int game_look(const char *game, GameLook *l) {
     memset(l, 0, sizeof *l);
+    l->language = language_now(game);
+    l->no_language = l->language > 0 && !language_there(game, l->language);
     for (int i = 0; i < bg3_game_file_count; i++) {
         const GameFile *f = &bg3_game_files[i];
         char path[600];
@@ -77,7 +80,8 @@ int game_look(const char *game, GameLook *l) {
         int there = snprintf(path, sizeof path, "%s/%s", game, f->path) < (int)sizeof path && !stat(path, &st);
         if (there && S_ISDIR(st.st_mode) && f->size >> 32 && big_file_join(path, f->size)) l->joined++, there = !stat(path, &st);
         there = there && S_ISREG(st.st_mode);
-        if (there && (uint64_t)st.st_size == f->size) { l->there++; continue; }
+        const int named = !strcmp(f->path, LANGUAGE_FILE); // its size depends on the name in it
+        if (there && (named ? l->language >= 0 : (uint64_t)st.st_size == f->size)) { l->there++; continue; }
         if (there) l->wrong++;
         else l->missing++;
         if (!i && there && st.st_size > 100000000) l->other_version = 1;
@@ -85,5 +89,5 @@ int game_look(const char *game, GameLook *l) {
         l->bytes += f->size;
         if (!l->first) l->first = f->path;
     }
-    return !l->missing && !l->wrong;
+    return !l->missing && !l->wrong && !l->no_language;
 }

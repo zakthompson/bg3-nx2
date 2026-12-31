@@ -18,6 +18,7 @@ static _Bool mark(const char *path) { // what the console makes of the folder: a
 }
 #define BIG_FILE_TEST
 #include "../launcher/big_file.c"
+#include "../launcher/language.c"
 #define CHECK(x) do { if (!(x)) { printf("game_files_test: line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 static char dir[] = "/tmp/bg3-game-XXXXXX";
 static const char *at(const char *name) { static char p[700]; return snprintf(p, sizeof p, "%s/%s", dir, name), p; }
@@ -28,6 +29,44 @@ static void put(const char *name, uint64_t size) { // takes no room: the file is
     const int f = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     CHECK(f >= 0 && !ftruncate(f, (off_t)size) && !close(f));
 }
+// made up, in the form of the game's file
+#define SAYS(x) "<save>\n<attribute id=\"MapKey\" value=\"Language\" type=\"22\" />\n<attribute id=\"Type\" value=\"1\" type=\"5\" />\n<attribute id=\"Value\" value=\"" x "\" type=\"20\" />\n</save>\n"
+static void text(const char *name, const char *s) {
+    put(name, 0);
+    FILE *f = fopen(at(name), "wb");
+    CHECK(f && fputs(s, f) >= 0 && !fclose(f));
+}
+static bool reads(const char *name, const char *s) {
+    char b[2000] = "";
+    FILE *f = fopen(at(name), "rb");
+    CHECK(f);
+    fread(b, 1, sizeof b - 1, f), fclose(f);
+    return !strcmp(b, s);
+}
+static void languages(void) {
+    GameLook l;
+    CHECK(bg3_language_count == 15 && language_now(dir) == 0 && game_look(dir, &l) && l.language == 0 && !l.no_language);
+    CHECK(!language_set(dir, -1) && !language_set(dir, 15) && language_there(dir, 0) && !language_there(dir, 1) && !language_there(dir, 15));
+    for (int i = 14; i >= 0; i--) { // each is found again by its name, also "Chinese" beside "ChineseTraditional"
+        const Language *g = &bg3_languages[i];
+        CHECK(language_set(dir, i) && language_now(dir) == i && access(at(LANGUAGE_FILE ".new"), F_OK));
+        CHECK(game_look(dir, &l) == !i && l.language == i && l.no_language == !!i && !l.missing && !l.wrong);
+        for (int f = 0; f < language_files(g); f++) {
+            CHECK(!strncmp(g->files[f].path, "Data/Localization/", 18) && !language_there(dir, i));
+            put(g->files[f].path, g->files[f].size);
+        }
+        CHECK(game_look(dir, &l) && language_there(dir, i) && !l.no_language);
+        for (int k = 0; k < i; k++) CHECK(strcmp(g->in_game, bg3_languages[k].in_game) && g->depot != bg3_languages[k].depot);
+    }
+    CHECK(reads(LANGUAGE_FILE, SAYS("English"))); // nothing but the name has ever changed
+    put(bg3_languages[7].files[1].path, 5);
+    CHECK(language_set(dir, 7) && !game_look(dir, &l) && l.no_language && l.language == 7); // cut short
+    text(LANGUAGE_FILE, SAYS("Klingon"));
+    CHECK(language_now(dir) == -1 && !game_look(dir, &l) && l.wrong == 1 && !strcmp(l.first, LANGUAGE_FILE) && language_set(dir, 0) && game_look(dir, &l));
+    text(LANGUAGE_FILE, "<attribute id=\"MapKey\" value=\"Language\" type=\"22\" /><attribute id=\"Value\" "); // cut off
+    CHECK(language_now(dir) == -1 && !language_set(dir, 0));
+    CHECK(!unlink(at(LANGUAGE_FILE)) && language_now(dir) == -1 && !language_set(dir, 0) && !game_look(dir, &l) && l.missing == 1);
+}
 int main(void) {
     CHECK(mkdtemp(dir));
     GameLook l;
@@ -37,6 +76,8 @@ int main(void) {
     CHECK(bg3_game_file_count == 59 && !strcmp(bg3_game_files[0].path, "bin/bg3") && large == 4);
     CHECK(!game_look(dir, &l) && !l.there && l.missing == bg3_game_file_count && !l.wrong && l.bytes == all && l.too_large == large && !l.other_version);
     for (int i = 0; i < bg3_game_file_count; i++) put(bg3_game_files[i].path, bg3_game_files[i].size);
+    CHECK(!game_look(dir, &l) && l.wrong == 1 && !strcmp(l.first, LANGUAGE_FILE)); // the right size is not enough here
+    text(LANGUAGE_FILE, SAYS("English"));
     CHECK(game_look(dir, &l) && l.there == bg3_game_file_count && !l.bytes && !l.first && !l.too_large);
     put("Data/Extra.pak", 5);
     CHECK(game_look(dir, &l)); // more than needed is no fault
@@ -71,6 +112,7 @@ int main(void) {
         CHECK(game_look(dir, &l) && g_marks == before + 1 && !l.joined);
     }
     CHECK(g_marks == 4);
+    languages();
     // clearing takes the parts and what a Mac adds, and nothing else
     put("x/00", 5), put("x/01", 5), put("x/._00", 5), put("x/.DS_Store", 5), put("y/00", 5), put("y/mine", 5), put("z", 5);
     char x[700];

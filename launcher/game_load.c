@@ -12,20 +12,23 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+bool game_load_ask_one(SteamLine *s, uint32_t depot, uint64_t manifest, LoadDepot *out, char hosts[][128], int servers, const char **why) {
+    memset(out, 0, sizeof *out);
+    if (!depot_key(s, BG3_APP, depot, out->key)) return *why = "Steam doesn't give the game to this account. Does it own Baldur's Gate 3?", false;
+    for (int h = 0; h < servers; h++)
+        if (depot_list(s, BG3_APP, depot, manifest, out->key, hosts[h], &out->list)) return true;
+    return *why = "Steam doesn't give the list of the game's files", false;
+}
 bool game_load_ask(SteamLine *s, LoadDepot depot[2], char hosts[][128], int most, int *servers, const char **why) {
     static const struct { uint32_t depot; uint64_t manifest; } D[2] = {{2330359, 7214081855074270273}, {2378501, 2237837045496325922}}; // game_files.c
     memset(depot, 0, 2 * sizeof *depot);
     if ((*servers = depot_servers(s, hosts, most)) < 1) return *why = "Steam names no servers for the download", false;
     for (int i = 0; i < 2; i++) {
-        if (!depot_key(s, BG3_APP, D[i].depot, depot[i].key)) { *why = "Steam doesn't give the game to this account. Does it own Baldur's Gate 3?"; goto failed; }
-        bool have = false;
-        for (int h = 0; h < *servers && !have; h++) have = depot_list(s, BG3_APP, D[i].depot, D[i].manifest, depot[i].key, hosts[h], &depot[i].list);
-        if (!have) { *why = "Steam doesn't give the list of the game's files"; goto failed; }
+        if (game_load_ask_one(s, D[i].depot, D[i].manifest, &depot[i], hosts, *servers, why)) continue;
+        game_load_forget(depot);
+        return false;
     }
     return true;
-failed:
-    game_load_forget(depot);
-    return false;
 }
 void game_load_forget(LoadDepot depot[2]) {
     for (int i = 0; i < 2; i++) depot_list_free(&depot[i].list), memset(depot[i].key, 0, 32);

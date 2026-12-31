@@ -16,6 +16,7 @@ typedef struct {
 // large: files over 4 GB are among the missing ones and are written as they are (1) or in parts, as the card refuses them (2)
 typedef struct { uint64_t all, done, came; int large; } LoadProgress;
 // Steam's part: the keys and lists of the game's two depots, and the servers. false: `why` says it for the player
+bool game_load_ask_one(SteamLine *s, uint32_t depot, uint64_t manifest, LoadDepot *out, char hosts[][128], int servers, const char **why); // any other depot of the game
 bool game_load_ask(SteamLine *s, LoadDepot depot[2], char hosts[][128], int most, int *servers, const char **why);
 void game_load_forget(LoadDepot depot[2]);
 // The rest needs no sign-in any more. false: stopped, or `why`. What has come so far stays

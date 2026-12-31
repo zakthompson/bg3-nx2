@@ -12,6 +12,8 @@ typedef struct {
     int other_version;    // the program itself is complete in another version, as far as its size tells
     uint64_t bytes;       // of the missing and wrong ones
     const char *first;    // the first missing or wrong one
+    int language;         // of the game's texts, language.h; -1: not known
+    int no_language;      // that language's own files aren't there, or not complete. Not among the ones above
     int joined;           // large files that were in parts from a computer and are one now
 } GameLook;
 int game_look(const char *game, GameLook *l); // `game` has the folders bin and Data. 1: everything is there. Large files that were copied in parts become one

@@ -87,6 +87,28 @@ View *bg3_launcher_page(const std::string &settings, const std::shared_ptr<Steam
     header->setMarginTop(24);
     list->addView(header);
 
+    std::vector<std::string> languages;
+    for (int l = 0; l < bg3_language_count; l++) languages.push_back(described({bg3_languages[l].name, nullptr, bg3_languages[l].own}));
+    auto *speech = new SelectorCell();
+    speech->init("Text language", languages, std::max(game->language(), 0), [](int) {}, [game, speech](int l) { // only after the list has closed: it would close a message instead of itself
+        const int before = std::max(game->language(), 0);
+        if (l < 0 || l == before) return;
+        const char *no = game->working() || game->loading() ? "Please wait until the launcher is done with the game's files." :
+                         !game->has_game() ? "Get the game first, then choose its language." :
+                         !game->can_speak(l) ? "This language has to be downloaded. Sign in to Steam first: choose \"Steam cloud\" on this page." : nullptr;
+        if (no) {
+            speech->setSelection(before, true);
+            auto *say = new Dialog(no);
+            say->addButton("OK", [] {});
+            return say->open();
+        }
+        game->speak(l, [game, speech](const char *why) {
+            speech->setSelection(std::max(game->language(), 0), true);
+            if (why) Application::notify(*why ? why : "The language stays as it was");
+        });
+    });
+    list->addView(speech);
+
     for (int i = 0; i < bg3_option_count; i++) {
         const Option &o = bg3_options[i];
         std::vector<std::string> names;
