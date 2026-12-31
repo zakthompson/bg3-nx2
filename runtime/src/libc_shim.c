@@ -61,16 +61,9 @@
 #include "../../platform/os/pieces.h"
 #endif
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3LIBC", __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BG3LIBC", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BG3LIBC", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[libc] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGW(...) do { fprintf(stderr, "[libc][WARN] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) do { fprintf(stderr, "[libc][ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 extern char **environ;
 
@@ -776,13 +769,6 @@ static int32_t shim_mmap64(SeCpu *c) {
     int orig_flags = flags;
     flags &= ~0x40000; /* strip MAP_HUGETLB */
     flags &= ~0x00040; /* strip MAP_32BIT */
-#ifdef __ANDROID__
-    /* Android ARM64 uses 39-bit user VA (< 512 GiB): drop x86-64 high-VA allocator hints. */
-    if ((uintptr_t)addr >= 0x0000007000000000ULL) {
-        addr = NULL;
-        flags &= ~(MAP_FIXED | 0x100000 /* MAP_FIXED_NOREPLACE */);
-    }
-#endif
     void *p = mmap(addr, len, prot, flags, fd, off);
     if (p == MAP_FAILED && (addr != NULL || (flags & 0x100000))) {
         int f2 = flags & ~(MAP_FIXED | 0x100000);
@@ -808,10 +794,6 @@ static int32_t shim_mprotect(SeCpu *c) {
 }
 static int32_t shim_madvise(SeCpu *c) {
     int adv = (int)SYSV_ARG2(c);
-#ifdef __ANDROID__
-    /* Translate MADV_FREE (8) -> MADV_DONTNEED (4) so Android lmkd immediately sees freed PSS! */
-    if (adv == 8) adv = MADV_DONTNEED;
-#endif
     int r = madvise((void *)(uintptr_t)SYSV_ARG0(c), (size_t)SYSV_ARG1(c), adv);
     if (r < 0) sync_errno();
     return sysv_ret(c, (uint64_t)(int64_t)r);
@@ -944,12 +926,6 @@ static int32_t shim_write(SeCpu *c) {
     int fd = (int)SYSV_ARG0(c);
     const void *buf = (const void *)(uintptr_t)SYSV_ARG1(c);
     size_t len = (size_t)SYSV_ARG2(c);
-#ifdef __ANDROID__
-    if ((fd == 1 || fd == 2) && buf && len > 0) {
-        __android_log_print(ANDROID_LOG_INFO, "BG3OUT", "%.*s", (int)(len > 512 ? 512 : len), (const char *)buf);
-        return sysv_ret(c, (uint64_t)len);
-    }
-#endif
     ssize_t r = write(fd, buf, len);
     if (r < 0) sync_errno();
     return sysv_ret(c, (uint64_t)r);
@@ -1121,13 +1097,6 @@ static int32_t shim_fwrite(SeCpu *c) {
     size_t sz = (size_t)SYSV_ARG1(c);
     size_t n = (size_t)SYSV_ARG2(c);
     FILE *f = (FILE *)(uintptr_t)SYSV_ARG3(c);
-#ifdef __ANDROID__
-    if ((f == stdout || f == stderr) && ptr && sz * n > 0) {
-        size_t tot = sz * n;
-        __android_log_print(ANDROID_LOG_INFO, "BG3OUT", "%.*s", (int)(tot > 512 ? 512 : tot), (const char *)ptr);
-        return sysv_ret(c, (uint64_t)n);
-    }
-#endif
     return sysv_ret(c, (uint64_t)fwrite(ptr, sz, n, f));
 }
 static int32_t shim_fflush(SeCpu *c) { return sysv_ret(c, (uint64_t)(int64_t)fflush((FILE *)(uintptr_t)SYSV_ARG0(c))); }
@@ -1178,31 +1147,15 @@ int bg3_is_low_ram(void) {
         if (e && e[0]) {
             cached = (atoi(e) != 0) ? 1 : 0;
         } else {
-#ifdef __ANDROID__
-            cached = (bg3_phys_ram_mb() <= 9500ULL) ? 1 : 0;
-#else
             cached = 0;
-#endif
         }
     }
     return cached;
 }
 
 void bg3_reclaim_memory(int aggressive) {
-#ifdef __ANDROID__
-#ifdef M_PURGE
-    mallopt(M_PURGE, 0);
-#endif
-    bg3_elf_evict_text();
-    if (aggressive) {
-#ifdef M_PURGE_ALL
-        mallopt(M_PURGE_ALL, 0);
-#endif
-    }
-#else
     (void)aggressive;
     bg3_elf_evict_text();
-#endif
 }
 
 static void bg3_get_ram_caps_bytes(uint64_t *out_total, uint64_t *out_free) {
@@ -1210,11 +1163,11 @@ static void bg3_get_ram_caps_bytes(uint64_t *out_total, uint64_t *out_free) {
     uint64_t cap_mb = 10240ULL;
     uint64_t free_mb = 8192ULL;
     if (bg3_is_low_ram()) {
-        /* 8 GB Android device profile: leave ~3.5 GiB headroom for Android OS + SurfaceFlinger + GPU. */
+        /* Devices with 8 GB: leave ~3.5 GiB for the system and the graphics chip. */
         cap_mb = 4096ULL;
         free_mb = 2048ULL;
     } else if (phys_mb <= 13500ULL) {
-        /* 12 GB Android device profile. */
+        /* Devices with 12 GB. */
         cap_mb = 7168ULL;
         free_mb = 4608ULL;
     }
@@ -1254,22 +1207,10 @@ static int32_t shim_sysconf(SeCpu *c) {
             break;
         case 85: {
             r = sysconf(_SC_PHYS_PAGES);
-#ifdef __ANDROID__
-            uint64_t max_b = 0;
-            bg3_get_ram_caps_bytes(&max_b, NULL);
-            const long max_pages = (long)(max_b / 4096ULL);
-            if (r > max_pages) r = max_pages;
-#endif
             break;
         }
         case 86: {
             r = sysconf(_SC_AVPHYS_PAGES);
-#ifdef __ANDROID__
-            uint64_t max_fb = 0;
-            bg3_get_ram_caps_bytes(NULL, &max_fb);
-            const long max_av = (long)(max_fb / 4096ULL);
-            if (r > max_av) r = max_av;
-#endif
             break;
         }
         case 190: r = 64; break; /* _SC_LEVEL1_DCACHE_LINESIZE */
@@ -1285,17 +1226,6 @@ static int32_t shim_getdtablesize(SeCpu *c) { return sysv_ret(c, 1024); }
 static int32_t shim_sysinfo(SeCpu *c) {
     struct sysinfo *si = (struct sysinfo *)(uintptr_t)SYSV_ARG0(c);
     int r = sysinfo(si);
-#ifdef __ANDROID__
-    if (r == 0 && si) {
-        uint64_t max_tb = 0, max_fb = 0;
-        bg3_get_ram_caps_bytes(&max_tb, &max_fb);
-        unsigned long unit = si->mem_unit ? si->mem_unit : 1;
-        unsigned long max_total = (unsigned long)(max_tb / unit);
-        unsigned long max_free = (unsigned long)(max_fb / unit);
-        if (si->totalram > max_total) si->totalram = max_total;
-        if (si->freeram > max_free) si->freeram = max_free;
-    }
-#endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 static int32_t shim_uname(SeCpu *c) {
@@ -1432,13 +1362,6 @@ extern uint64_t g_bg3_present_sleep_ns;
 static int32_t shim_nanosleep(SeCpu *c) {
     struct timespec t0, t1;
     int track = 0;
-#ifdef __ANDROID__
-    int ptid = __atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED);
-    if (ptid != 0 && (int)gettid() == ptid) {
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        track = 1;
-    }
-#endif
     int r = nanosleep((const struct timespec *)(uintptr_t)SYSV_ARG0(c), (struct timespec *)(uintptr_t)SYSV_ARG1(c));
     if (track) {
         clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -1451,13 +1374,6 @@ static int32_t shim_nanosleep(SeCpu *c) {
 static int32_t shim_usleep(SeCpu *c) {
     struct timespec t0, t1;
     int track = 0;
-#ifdef __ANDROID__
-    int ptid = __atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED);
-    if (ptid != 0 && (int)gettid() == ptid) {
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        track = 1;
-    }
-#endif
     int r = usleep((useconds_t)SYSV_ARG0(c));
     if (track) {
         clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -1952,7 +1868,7 @@ void bg3_register_libc_shims(void) {
     bg3_register_trampoline("mprotect", shim_mprotect);
     bg3_register_trampoline("madvise", shim_madvise);
 
-    /* Strings & Conversion (zero-SeCpu fast-sysv directly to Bionic NEON!) */
+    /* Strings & Conversion (zero-SeCpu fast-sysv directly to the C library) */
     bg3_register_fast_trampoline("memcpy", shim_memcpy, (const void *)memcpy);
     bg3_register_fast_trampoline("memmove", shim_memmove, (const void *)memmove);
     bg3_register_fast_trampoline("memset", shim_memset, (const void *)memset);

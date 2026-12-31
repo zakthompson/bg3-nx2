@@ -72,11 +72,6 @@ impl Drop for MmapReadOnly {
 
 pub use crate::bundle::*;
 
-#[cfg(target_os = "android")]
-extern "C" {
-    fn __android_log_write(prio: i32, tag: *const core::ffi::c_char, text: *const core::ffi::c_char) -> i32;
-}
-
 pub struct DiskCache {
     path: PathBuf,
     writer: Mutex<Option<File>>,
@@ -399,13 +394,6 @@ impl DiskCache {
             path.display()
         );
         eprintln!("{msg}");
-        #[cfg(target_os = "android")]
-        unsafe {
-            let tag = b"BG3JIT\0".as_ptr() as *const core::ffi::c_char;
-            if let Ok(cmsg) = std::ffi::CString::new(msg.as_str()) {
-                __android_log_write(4, tag, cmsg.as_ptr());
-            }
-        }
 
         let dc = if path.as_os_str().is_empty() {
             None

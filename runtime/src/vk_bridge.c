@@ -20,24 +20,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#include <android/native_window.h>
-#define VK_USE_PLATFORM_ANDROID_KHR
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3VK", __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BG3VK", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BG3VK", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[vk] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGW(...) do { fprintf(stderr, "[vk][WARN] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) do { fprintf(stderr, "[vk][ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 #include <vulkan/vulkan.h>
 
-#ifdef __ANDROID__
-#define SURFACE_EXT "VK_KHR_android_surface"
-#else
 #include "../../platform/os/linux_names.h"
 #include "../../platform/os/os.h"
 #include "../../platform/os/vulkan.h"
@@ -87,17 +75,14 @@
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
-#endif
 volatile uint64_t bg3_frames_presented;
 volatile uint64_t bg3_world_frames; /* those with the world in them, not only a loading screen or a film */
 static uint32_t g_world_drawn;
-#ifndef __ANDROID__
 void vk_cache_init(PFN_vkGetPipelineCacheData get);
 int32_t vk_cache_create(SeCpu *c, void *host_fn);
 int32_t vk_cache_destroy(SeCpu *c, void *host_fn);
 int32_t vk_cache_data(SeCpu *c, void *host_fn);
 int32_t vk_cache_merge(SeCpu *c, void *host_fn);
-#endif
 
 /* ============================================================================
  * Native Vulkan 1.3 Direct SysV -> ARM64/x86-64 Bridge
@@ -108,10 +93,10 @@ int32_t vk_cache_merge(SeCpu *c, void *host_fn);
  * we handle the ~10 float-arg functions explicitly and forward every other vk*
  * function directly with zero translation overhead!
  *
- * Surface bridge on Android:
+ * Surface bridge:
  *   - Advertise VK_KHR_xlib_surface in vkEnumerateInstanceExtensionProperties
- *   - Replace VK_KHR_xlib_surface with VK_KHR_android_surface in vkCreateInstance
- *   - Implement vkCreateXlibSurfaceKHR via vkCreateAndroidSurfaceKHR(ANativeWindow*)
+ *   - Replace VK_KHR_xlib_surface with the platform's own in vkCreateInstance
+ *   - Implement vkCreateXlibSurfaceKHR via plat_vk_create_surface
  *   - Sanitize VkSwapchainCreateInfoKHR (preTransform, compositeAlpha, minImageCount)
  * ============================================================================ */
 
@@ -526,15 +511,15 @@ static int32_t vk_custom_CreateInstance(SeCpu *c, void *ctx) {
     VkInstanceCreateInfo ci = *in;
     const char *exts[64];
     uint32_t ec = 0;
-    int has_android_surf = 0;
+    int has_surface = 0;
     for (uint32_t i = 0; i < in->enabledExtensionCount && ec < 62; i++) {
         const char *e = in->ppEnabledExtensionNames[i];
         if (!e) continue;
         LOGI("vkCreateInstance req ext: %s", e);
         if (strcmp(e, "VK_KHR_xlib_surface") == 0 || strcmp(e, "VK_KHR_wayland_surface") == 0) {
-            if (!has_android_surf) {
+            if (!has_surface) {
                 exts[ec++] = SURFACE_EXT;
-                has_android_surf = 1;
+                has_surface = 1;
             }
             continue;
         }
@@ -553,32 +538,15 @@ static int32_t vk_custom_CreateInstance(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
-/* Filter problematic Adreno compute/subgroup extensions on Android so BG3 uses standard FP32 paths.
- * BG3_ALLOW_FP16=1 / BG3_ALLOW_SUBGRP=1 allow benchmarking native Adreno FP16 & subgroup control. */
+/* Extensions of the driver that the game isn't told about: none at present. */
 static int is_blocked_dev_ext(const char *name) {
-#ifdef __ANDROID__
-    if (!name) return 1;
-    if (strcmp(name, "VK_EXT_subgroup_size_control") == 0) {
-        const char *e = getenv("BG3_ALLOW_SUBGRP");
-        return !(e && e[0] == '1');
-    }
-    if (strcmp(name, "VK_KHR_shader_float16_int8") == 0) {
-        const char *e = getenv("BG3_ALLOW_FP16");
-        return !(e && e[0] == '1');
-    }
-    const char *blk = getenv("BG3_BLOCK_EXT");
-    if (blk && blk[0] && strstr(blk, name)) {
-        return 1;
-    }
-#else
     (void)name;
-#endif
     return 0;
 }
 
 /* ============================================================================
  * Hardware Vulkan GPU Pass Profiler (enabled only when BG3_VK_PROFILE=1)
- * Uses core Vulkan 1.2/1.3 timestamp queries + host reset for exact Adreno
+ * Uses core Vulkan 1.2/1.3 timestamp queries + host reset for an exact
  * microsecond pass/dispatch breakdown without pipeline stalls.
  * ============================================================================ */
 #define PROF_MAX_SLOTS 2048
@@ -658,7 +626,7 @@ static int g_prof_on = -1;
 static int g_vrs_mode = -1;     /* BG3_VRS: 0=off, 1=safe smooth-pass only (1x1 G-Buffer!), 2+=legacy G-Buffer VRS */
 static int g_shad_mode = -1;    /* BG3_SHAD: 0=off, 1=safe distant sun cascades only (k>=2), 2+=aggressive */
 static int g_skip_vel = -1;     /* BG3_SKIP_VEL: 0=off (default=0 for FSR2/TAA safety), 1=skip 1080p velocity draws */
-static int g_ubwc_opt = -1;     /* BG3_UBWC: 0=off, 1=G-Buffer UBWC + RO-depth STORE_OP_NONE (Android default=1) */
+static int g_ubwc_opt = -1;     /* BG3_UBWC: 0=off, 1=G-Buffer UBWC + RO-depth STORE_OP_NONE  */
 static int g_vt_amort = -1;     /* BG3_VT_AMORT: 0=off, 1=amortize heavy VT feedback compute 1/3 frames (default=0) */
 static int g_has_store_op_none = 0; /* Set when device supports Vulkan 1.3 or VK_KHR_load_store_op_none */
 static PFN_vkCmdSetFragmentShadingRateKHR g_vrs_cmd = NULL;
@@ -1512,7 +1480,7 @@ static const uint32_t k_fast_dither_spv[565] = {
 };
 
 static int g_half_fog = -1;     /* BG3_HALF_FOG: 0=off, 1=run 3D fog froxels (20x12x32, 7x4x12) every 2nd frame */
-static int g_no_zpre = -1;      /* BG3_NO_ZPRE: 0=off, 1=skip redundant Depth Prepass on Adreno LRZ */
+static int g_no_zpre = -1;      /* BG3_NO_ZPRE: 0=off, 1=skip redundant Depth Prepass (LRZ) */
 static VkCompareOp g_zpre_cmp_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
 static uint32_t g_zpre_log_cnt = 0;
 static uint32_t g_gbuf_log_cnt = 0;
@@ -1623,7 +1591,7 @@ static inline int vk_shad_mode(void) {
     if (g_shad_mode < 0) {
         const char *e = getenv("BG3_SHAD");
         /* Default OFF: BG3 transitions shadow maps with oldLayout=UNDEFINED before BeginRenderPass,
-         * so skipping CLEAR+draw on odd frames causes 24 Hz distant shadow flicker on Adreno. */
+         * so skipping CLEAR+draw on odd frames causes 24 Hz distant shadow flicker on some chips. */
         g_shad_mode = (e && e[0]) ? atoi(e) : 0;
     }
     return g_shad_mode;
@@ -1640,11 +1608,7 @@ static inline int vk_skip_vel_enabled(void) {
 static inline int vk_ubwc_enabled(void) {
     if (g_ubwc_opt < 0) {
         const char *e = getenv("BG3_UBWC");
-#ifdef __ANDROID__
-        g_ubwc_opt = (e && e[0]) ? atoi(e) : 1;
-#else
         g_ubwc_opt = (e && e[0] == '1') ? 1 : 0;
-#endif
     }
     return g_ubwc_opt;
 }
@@ -2704,7 +2668,6 @@ static void prof_count_end(VkCommandBuffer cb, int rec) {
     if (g_prof_counts && g_prof_recs[rec].counted == 1) g_prof_end_q(cb, g_prof_counts, (uint32_t)rec), g_prof_recs[rec].counted = 2;
 }
 
-#ifndef __ANDROID__
 /* From the first pass's start to the last one's end, and how much of that no pass was running: if the chip waits between
  * passes rather than draws, their own times don't show it. */
 static int prof_by_start(const void *a, const void *b) {
@@ -2740,7 +2703,6 @@ static int prof_gaps(const uint64_t *ts, uint32_t nrec, uint32_t nslot) { /* ret
     LOGI("VKPROF SPAN %.2fms, of which between passes %.2fms; frame %llu", (double)(end - span[0][0]) * unit, idle, (unsigned long long)g_prof_frame);
     return 1;
 }
-#endif
 
 static void prof_finish_and_dump(void) {
     if (!g_prof_dev || !g_prof_pool || !g_prof_get_qpr) return;
@@ -2760,9 +2722,7 @@ static void prof_finish_and_dump(void) {
         return;
     }
 
-#ifndef __ANDROID__
     if (!prof_gaps(ts, nrec, nslot)) return;
-#endif
     typedef struct Agg {
         char desc[64];
         double ms;
@@ -2848,14 +2808,12 @@ static void prof_finish_and_dump(void) {
     }
 }
 
-#ifndef __ANDROID__
 /* On its own thread: the console takes 40 ms to write all these lines, which would be a hitch every 10 s. */
 static void prof_print(void *unused) {
     (void)unused;
     prof_finish_and_dump();
     __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
 }
-#endif
 
 static int32_t vk_prof_AllocateCommandBuffers(SeCpu *c, void *ctx) {
     PFN_vkAllocateCommandBuffers fn = (PFN_vkAllocateCommandBuffers)ctx;
@@ -4197,18 +4155,6 @@ static int32_t vk_custom_EnumerateDeviceExtensionProperties(SeCpu *c, void *ctx)
     uint32_t *count = (uint32_t *)(uintptr_t)SYSV_ARG2(c);
     VkExtensionProperties *props = (VkExtensionProperties *)(uintptr_t)SYSV_ARG3(c);
     VkResult r = fn(pd, layer, count, props);
-#ifdef __ANDROID__
-    if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && count && props) {
-        uint32_t out = 0;
-        for (uint32_t i = 0; i < *count; i++) {
-            if (!is_blocked_dev_ext(props[i].extensionName)) {
-                if (out != i) props[out] = props[i];
-                out++;
-            }
-        }
-        *count = out;
-    }
-#endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -4730,32 +4676,14 @@ static int32_t vk_custom_CreateDevice(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
-/* vkCreateXlibSurfaceKHR -> Android vkCreateAndroidSurfaceKHR! */
+/* vkCreateXlibSurfaceKHR -> the platform's surface. */
 static int32_t vk_custom_CreateXlibSurfaceKHR(SeCpu *c, void *ctx) {
     (void)ctx;
     VkInstance inst = (VkInstance)(uintptr_t)SYSV_ARG0(c);
     VkSurfaceKHR *out_surf = (VkSurfaceKHR *)(uintptr_t)SYSV_ARG3(c);
-#ifdef __ANDROID__
-    PFN_vkCreateAndroidSurfaceKHR cas =
-        (PFN_vkCreateAndroidSurfaceKHR)g_vk_gipa(inst, "vkCreateAndroidSurfaceKHR");
-    ANativeWindow *win = (ANativeWindow *)bg3_android_get_window();
-    if (!cas || !win || !out_surf) {
-        LOGE("vkCreateXlibSurfaceKHR->Android failed: cas=%p win=%p", (void *)cas, (void *)win);
-        return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_SURFACE_LOST_KHR);
-    }
-    VkAndroidSurfaceCreateInfoKHR asci;
-    memset(&asci, 0, sizeof(asci));
-    asci.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
-    asci.window = win;
-    VkResult r = cas(inst, &asci, NULL, out_surf);
-    LOGI("vkCreateXlibSurfaceKHR -> vkCreateAndroidSurfaceKHR(win=%p) = %d (surf=0x%llx)",
-         (void *)win, r, (unsigned long long)*out_surf);
-    return sysv_ret(c, (uint64_t)(int64_t)r);
-#else
     VkResult r = out_surf ? plat_vk_create_surface(g_vk_gipa, inst, out_surf) : VK_ERROR_INITIALIZATION_FAILED;
     LOGI("vkCreateXlibSurfaceKHR -> %d", r);
     return sysv_ret(c, (uint64_t)(int64_t)r);
-#endif
 }
 
 static int32_t vk_custom_GetPhysicalDeviceXlibPresentationSupportKHR(SeCpu *c, void *ctx) {
@@ -4780,25 +4708,11 @@ static int32_t vk_custom_GetPhysicalDevicePresentRectanglesKHR(SeCpu *c, void *c
     return sysv_ret(c, VK_SUCCESS);
 }
 
-/* Android SurfaceFlinger presents RGBA_8888 natively. Some Qualcomm/custom drivers
+/* Some drivers
  * advertise BGRA (B8G8R8A8_UNORM/SRGB) alongside RGBA, which BG3's Windows-first
  * format picker prefers, causing a Red/Blue channel swap ("blue filter" — Issue #2).
  * Filter out B8G8R8A8_* whenever R8G8B8A8_* is available (BG3_ALLOW_BGRA_SWAPCHAIN=1
  * disables filtering for diagnostics). */
-#ifdef __ANDROID__
-static int bg3_allow_bgra_swapchain(void) {
-    const char *e = getenv("BG3_ALLOW_BGRA_SWAPCHAIN");
-    return e && e[0] == '1';
-}
-
-static int vk_is_rgba_fmt(VkFormat f) {
-    return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB;
-}
-
-static int vk_is_bgra_fmt(VkFormat f) {
-    return f == VK_FORMAT_B8G8R8A8_UNORM || f == VK_FORMAT_B8G8R8A8_SRGB;
-}
-#endif
 
 static int32_t vk_custom_GetPhysicalDeviceSurfaceFormatsKHR(SeCpu *c, void *ctx) {
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR fn = (PFN_vkGetPhysicalDeviceSurfaceFormatsKHR)ctx;
@@ -4807,54 +4721,6 @@ static int32_t vk_custom_GetPhysicalDeviceSurfaceFormatsKHR(SeCpu *c, void *ctx)
     uint32_t *pCount = (uint32_t *)(uintptr_t)SYSV_ARG2(c);
     VkSurfaceFormatKHR *pFormats = (VkSurfaceFormatKHR *)(uintptr_t)SYSV_ARG3(c);
     if (!pCount) return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_INITIALIZATION_FAILED);
-#ifdef __ANDROID__
-    if (!bg3_allow_bgra_swapchain()) {
-        uint32_t total = 0;
-        VkResult r = fn(pd, surf, &total, NULL);
-        if (r != VK_SUCCESS || total == 0) {
-            *pCount = 0;
-            return sysv_ret(c, (uint64_t)(int64_t)r);
-        }
-        if (total > 64) total = 64;
-        VkSurfaceFormatKHR raw[64];
-        r = fn(pd, surf, &total, raw);
-        if (r != VK_SUCCESS && r != VK_INCOMPLETE) return sysv_ret(c, (uint64_t)(int64_t)r);
-        int has_rgba = 0;
-        for (uint32_t i = 0; i < total; i++) {
-            if (vk_is_rgba_fmt(raw[i].format)) { has_rgba = 1; break; }
-        }
-        VkSurfaceFormatKHR filtered[64];
-        uint32_t fcount = 0;
-        for (uint32_t i = 0; i < total; i++) {
-            if (has_rgba && vk_is_bgra_fmt(raw[i].format)) continue;
-            filtered[fcount++] = raw[i];
-        }
-        if (fcount == 0) {
-            memcpy(filtered, raw, total * sizeof(VkSurfaceFormatKHR));
-            fcount = total;
-        }
-        static int logged = 0;
-        if (!logged && pFormats != NULL) {
-            logged = 1;
-            char rbuf[160] = "", fbuf[160] = "";
-            size_t rp = 0, fp = 0;
-            for (uint32_t i = 0; i < total && rp + 16 < sizeof(rbuf); i++)
-                rp += (size_t)snprintf(rbuf + rp, sizeof(rbuf) - rp, "%s%d", i ? "," : "", (int)raw[i].format);
-            for (uint32_t i = 0; i < fcount && fp + 16 < sizeof(fbuf); i++)
-                fp += (size_t)snprintf(fbuf + fp, sizeof(fbuf) - fp, "%s%d", i ? "," : "", (int)filtered[i].format);
-            LOGI("SurfaceFormatsKHR raw=[%s] -> exposed=[%s] (has_rgba=%d)", rbuf, fbuf, has_rgba);
-        }
-        if (!pFormats) {
-            *pCount = fcount;
-            return sysv_ret(c, VK_SUCCESS);
-        }
-        uint32_t to_copy = (*pCount < fcount) ? *pCount : fcount;
-        memcpy(pFormats, filtered, to_copy * sizeof(VkSurfaceFormatKHR));
-        VkResult out_res = (*pCount < fcount) ? VK_INCOMPLETE : VK_SUCCESS;
-        *pCount = to_copy;
-        return sysv_ret(c, (uint64_t)(int64_t)out_res);
-    }
-#endif
     VkResult r = fn(pd, surf, pCount, pFormats);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
@@ -4866,54 +4732,10 @@ static int32_t vk_custom_GetPhysicalDeviceSurfaceFormats2KHR(SeCpu *c, void *ctx
     uint32_t *pCount = (uint32_t *)(uintptr_t)SYSV_ARG2(c);
     VkSurfaceFormat2KHR *pFormats = (VkSurfaceFormat2KHR *)(uintptr_t)SYSV_ARG3(c);
     if (!pCount) return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_INITIALIZATION_FAILED);
-#ifdef __ANDROID__
-    if (!bg3_allow_bgra_swapchain()) {
-        uint32_t total = 0;
-        VkResult r = fn(pd, pInfo, &total, NULL);
-        if (r != VK_SUCCESS || total == 0) {
-            *pCount = 0;
-            return sysv_ret(c, (uint64_t)(int64_t)r);
-        }
-        if (total > 64) total = 64;
-        VkSurfaceFormat2KHR raw[64];
-        for (uint32_t i = 0; i < total; i++) {
-            memset(&raw[i], 0, sizeof(raw[i]));
-            raw[i].sType = VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR;
-        }
-        r = fn(pd, pInfo, &total, raw);
-        if (r != VK_SUCCESS && r != VK_INCOMPLETE) return sysv_ret(c, (uint64_t)(int64_t)r);
-        int has_rgba = 0;
-        for (uint32_t i = 0; i < total; i++) {
-            if (vk_is_rgba_fmt(raw[i].surfaceFormat.format)) { has_rgba = 1; break; }
-        }
-        VkSurfaceFormat2KHR filtered[64];
-        uint32_t fcount = 0;
-        for (uint32_t i = 0; i < total; i++) {
-            if (has_rgba && vk_is_bgra_fmt(raw[i].surfaceFormat.format)) continue;
-            filtered[fcount++] = raw[i];
-        }
-        if (fcount == 0) {
-            memcpy(filtered, raw, total * sizeof(VkSurfaceFormat2KHR));
-            fcount = total;
-        }
-        if (!pFormats) {
-            *pCount = fcount;
-            return sysv_ret(c, VK_SUCCESS);
-        }
-        uint32_t to_copy = (*pCount < fcount) ? *pCount : fcount;
-        for (uint32_t i = 0; i < to_copy; i++) {
-            pFormats[i].surfaceFormat = filtered[i].surfaceFormat;
-        }
-        VkResult out_res = (*pCount < fcount) ? VK_INCOMPLETE : VK_SUCCESS;
-        *pCount = to_copy;
-        return sysv_ret(c, (uint64_t)(int64_t)out_res);
-    }
-#endif
     VkResult r = fn(pd, pInfo, pCount, pFormats);
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
-#ifndef __ANDROID__
 /* The game takes the swapchain in the format the surface offers, but makes its views of it in B8G8R8A8 whatever that is.
  * The console's only format is R8G8B8A8, where such views swap red and blue. */
 static struct { VkImage images[8]; uint32_t n; VkFormat format; } g_screen;
@@ -4928,9 +4750,8 @@ static int32_t vk_custom_CreateImageView(SeCpu *c, void *ctx) {
                                               (VkImageView *)(uintptr_t)SYSV_ARG3(c));
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
-#endif
 
-/* Sanitize Android swapchain parameters (compositeAlpha, preTransform, minImageCount). */
+/* Sanitize swapchain parameters (compositeAlpha, preTransform, minImageCount). */
 static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     PFN_vkCreateSwapchainKHR fn = (PFN_vkCreateSwapchainKHR)ctx;
     VkDevice dev = (VkDevice)(uintptr_t)SYSV_ARG0(c);
@@ -4939,67 +4760,6 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (!in || !out_sc) return sysv_ret(c, (uint64_t)(int64_t)VK_ERROR_INITIALIZATION_FAILED);
 
     VkSwapchainCreateInfoKHR ci = *in;
-#ifdef __ANDROID__
-    if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-    if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-    if (ci.minImageCount < 2) ci.minImageCount = 2;
-    /* Cap swapchain extent to user-selected resolution ceiling while preserving aspect ratio. */
-    if (g_bg3_max_width > 0 && g_bg3_max_height > 0 &&
-        (int)ci.imageExtent.width > g_bg3_max_width) {
-        double scale = (double)g_bg3_max_width / (double)ci.imageExtent.width;
-        ci.imageExtent.width = (uint32_t)g_bg3_max_width;
-        ci.imageExtent.height = (uint32_t)((double)ci.imageExtent.height * scale);
-    }
-    /* Query supported present modes and honor BG3_PRESENT_MODE override (e.g. mailbox/immediate). */
-    if (g_vk_gipa && g_vk_instance && g_vk_phys_dev && ci.surface) {
-        PFN_vkGetPhysicalDeviceSurfacePresentModesKHR get_pm =
-            (PFN_vkGetPhysicalDeviceSurfacePresentModesKHR)g_vk_gipa(
-                g_vk_instance, "vkGetPhysicalDeviceSurfacePresentModesKHR");
-        if (get_pm) {
-            uint32_t pm_count = 0;
-            VkPresentModeKHR pms[16];
-            if (get_pm(g_vk_phys_dev, ci.surface, &pm_count, NULL) == VK_SUCCESS && pm_count > 0) {
-                if (pm_count > 16) pm_count = 16;
-                get_pm(g_vk_phys_dev, ci.surface, &pm_count, pms);
-                char mbuf[128] = "";
-                size_t mp = 0;
-                int has_mailbox = 0, has_immediate = 0;
-                for (uint32_t i = 0; i < pm_count; i++) {
-                    if (pms[i] == VK_PRESENT_MODE_MAILBOX_KHR) has_mailbox = 1;
-                    if (pms[i] == VK_PRESENT_MODE_IMMEDIATE_KHR) has_immediate = 1;
-                    mp += (size_t)snprintf(mbuf + mp, sizeof(mbuf) - mp, "%s%d", i ? "," : "", (int)pms[i]);
-                }
-                const char *pm_env = getenv("BG3_PRESENT_MODE");
-                VkPresentModeKHR req_pm = ci.presentMode;
-                if (pm_env && strcmp(pm_env, "immediate") == 0 && has_immediate) {
-                    ci.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-                } else if (pm_env && strcmp(pm_env, "mailbox") == 0 && has_mailbox) {
-                    ci.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-                    if (ci.minImageCount < 3) ci.minImageCount = 3;
-                } else {
-                    /* Default FIFO: matches BG3's native swapchain sync (zero dropped frames,
-                     * zero SurfaceFlinger/OLED MAILBOX flicker on Android 15/16 handhelds). */
-                    ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-                }
-                g_swapchain_mailbox = (ci.presentMode == VK_PRESENT_MODE_MAILBOX_KHR);
-                LOGI("Swapchain presentModes=[%s] game_req=%d selected=%d", mbuf, (int)req_pm, (int)ci.presentMode);
-            }
-        }
-    }
-    if (vk_swap_rb_enabled() && g_vk_gipa && g_vk_instance && g_vk_phys_dev && ci.surface) {
-        PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR get_caps =
-            (PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR)g_vk_gipa(
-                g_vk_instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-        if (get_caps) {
-            VkSurfaceCapabilitiesKHR caps;
-            memset(&caps, 0, sizeof(caps));
-            if (get_caps(g_vk_phys_dev, ci.surface, &caps) == VK_SUCCESS) {
-                VkImageUsageFlags want = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-                ci.imageUsage |= (want & caps.supportedUsageFlags);
-            }
-        }
-    }
-#else
     if (ci.compositeAlpha == 0) ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (ci.preTransform == 0) ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     if (ci.minImageCount < 2) ci.minImageCount = 2;
@@ -5009,7 +4769,6 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     LOGI("the screen's chain: %u to %u images", limits.minImageCount, limits.maxImageCount);
     ci.minImageCount = bg3_buffer_images(ci.minImageCount, limits.maxImageCount);
     ci.imageUsage |= bg3_shot_usage() | bg3_fps_usage();
-#endif
     VkResult r = fn(dev, &ci, NULL, out_sc);
     LOGI("vkCreateSwapchainKHR (%ux%u fmt=%d cs=%d imgs=%u pm=%d usage=0x%x) -> %d",
          ci.imageExtent.width, ci.imageExtent.height, (int)ci.imageFormat,
@@ -5018,7 +4777,6 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS && vk_swap_rb_enabled() && out_sc && *out_sc) {
         vk_swaprb_init(dev, *out_sc, ci.imageFormat, ci.imageExtent.width, ci.imageExtent.height);
     }
-#ifndef __ANDROID__
     if (r == VK_SUCCESS) {
         PFN_vkGetSwapchainImagesKHR images = (PFN_vkGetSwapchainImagesKHR)g_vk_gdpa(dev, "vkGetSwapchainImagesKHR");
         g_screen.n = sizeof g_screen.images / sizeof *g_screen.images;
@@ -5031,7 +4789,6 @@ static int32_t vk_custom_CreateSwapchainKHR(SeCpu *c, void *ctx) {
     if (r == VK_SUCCESS) vk_trace_device(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev);
     if (r == VK_SUCCESS) bg3_shot_swapchain(g_vk_gipa, g_vk_gdpa, g_vk_instance, g_vk_phys_dev, dev, g_swaprb_qfam, *out_sc, &ci);
     if (r == VK_SUCCESS) bg3_fps_swapchain(g_vk_gdpa, dev, g_swaprb_qfam, *out_sc, &ci);
-#endif
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
@@ -5042,9 +4799,7 @@ static int32_t vk_custom_DestroySwapchainKHR(SeCpu *c, void *ctx) {
     if (g_swaprb.ready && g_swaprb.swapchain == sc) {
         vk_swaprb_cleanup(dev);
     }
-#ifndef __ANDROID__
     bg3_fps_destroy_swapchain(g_vk_gdpa, dev, sc);
-#endif
     fn(dev, sc, NULL);
     return sysv_ret_void(c);
 }
@@ -5078,43 +4833,18 @@ static int32_t vk_custom_AcquireNextImage2KHR(SeCpu *c, void *ctx) {
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
 
-#ifndef __ANDROID__
 static uint64_t vk_read_mem_available_mb(void) { return os_free_memory() >> 20; }
-#else
-/* Read cached /proc/meminfo MemAvailable in MiB (refreshed at most every 500 ms). */
-static uint64_t vk_read_mem_available_mb(void) {
-    static uint64_t last_ns = 0;
-    static uint64_t cached_mb = 4096;
-    uint64_t now = vk_now_ns();
-    if (last_ns != 0 && (now - last_ns) < 500000000ULL) return cached_mb;
-    last_ns = now;
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (!f) return cached_mb;
-    char line[128];
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "MemAvailable:", 13) == 0) {
-            unsigned long long kb = 0;
-            if (sscanf(line + 13, "%llu", &kb) == 1) {
-                cached_mb = (uint64_t)(kb / 1024ULL);
-            }
-            break;
-        }
-    }
-    fclose(f);
-    return cached_mb;
-}
-#endif
 
 static void vk_get_vram_caps(VkDeviceSize *out_heap, VkDeviceSize *out_budget) {
     uint64_t phys_mb = bg3_phys_ram_mb();
     uint64_t heap_mb = 6144ULL;
     uint64_t budg_mb = 5120ULL;
     if (bg3_is_low_ram()) {
-        /* 8 GB Android device profile: cap unified VRAM so BG3's VMA & VT streamer stay inside lmkd limits. */
+        /* Devices with 8 GB: cap unified VRAM for BG3's VMA & VT streamer. */
         heap_mb = 2048ULL;
         budg_mb = 1536ULL;
     } else if (phys_mb <= 13500ULL) {
-        /* 12 GB Android device profile. */
+        /* Devices with 12 GB. */
         heap_mb = 4096ULL;
         budg_mb = 3276ULL;
     }
@@ -5137,9 +4867,7 @@ static void vk_get_vram_caps(VkDeviceSize *out_heap, VkDeviceSize *out_budget) {
     if (out_budget) *out_budget = (VkDeviceSize)budg_mb * 1024ULL * 1024ULL;
 }
 
-/* Adaptive unified VRAM cap on Android so BG3's VMA / VirtualTexture / streaming pools
- * stay comfortably inside Android lmkd's foreground process ceiling (incl. 8 GB devices). */
-#ifndef __ANDROID__
+/* Adaptive unified VRAM cap for BG3's VMA / VirtualTexture / streaming pools. */
 static VkPhysicalDeviceMemoryProperties g_mem_props;
 /* How much of which type of memory the game takes: on the console the type decides how fast the graphics chip reaches it. */
 static void log_mem_types(const VkPhysicalDeviceMemoryProperties *props) {
@@ -5249,12 +4977,9 @@ static int32_t vk_custom_AllocateMemory(SeCpu *c, void *ctx) {
     }
     return sysv_ret(c, (uint64_t)(int64_t)r);
 }
-#endif
 
 static void clamp_vk_mem_props(VkPhysicalDeviceMemoryProperties *props) {
-#ifndef __ANDROID__
     if (props) log_mem_types(props);
-#endif
     if (!props) return;
     VkDeviceSize max_heap = 0;
     vk_get_vram_caps(&max_heap, NULL);
@@ -5342,19 +5067,8 @@ static uint64_t vk_now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-static int vk_read_adreno_gpu_busy(void) {
-#ifdef __ANDROID__
-    FILE *f = fopen("/sys/class/kgsl/kgsl-3d0/gpubusy", "r");
-    if (!f) return -1;
-    unsigned long long busy = 0, total = 0;
-    int ok = (fscanf(f, "%llu %llu", &busy, &total) == 2);
-    fclose(f);
-    if (!ok || total == 0) return -1;
-    int pct = (int)((busy * 100ULL) / total);
-    return pct > 100 ? 100 : pct;
-#else
+static int vk_gpu_busy(void) {
     return -1;
-#endif
 }
 
 /* BG3_PACE_LOG=1: how long each frame took without the pacer's sleep, in tenths of a millisecond, 100 to a line. */
@@ -5377,11 +5091,6 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     bg3_lock_try_frame();
     if (vk_no_zpre_enabled()) __atomic_store_n(&g_depth_off, bg3_ab_off("depth"), __ATOMIC_RELAXED), bg3_depth_frame();
     PFN_vkQueuePresentKHR fn = (PFN_vkQueuePresentKHR)ctx;
-#ifdef __ANDROID__
-    if (__atomic_load_n(&g_bg3_present_tid, __ATOMIC_RELAXED) == 0) {
-        __atomic_store_n(&g_bg3_present_tid, (int)gettid(), __ATOMIC_RELAXED);
-    }
-#endif
     WAITS_BEGIN("present", c);
     uint64_t t_pre = vk_now_ns();
     VkQueue queue = (VkQueue)(uintptr_t)SYSV_ARG0(c);
@@ -5422,7 +5131,6 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             }
         }
     }
-#ifndef __ANDROID__
     const VkSemaphore *drawn = bg3_fps_present(queue, puse);
     if (drawn) {
         pi_mod = *puse;
@@ -5441,7 +5149,6 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
     bg3_chip_frame();
     bg3_effects_frame();
     bg3_visible_frame(), bg3_unseen_frame();
-#endif
     bg3_vk_queue_lock();
     VkResult r = fn(queue, puse);
     bg3_vk_queue_unlock();
@@ -5528,13 +5235,8 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             g_prof_wait_frames = 5;
         } else if (st == 2) {
             if (--g_prof_wait_frames <= 0) {
-#ifndef __ANDROID__
                 __atomic_store_n(&g_prof_state, 3, __ATOMIC_RELEASE);
                 if (os_thread_start(prof_print, NULL, 0x40000)) __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
-#else
-                prof_finish_and_dump();
-                __atomic_store_n(&g_prof_state, 0, __ATOMIC_RELEASE);
-#endif
             }
         } else if (st == 0 && frames >= 30 && (t_end >= g_prof_next_ns || vk_dips())) {
             g_prof_only_long = t_end < g_prof_next_ns;
@@ -5622,7 +5324,7 @@ static int32_t vk_custom_QueuePresentKHR(SeCpu *c, void *ctx) {
             double slp_ms = (double)__atomic_exchange_n(&g_bg3_present_sleep_ns, 0, __ATOMIC_RELAXED) / 1e6 / (double)win_frames;
             unsigned long long y_pf = (unsigned long long)(__atomic_exchange_n(&g_bg3_yield_cnt, 0, __ATOMIC_RELAXED) / (uint64_t)win_frames);
             unsigned long long f_pf = (unsigned long long)(__atomic_exchange_n(&g_bg3_futex_cnt, 0, __ATOMIC_RELAXED) / (uint64_t)win_frames);
-            int gpu_pct = vk_read_adreno_gpu_busy();
+            int gpu_pct = vk_gpu_busy();
             if (bg3_is_low_ram()) {
                 uint64_t avail_mb = vk_read_mem_available_mb();
                 LOGI("PERF fps=%.1f avg=%.1fms p95=%.1fms max=%.1fms pres=%.1fms pace=%.1fms acq=%.1fms wait=%.1fms slp=%.1fms sy=%llu fx=%llu gpu=%d%% memAvail=%lluMB frames=%llu",
@@ -5664,7 +5366,7 @@ static void wait_events_as_barrier(VkCommandBuffer cb, uint32_t n, const VkEvent
 static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
     if (!name) return 0;
 
-    /* Special overrides that work even if host_fn is NULL (like vkCreateXlibSurfaceKHR on Android!). */
+    /* Special overrides that work even if host_fn is NULL (like vkCreateXlibSurfaceKHR). */
     if (strcmp(name, "vkCreateXlibSurfaceKHR") == 0) {
         return bg3_register_trampoline_ctx("vk:vkCreateXlibSurfaceKHR", vk_custom_CreateXlibSurfaceKHR, host_fn);
     }
@@ -5725,7 +5427,6 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_AcquireNextImageKHR, host_fn);
     } else if (strcmp(name, "vkAcquireNextImage2KHR") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_AcquireNextImage2KHR, host_fn);
-#ifndef __ANDROID__
     } else if (strcmp(name, "vkCreatePipelineCache") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_create, host_fn);
     } else if (strcmp(name, "vkDestroyPipelineCache") == 0) {
@@ -5734,13 +5435,10 @@ static uint64_t wrap_vk_symbol(const char *name, void *host_fn) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_data, host_fn);
     } else if (strcmp(name, "vkMergePipelineCaches") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_cache_merge, host_fn);
-#endif
-#ifndef __ANDROID__
     } else if (strcmp(name, "vkAllocateMemory") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_AllocateMemory, host_fn);
     } else if (strcmp(name, "vkCreateImageView") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImageView, host_fn);
-#endif
     } else if (strcmp(name, "vkCreateImage") == 0) {
         va = bg3_register_trampoline_ctx(tname, vk_custom_CreateImage, host_fn);
     } else if (bg3_vk_index_on() && strcmp(name, "vkDestroyBuffer") == 0) {
@@ -5974,9 +5672,7 @@ static int32_t shim_vkGetDeviceProcAddr(SeCpu *c) {
         return sysv_ret(c, bg3_vk_dlsym("vkGetDeviceProcAddr"));
     }
     void *fn = (void *)g_vk_gdpa(dev, name);
-#ifndef __ANDROID__
     if (strcmp(name, "vkCreatePipelineCache") == 0) vk_cache_init((PFN_vkGetPipelineCacheData)g_vk_gdpa(dev, "vkGetPipelineCacheData"));
-#endif
     uint64_t va = wrap_vk_symbol(name, fn);
     if (!va) LOGW("the driver has no %s", name);
     return sysv_ret(c, va);
@@ -5985,26 +5681,11 @@ static int32_t shim_vkGetDeviceProcAddr(SeCpu *c) {
 static uint64_t g_va_gipa = 0;
 static uint64_t g_va_gdpa = 0;
 
-#ifdef __ANDROID__
-extern void *bg3_vk_open_driver(void **outGipa, void **outGdpa);
-#endif
 
 void *bg3_vk_dlopen(void) {
     if (!g_vk_lib) {
-#ifdef __ANDROID__
-        void *gipa = NULL, *gdpa = NULL;
-        g_vk_lib = bg3_vk_open_driver(&gipa, &gdpa);
-        g_vk_gipa = (PFN_vkGetInstanceProcAddr)gipa;
-        g_vk_gdpa = (PFN_vkGetDeviceProcAddr)gdpa;
-        if (g_vk_lib) {
-            LOGI("Loaded host Vulkan library=%p gipa=%p gdpa=%p", g_vk_lib, (void *)g_vk_gipa, (void *)g_vk_gdpa);
-        } else {
-            LOGE("bg3_vk_open_driver failed");
-        }
-#else
         g_vk_lib = plat_vk_open(&g_vk_gipa, &g_vk_gdpa) ? (void *)&g_vk_lib : NULL;
         if (!g_vk_lib) LOGE("there is no Vulkan driver");
-#endif
     }
     return g_vk_lib ? (void *)0x564B0001ULL : NULL;
 }
@@ -6015,9 +5696,6 @@ uint64_t bg3_vk_dlsym(const char *name) {
     if (strcmp(name, "vkGetInstanceProcAddr") == 0) return g_va_gipa;
     if (strcmp(name, "vkGetDeviceProcAddr") == 0) return g_va_gdpa;
     void *fn = g_vk_gipa ? (void *)g_vk_gipa(g_vk_instance, name) : NULL;
-#ifdef __ANDROID__
-    if (!fn && g_vk_lib) fn = dlsym(g_vk_lib, name);
-#endif
     return wrap_vk_symbol(name, fn);
 }
 

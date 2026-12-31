@@ -7,19 +7,14 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3ALSA", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[alsa] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 /* ============================================================================
- * Clean-room ALSA (libasound.so.2) -> Android AAudio MMAP Audio Bridge
+ * Clean-room ALSA (libasound.so.2) -> the platform's audio
  *
  * Wwise tries dlopen("libpulse.so.0") first (we return NULL) and falls back to
  * dlopen("libasound.so.2"), calling ~33 snd_pcm_* functions at 48 kHz stereo.
- * We pace writes to wall-clock 48 kHz and stream straight into AAudio MMAP!
+ * We pace writes to wall-clock 48 kHz and stream straight into the platform's ring buffer.
  * ============================================================================ */
 
 typedef struct Bg3AlsaPcm {
@@ -55,7 +50,7 @@ static int32_t shim_snd_pcm_open(SeCpu *c) {
 }
 static int32_t shim_snd_pcm_close(SeCpu *c) {
     Bg3AlsaPcm *p = (Bg3AlsaPcm *)(uintptr_t)SYSV_ARG0(c);
-    bg3_android_audio_shutdown();
+    bg3_audio_shutdown();
     free(p);
     return sysv_ret(c, 0);
 }
@@ -117,7 +112,7 @@ static int32_t shim_snd_pcm_hw_params_get_buffer_size(SeCpu *c) {
 }
 static int32_t shim_snd_pcm_hw_params_get_channels_max(SeCpu *c) {
     unsigned int *val = (unsigned int *)(uintptr_t)SYSV_ARG1(c);
-    if (val) *val = 2; /* Stereo output on Odin 3 */
+    if (val) *val = 2; /* Stereo */
     return sysv_ret(c, 0);
 }
 static int32_t shim_snd_pcm_hw_params_get_channels_min(SeCpu *c) {
@@ -130,7 +125,7 @@ static int32_t shim_snd_pcm_hw_params(SeCpu *c) {
     if (p) {
         LOGI("snd_pcm_hw_params: rate=%u ch=%u fmt=%d period=%lu buf=%lu",
              p->rate, p->channels, p->format, p->period_frames, p->buffer_frames);
-        bg3_android_audio_init((int)p->rate, (int)(p->channels ? p->channels : 2));
+        bg3_audio_init((int)p->rate, (int)(p->channels ? p->channels : 2));
         p->next_deadline_ns = now_ns();
     }
     return sysv_ret(c, 0);
@@ -155,16 +150,16 @@ static int32_t shim_snd_pcm_writei(SeCpu *c) {
             p->conv_buf[i * 2 + 0] = (float)s16[i * ch + 0] * (1.0f / 32768.0f);
             p->conv_buf[i * 2 + 1] = (float)s16[i * ch + (ch > 1 ? 1 : 0)] * (1.0f / 32768.0f);
         }
-        bg3_android_audio_write(p->conv_buf, (int)chunk);
+        bg3_audio_write(p->conv_buf, (int)chunk);
     } else if (ch == 2) {
-        bg3_android_audio_write((const float *)buf, (int)chunk);
+        bg3_audio_write((const float *)buf, (int)chunk);
     } else {
         const float *fp = (const float *)buf;
         for (unsigned long i = 0; i < chunk; i++) {
             p->conv_buf[i * 2 + 0] = fp[i * ch + 0];
             p->conv_buf[i * 2 + 1] = fp[i * ch + (ch > 1 ? 1 : 0)];
         }
-        bg3_android_audio_write(p->conv_buf, (int)chunk);
+        bg3_audio_write(p->conv_buf, (int)chunk);
     }
 
     /* Pace Wwise mixer thread to real time so it never busy-spins. */

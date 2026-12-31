@@ -1,4 +1,4 @@
-// Controller, sound and system events. Each platform has its own plat_poll and bg3_android_audio_*.
+// Controller, sound and system events. Each platform has its own plat_poll and bg3_audio_*.
 #ifndef BG3_PLATFORM_DEVICES_H
 #define BG3_PLATFORM_DEVICES_H
 #include <stdint.h>

@@ -408,8 +408,8 @@ int main(int argc, char **argv) {
 void rust_eh_personality(void) {}
 
 // ---- What the runtime expects from its platform
-void *bg3_android_get_window(void) { return NULL; }
-void bg3_android_get_surface_size(int *w, int *h) { // plat_vk_create_surface sets it for both modes; appletMainLoop changes it with the mode
+void *bg3_get_window(void) { return NULL; }
+void bg3_get_surface_size(int *w, int *h) { // plat_vk_create_surface sets it for both modes; appletMainLoop changes it with the mode
     u32 a = 0, b = 0;
     if (R_FAILED(nwindowGetDimensions(nwindowGetDefault(), &a, &b)) || !a || !b || a > 1920) a = 1280, b = 720;
     *w = (int)a, *h = (int)b;

@@ -8,22 +8,16 @@
 #include <string.h>
 #include <time.h>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3PA", __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BG3PA", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[pulse] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGW(...) do { fprintf(stderr, "[pulse][WARN] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 /* ============================================================================
- * Clean-room PulseAudio (libpulse.so.0) -> Android AAudio MMAP Audio Bridge
+ * Clean-room PulseAudio (libpulse.so.0) -> the platform's audio
  *
  * Wwise on Linux defaults to PulseAudio (CAkPulseAudioSink) and dynamically
  * loads 39 pa_* symbols from libpulse.so.0. We implement a lightweight in-proc
  * PulseAudio server shim exposing a single 48 kHz stereo float32 sink backed
- * directly by our lock-free AAudio MMAP ring buffer.
+ * directly by our lock-free ring buffer.
  * ============================================================================ */
 
 #define PA_SAMPLE_U8        0
@@ -145,7 +139,7 @@ static uint32_t sample_bytes(int32_t fmt) {
 
 static size_t stream_writable_bytes(const Bg3PaStream *s) {
     if (!s || s->state != PA_STREAM_READY || s->corked) return 0;
-    uint32_t free_frames = bg3_android_audio_writable_frames();
+    uint32_t free_frames = bg3_audio_writable_frames();
     size_t bytes = (size_t)free_frames * (size_t)s->bytes_per_frame;
     if (s->attr.tlength > 0 && bytes > s->attr.tlength) {
         bytes = s->attr.tlength;
@@ -342,11 +336,11 @@ static int32_t shim_pa_context_get_server_info(SeCpu *c) {
     uint64_t cb = SYSV_ARG1(c);
     uint64_t ud = SYSV_ARG2(c);
     if (cb) {
-        static const char k_user[] = "android";
-        static const char k_host[] = "odin";
+        static const char k_user[] = "bg3";
+        static const char k_host[] = "bg3";
         static const char k_ver[]  = "15.0";
-        static const char k_srv[]  = "bg3-aaudio-pulse";
-        static const char k_sink[] = "android_aaudio";
+        static const char k_srv[]  = "bg3-pulse";
+        static const char k_sink[] = "bg3_audio";
         PaServerInfo info;
         memset(&info, 0, sizeof(info));
         info.user_name = k_user;
@@ -368,8 +362,8 @@ static int32_t shim_pa_context_get_sink_info_list(SeCpu *c) {
     uint64_t cb = SYSV_ARG1(c);
     uint64_t ud = SYSV_ARG2(c);
     if (cb) {
-        static const char k_name[] = "android_aaudio";
-        static const char k_desc[] = "Android AAudio MMAP Stereo";
+        static const char k_name[] = "bg3_audio";
+        static const char k_desc[] = "Stereo";
         PaSinkInfo info;
         memset(&info, 0, sizeof(info));
         info.name = k_name;
@@ -473,7 +467,7 @@ static int32_t shim_pa_stream_connect_playback(SeCpu *c) {
         if (attr->prebuf && attr->prebuf != 0xffffffffU) s->attr.prebuf = attr->prebuf;
     }
 
-    bg3_android_audio_init((int)s->spec.rate, (int)s->spec.channels);
+    bg3_audio_init((int)s->spec.rate, (int)s->spec.channels);
     s->state = PA_STREAM_READY;
     s->corked = 0;
 
@@ -592,7 +586,7 @@ static int32_t shim_pa_stream_write(SeCpu *c) {
 
     uint32_t ch = s->spec.channels;
     if (s->spec.format == PA_SAMPLE_FLOAT32LE && ch == 2) {
-        bg3_android_audio_write((const float *)data, (int)frames);
+        bg3_audio_write((const float *)data, (int)frames);
     } else {
         if (frames > s->conv_frames_cap) {
             float *nb = (float *)realloc(s->conv_buf, frames * 2 * sizeof(float));
@@ -627,13 +621,13 @@ static int32_t shim_pa_stream_write(SeCpu *c) {
         } else {
             memset(s->conv_buf, 0, frames * 2 * sizeof(float));
         }
-        bg3_android_audio_write(s->conv_buf, (int)frames);
+        bg3_audio_write(s->conv_buf, (int)frames);
     }
 
     s->writes_count++;
     if (s->writes_count == 1 || (s->writes_count % 500) == 0) {
         LOGI("pa_stream_write #%llu frames=%zu underruns=%u",
-             (unsigned long long)s->writes_count, frames, bg3_android_audio_underruns());
+             (unsigned long long)s->writes_count, frames, bg3_audio_underruns());
     }
     return sysv_ret(c, 0);
 }

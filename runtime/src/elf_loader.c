@@ -18,14 +18,8 @@
 #include "../../platform/os/os.h"
 #endif
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3ELF", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BG3ELF", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[elf] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) do { fprintf(stderr, "[elf][ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 #define MAX_ELF_IMAGES 8
 static Bg3ElfImage g_images[MAX_ELF_IMAGES];
@@ -644,7 +638,7 @@ int bg3_elf_run_main(const char *game_dir, const char *user_dir, int argc, char 
     setenv("XDG_DATA_HOME", user_dir, 1);
     setenv("XDG_STATE_HOME", user_dir, 1);
     setenv("HOME", user_dir, 1);
-#if defined(__ANDROID__) || !defined(__linux__)
+#ifndef __linux__
     /* Activate BG3's native handheld/Steam Deck memory & controller defaults unless explicitly overridden. */
     {
         const char *sd = getenv("BG3_STEAMDECK");

@@ -139,7 +139,7 @@ static void play(void *unused) {
         audoutAppendAudioOutBuffer(done);
     }
 }
-void bg3_android_audio_init(int rate, int channels) {
+void bg3_audio_init(int rate, int channels) {
     fprintf(stderr, "[audio] %d Hz, %d channels\n", rate, channels);
     if (g_running) return;
     if (rate != 48000) {
@@ -157,11 +157,11 @@ void bg3_android_audio_init(int rate, int channels) {
         fprintf(stderr, "[audio] no sound: 0x%x\n", rc);
     }
 }
-uint32_t bg3_android_audio_writable_frames(void) {
+uint32_t bg3_audio_writable_frames(void) {
     return g_running ? RING - (g_in - __atomic_load_n(&g_out, __ATOMIC_ACQUIRE)) : 0;
 }
-void bg3_android_audio_write(const float *samples, int frames) {
-    uint32_t in = g_in, space = bg3_android_audio_writable_frames();
+void bg3_audio_write(const float *samples, int frames) {
+    uint32_t in = g_in, space = bg3_audio_writable_frames();
     if ((uint32_t)frames > space) frames = (int)space;
     for (int i = 0; i < frames * 2; i++) {
         float v = samples[i] * 32767.0f;
@@ -169,8 +169,8 @@ void bg3_android_audio_write(const float *samples, int frames) {
     }
     __atomic_store_n(&g_in, in + (uint32_t)frames, __ATOMIC_RELEASE);
 }
-uint32_t bg3_android_audio_underruns(void) { return __atomic_load_n(&g_gaps, __ATOMIC_RELAXED); }
-void bg3_android_audio_shutdown(void) {
+uint32_t bg3_audio_underruns(void) { return __atomic_load_n(&g_gaps, __ATOMIC_RELAXED); }
+void bg3_audio_shutdown(void) {
     if (!g_running) return;
     g_running = false;
     threadWaitForExit(&g_thread);

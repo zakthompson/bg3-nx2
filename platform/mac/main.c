@@ -167,9 +167,9 @@ int main(int argc, char **argv) {
 void rust_eh_personality(void) {}
 
 // ---- What the runtime expects from its platform
-void *bg3_android_get_window(void) { return NULL; }
+void *bg3_get_window(void) { return NULL; }
 // BG3_OUTPUT=<seconds>:<w>x<h>[,<seconds>:<w>x<h>...]: from so many seconds after the start on the output has this size, as when the console is docked
-void bg3_android_get_surface_size(int *w, int *h) {
+void bg3_get_surface_size(int *w, int *h) {
     static uint64_t start;
     const uint64_t now = os_monotonic_ns() / 1000000000;
     if (!start) start = now;

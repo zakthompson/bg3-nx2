@@ -1,26 +1,13 @@
 # Build outputs & caches
 build/
 out/
-.gradle-home/
 jit/target/
-android/.gradle/
-android/build/
-android/app/build/
-android/local.properties
-android/app/src/main/jniLibs/
 
 # Game files (NEVER commit copyrighted BG3 binaries or .pak data!)
 /bin/
 /Data/
 *.pak
 *.bin
-*.keystore
-*.jks
-*.apk
-third_party/
-
-# Local pre-release audit script
-scripts/audit-clean-tree.py
 
 # Switch 2 fork
 tools/env.local.sh

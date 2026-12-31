@@ -252,7 +252,7 @@ extern int g_bg3_max_width;
 extern int g_bg3_max_height;
 extern volatile int g_bg3_should_quit;
 
-/* Adaptive RAM budget & memory reclaim helpers (8 GB Android device support). */
+/* Adaptive RAM budget & memory reclaim helpers. */
 uint64_t bg3_phys_ram_mb(void);
 int bg3_is_low_ram(void);
 void bg3_elf_evict_text(void);
@@ -275,14 +275,14 @@ uint64_t bg3_alsa_dlsym(const char *name);
 void *bg3_pulse_dlopen(void);
 uint64_t bg3_pulse_dlsym(const char *name);
 
-/* Android platform hooks (no-op on headless Linux host). */
-void *bg3_android_get_window(void);
-void bg3_android_get_surface_size(int *w, int *h);
-void bg3_android_audio_init(int sample_rate, int channels);
-void bg3_android_audio_write(const float *interleaved, int frames);
-uint32_t bg3_android_audio_writable_frames(void);
-uint32_t bg3_android_audio_underruns(void);
-void bg3_android_audio_shutdown(void);
+/* What each platform (platform/mac, platform/switch2) brings. */
+void *bg3_get_window(void);
+void bg3_get_surface_size(int *w, int *h);
+void bg3_audio_init(int sample_rate, int channels);
+void bg3_audio_write(const float *interleaved, int frames);
+uint32_t bg3_audio_writable_frames(void);
+uint32_t bg3_audio_underruns(void);
+void bg3_audio_shutdown(void);
 
 #ifdef __cplusplus
 }

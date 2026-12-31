@@ -21,16 +21,9 @@
 #include "../../platform/os/linux_names.h"
 #endif
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3SYS", __VA_ARGS__)
-#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BG3SYS", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BG3SYS", __VA_ARGS__)
-#else
 #define LOGI(...) do { fprintf(stderr, "[sysv] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGW(...) do { fprintf(stderr, "[sysv][WARN] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
 #define LOGE(...) do { fprintf(stderr, "[sysv][ERR] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 #ifdef __linux__
 #define LX_ERRNO(e) (e)
@@ -377,9 +370,7 @@ int32_t bg3_dispatch(SeCpu *c, uint64_t target) {
          (unsigned long long)target, (unsigned long long)c->rip, (unsigned long long)c->r[R_RSP]);
     c->rip = target;
     c->error = SE_TARGET;
-#ifndef __ANDROID__
     abort(); // the crash handler says where it came from; going on would only hide it
-#endif
     return SE_TARGET;
 }
 
@@ -460,9 +451,6 @@ int32_t bg3_syscall_dispatch(SeCpu *c) {
             break;
         case 28: /* madvise */ {
             int adv = (int)a2;
-#ifdef __ANDROID__
-            if (adv == 8) adv = MADV_DONTNEED;
-#endif
             res = madvise((void *)(uintptr_t)a0, (size_t)a1, adv);
             if (res < 0) res = -LX_ERRNO(errno);
             break;

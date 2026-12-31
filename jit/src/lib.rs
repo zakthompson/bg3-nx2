@@ -340,13 +340,6 @@ impl JitEngine {
                 arm64_dynarec::format_top_fallbacks()
             );
             eprintln!("{msg}");
-            #[cfg(target_os = "android")]
-            unsafe {
-                let tag = b"BG3JIT\0".as_ptr() as *const c_char;
-                if let Ok(cmsg) = std::ffi::CString::new(msg.as_str()) {
-                    __android_log_write(4 /* ANDROID_LOG_INFO */, tag, cmsg.as_ptr());
-                }
-            }
         }
         Some((func, tags))
     }
@@ -424,24 +417,12 @@ pub unsafe extern "C" fn w64_jit_set_eh_hook(eh_call_fn: *mut c_void) {
     memory::EH_CALL_HOOK.store(eh_call_fn, Ordering::Release);
 }
 
-#[cfg(target_os = "android")]
-extern "C" {
-    fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
-}
-
 fn install_panic_hook() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         std::panic::set_hook(Box::new(|info| {
             let msg = format!("[BG3JIT PANIC] {info}");
             eprintln!("{msg}");
-            #[cfg(target_os = "android")]
-            unsafe {
-                let tag = b"BG3JIT\0".as_ptr() as *const c_char;
-                if let Ok(cmsg) = std::ffi::CString::new(msg.as_str()) {
-                    __android_log_write(6 /* ANDROID_LOG_ERROR */, tag, cmsg.as_ptr());
-                }
-            }
         }));
     });
 }

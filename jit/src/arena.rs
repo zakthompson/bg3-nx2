@@ -1,4 +1,4 @@
-//! W^X executable code arena (Android 10-15 SELinux & 16 KiB page safe) +
+//! W^X executable code arena (safe with 16 KiB pages) +
 //! lock-free compiled-function lookup table.
 
 use crate::cpu::SeNtFn64;
@@ -356,7 +356,7 @@ fn clear_icache(start: *const u8, len: usize) {
     #[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
     unsafe {
         // Explicit ARMv8 D-cache clean to PoU + I-cache invalidate to PoU.
-        // Works on all Android ARM64 kernels without needing libgcc __clear_cache.
+        // Works without needing libgcc __clear_cache.
         let mut ctr: u64;
         core::arch::asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags));
         let dline = 4usize << ((ctr >> 16) & 0xf);

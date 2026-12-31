@@ -1,4 +1,4 @@
-// The game's pthread and semaphore calls, for targets that use platform/os. Android's version is pthread_shim.c.
+// The game's pthread and semaphore calls, for targets that use platform/os.
 //
 // Locks live in the game's own memory (platform/os/sync.h). A guest pthread_t is a pointer to `Thread`.
 #include "bg3_cpu.h"

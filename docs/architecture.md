@@ -14,7 +14,6 @@ There is no translator on the console ([why](decisions/002-no-translator-on-the-
 | `runtime/` | Loads the game's Linux executables and stands in for the libraries they use |
 | `platform/os/` | Linux behaviour that is the same everywhere: descriptors, waiting, memory pages, controller events |
 | `platform/switch2/`, `platform/mac/` | What differs: memory, files, threads, display, sound, controllers |
-| `android/`, `docker/` | The original Android app and its build |
 | `tools/` | Scripts for building, testing, fetching the game's files and sending them to the console |
 
 The Mac version is a test harness. It runs the same translated code with the same runtime, so most faults are found

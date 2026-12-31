@@ -6,7 +6,7 @@
 //! `DT_INIT`/`DT_INIT_ARRAY` + exported `STT_FUNC` symbols + direct `CALL` leaf targets, compiles
 //! them ahead-of-time in parallel via BG3's register-pinned ARM64 Dynarec (`v15`) with Cranelift
 //! ARM64 fallback, and emits a `BG3JIT01` v15 `REC2` bundle linked into `libbg3port.so`
-//! (`.rodata.aot_bundle`). At Android startup, `cache.rs` loads the bundle into a single VA-sorted
+//! (`.rodata.aot_bundle`). `cache.rs` loads the bundle into a single VA-sorted
 //! contiguous RX slab with full Pass-2 direct `BL`/`B` + ELF PLT chaining, while any unharvested
 //! or dynamic target seamlessly falls back to on-device Lazy JIT.
 

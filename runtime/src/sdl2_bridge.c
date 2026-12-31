@@ -7,20 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BG3SDL", __VA_ARGS__)
-#else
 #include "../../platform/os/devices.h"
 #include "../../platform/os/events.h"
 #define LOGI(...) do { fprintf(stderr, "[sdl2] " __VA_ARGS__); fprintf(stderr, "\n"); } while (0)
-#endif
 
 /* ============================================================================
  * Clean-room SDL2 ABI Bridge (all 71 SDL_* symbols imported by BG3 Linux x86-64)
  *
  * Returns SDL_SYSWM_X11 from SDL_GetWindowWMInfo so BG3 creates a Vulkan
- * surface via vkCreateXlibSurfaceKHR -> vk_bridge.c -> vkCreateAndroidSurfaceKHR!
+ * surface via vkCreateXlibSurfaceKHR -> vk_bridge.c -> plat_vk_create_surface.
  * ============================================================================ */
 
 /* Exact SDL2 ABI structs (LP64 x86-64). */
@@ -120,7 +115,7 @@ void bg3_sdl_set_mouse_state(int x, int y, uint32_t mask) {
 
 static void refresh_surface_dims(void) {
     int sw = 0, sh = 0;
-    bg3_android_get_surface_size(&sw, &sh);
+    bg3_get_surface_size(&sw, &sh);
     if (sw > 0 && sh > 0) {
         bg3_sdl_set_window_size(sw, sh);
     }
@@ -157,7 +152,7 @@ static int32_t shim_SDL_GetError(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintp
 static int32_t shim_SDL_free(SeCpu *c) { free((void *)(uintptr_t)SYSV_ARG0(c)); return sysv_ret_void(c); }
 
 static int32_t shim_SDL_GetNumVideoDisplays(SeCpu *c) { return sysv_ret(c, 1); }
-static int32_t shim_SDL_GetDisplayName(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)"Odin3 Display"); }
+static int32_t shim_SDL_GetDisplayName(SeCpu *c) { return sysv_ret(c, (uint64_t)(uintptr_t)"Display"); }
 static int32_t shim_SDL_GetDisplayBounds(SeCpu *c) {
     refresh_surface_dims();
     Bg3SDLRect *r = (Bg3SDLRect *)(uintptr_t)SYSV_ARG1(c);
@@ -314,10 +309,8 @@ static int32_t shim_SDL_PollEvent(SeCpu *c) {
         }
         return sysv_ret(c, 1);
     }
-#ifndef __ANDROID__
     plat_poll();
     window_size_check();
-#endif
     return sysv_ret(c, (uint64_t)events_pop(out));
 }
 
@@ -401,9 +394,7 @@ static int32_t shim_SDL_UpperBlitScaled(SeCpu *c) { return sysv_ret(c, 0); }
 /* The game calls this once when a field for text gets the focus (a name, a save's name, a search), and Stop when it loses it. */
 static int32_t shim_SDL_StartTextInput(SeCpu *c) {
     g_text_input = 1;
-#ifndef __ANDROID__
     plat_ask_text();
-#endif
     return sysv_ret_void(c);
 }
 static int32_t shim_SDL_StopTextInput(SeCpu *c) { g_text_input = 0; return sysv_ret_void(c); }
@@ -416,7 +407,7 @@ static int32_t shim_SDL_SetClipboardText(SeCpu *c) {
     return sysv_ret(c, 0);
 }
 
-/* GameController / Joystick (Odin 3 built-in Xbox-style gamepad = index 0) */
+/* GameController / Joystick (one Xbox-style gamepad = index 0) */
 static int32_t shim_SDL_NumJoysticks(SeCpu *c) { return sysv_ret(c, (uint64_t)g_controller_connected); }
 static int32_t shim_SDL_IsGameController(SeCpu *c) {
     int idx = (int)SYSV_ARG0(c);
@@ -439,7 +430,7 @@ static int32_t shim_SDL_JoystickGetPlayerIndex(SeCpu *c) { return sysv_ret(c, 0)
 static int32_t shim_SDL_JoystickInstanceID(SeCpu *c) { return sysv_ret(c, 1); }
 static int32_t shim_SDL_GameControllerGetType(SeCpu *c) { return sysv_ret(c, 2); /* SDL_CONTROLLER_TYPE_XBOXONE */ }
 static int32_t shim_SDL_GameControllerGetSerial(SeCpu *c) {
-    return sysv_ret(c, (uint64_t)(uintptr_t)"ODIN3-GAMEPAD-0001");
+    return sysv_ret(c, (uint64_t)(uintptr_t)"BG3-GAMEPAD-0001");
 }
 static int32_t shim_SDL_GameControllerHasLED(SeCpu *c) { return sysv_ret(c, 0); }
 static int32_t shim_SDL_GameControllerSetLED(SeCpu *c) { return sysv_ret(c, (uint64_t)-1); }

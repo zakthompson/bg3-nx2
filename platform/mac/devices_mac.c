@@ -72,11 +72,11 @@ static uint32_t g_gaps;
 static float g_loudest;
 
 static uint64_t played(void) { return (os_monotonic_ns() - g_start) / 1000 * (uint64_t)g_rate / 1000000; }
-void bg3_android_audio_init(int rate, int channels) {
+void bg3_audio_init(int rate, int channels) {
     fprintf(stderr, "[audio] %d Hz, %d channels\n", rate, channels);
     g_rate = rate, g_start = os_monotonic_ns(), g_written = 0;
 }
-uint32_t bg3_android_audio_writable_frames(void) {
+uint32_t bg3_audio_writable_frames(void) {
     uint64_t p = played();
     if (p > g_written) {
         g_gaps++;
@@ -84,7 +84,7 @@ uint32_t bg3_android_audio_writable_frames(void) {
     }
     return (uint32_t)(AHEAD - (g_written - p > AHEAD ? AHEAD : g_written - p));
 }
-void bg3_android_audio_write(const float *samples, int frames) {
+void bg3_audio_write(const float *samples, int frames) {
     static uint64_t next_report;
     for (int i = 0; i < frames * 2; i++) {
         float v = samples[i] < 0 ? -samples[i] : samples[i];
@@ -96,5 +96,5 @@ void bg3_android_audio_write(const float *samples, int frames) {
         next_report = g_written + 10 * (uint64_t)g_rate, g_loudest = 0;
     }
 }
-uint32_t bg3_android_audio_underruns(void) { return g_gaps; }
-void bg3_android_audio_shutdown(void) {}
+uint32_t bg3_audio_underruns(void) { return g_gaps; }
+void bg3_audio_shutdown(void) {}

@@ -54,9 +54,6 @@ the console makes it by itself when it doesn't fit; without the launcher, send b
 
 On the console, start homebrew by holding R while opening a game. Opened any other way, it doesn't get enough memory.
 
-The Android build is described in [the Android project's documentation](android/README.md). It hasn't been tested in
-this fork.
-
 ## Getting anywhere in the game for a test
 
 `BG3_STORY=<file>` lets a test tell the game's story engine what to do, as the game's own scripts do (`runtime/src/story.c`). The lines of
