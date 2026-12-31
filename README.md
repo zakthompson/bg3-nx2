@@ -121,9 +121,10 @@ to your card.
 ```powershell
 # Windows
 $card = "E:\bg3-nx2\game"
+$ErrorActionPreference = "Stop"
 robocopy game $card /S /MAX:4294967295 /XD .DepotDownloader
 foreach ($f in "Gustav.pak", "Models.pak", "SharedSounds.pak", "Localization/Voice.pak") {
-  $to = (mkdir "$card/Data/$f" -Force).FullName
+  $to = (New-Item -ItemType Directory -Force "$card/Data/$f").FullName
   $in = [IO.File]::OpenRead((Resolve-Path "game/Data/$f").Path)
   $piece = New-Object byte[] 16711680
   for ($n = 0; $in.Position -lt $in.Length; $n++) {
