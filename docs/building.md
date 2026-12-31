@@ -60,6 +60,9 @@ On the console, start homebrew by holding R while opening a game. Opened any oth
 the file are carried out and the file is deleted; what they gave is in the log under `[story]`. It looks when something happens in the story, so
 walk a step if nothing comes. Off by default; meant for copies of saves, as it changes the campaign.
 
+For pictures and films: with `BG3_HIDE_UI=1` a press of the right stick hides the interface and three more show it again, and a line `press`
+in the file for `BG3_STORY` waits until the left stick is pressed, so that a scene starts on cue. Without these settings both sticks are the game's.
+
     find Teleport                                        names of functions with this text, and the kinds of their arguments
     ? GetPosition($host,,,)                              a question; empty places are its answers
     SetImmortal($host, 1)                                a call

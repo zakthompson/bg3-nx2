@@ -72,6 +72,7 @@
 #include "vk_slow.h"
 #include "vk_room.h"
 #include "vk_slim.h"
+#include "hide_ui.h"
 #include "vk_wait.h"
 #define SURFACE_EXT plat_vk_surface_ext
 #define clock_nanosleep(c, flags, t, rem) lx_clock_nanosleep(1, 1, t, rem) // Linux's monotonic clock, absolute
@@ -586,6 +587,8 @@ typedef struct ProfCBInfo {
     uint8_t seen; /* the G-buffer pass of the world: visible.c counts there */
     uint8_t motion; /* the pass that notes how far things moved since the last frame */
     uint8_t skip_gpipe;
+    uint8_t ui; /* the pipeline draws the interface: hide_ui.c */
+    uint8_t ui_drawn; /* something was drawn in this pass; only kept while the interface can be hidden */
     DepthState depth; /* depth_pass.c */
     uint8_t is_vt_cpipe;
     uint8_t is_cvrs3_cpipe;
@@ -2982,6 +2985,7 @@ static int is_see_through(uint32_t attachments, uint32_t first, uint32_t depth) 
 }
 static void vk_pipeline_made(VkPipeline p, const VkGraphicsPipelineCreateInfo *in) {
     bg3_vk_index_pipeline(p, in);
+    bg3_hide_ui_pipeline(p, in);
     ProfRPInfo r;
     if (!prof_lookup_rp((uint64_t)(uintptr_t)in->renderPass, &r) || r.depth_idx >= r.att_cnt) return;
     if (is_see_through(r.att_cnt, r.fmts[0], r.fmts[r.depth_idx])) bg3_effects_pipeline(p, in);
@@ -3325,6 +3329,7 @@ static void vk_fast_CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoint bp, 
     } else if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS && (vk_no_zpre_enabled() || bg3_vk_index_on())) {
         ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
         if (cbi) cbi->index.pipeline = bg3_vk_index_about(pipe), cbi->game_pipe = pipe;
+        if (__builtin_expect(cbi && bg3_hide_ui_wanted(), 0)) cbi->ui = bg3_hide_ui_draws(pipe);
         if (cbi && cbi->effects.in) {
             cbi->effects.pipe = bg3_effects_about(pipe);
             vk_effects_shading(cb, cbi);
@@ -3595,6 +3600,7 @@ static void vk_fast_CmdBeginRenderPass(VkCommandBuffer cb, const VkRenderPassBeg
             }
         }
     }
+    if (cbi) cbi->ui_drawn = 0;
     ((PFN_vkCmdBeginRenderPass)g_vkd_vkCmdBeginRenderPass)(cb, bi_use, sc);
     if (g_vrs_cmd && sc == VK_SUBPASS_CONTENTS_INLINE) {
         VkFragmentShadingRateCombinerOpKHR ops[2] = {
@@ -3676,6 +3682,7 @@ static void vk_fast_CmdBeginRenderPass2_impl(PFN_vkCmdBeginRenderPass2 fn, VkCom
             }
         }
     }
+    if (cbi) cbi->ui_drawn = 0;
     fn(cb, bi_use, sbi);
     if (g_vrs_cmd && sbi && sbi->contents == VK_SUBPASS_CONTENTS_INLINE) {
         VkFragmentShadingRateCombinerOpKHR ops[2] = {
@@ -3907,9 +3914,15 @@ static int32_t vk_prof_CmdDispatchIndirect_tramp(SeCpu *c) {
     return sysv_ret_void(c);
 }
 
+static int vk_ui_hidden(ProfCBInfo *cbi, int indexed) {
+    const int first = !cbi->ui_drawn, how = bg3_hide_ui_now();
+    cbi->ui_drawn = 1;
+    return cbi->ui && how && !(how == 2 && first) && !(how == 3 && !indexed);
+}
 static void vk_fast_CmdDraw(VkCommandBuffer cb, uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) {
     ProfCBInfo *cbi = prof_find_cb_fast((uint64_t)(uintptr_t)cb, 0);
     if (__builtin_expect(cbi && (cbi->skip_draws || (cbi->in_zpre_rp && cbi->skip_gpipe)), 0)) return;
+    if (__builtin_expect(cbi && bg3_hide_ui_wanted(), 0) && vk_ui_hidden(cbi, 0)) return;
     if (__builtin_expect(__atomic_load_n(&g_prof_state, __ATOMIC_RELAXED) == 1, 0)) {
         __atomic_fetch_add(&g_pf_draw, 1, __ATOMIC_RELAXED);
         if (cbi) cbi->cur_draws++;
@@ -4030,6 +4043,7 @@ static void vk_fast_CmdDrawIndexed(VkCommandBuffer cb, uint32_t ic, uint32_t ins
     int own_depth = 0;
     if (__builtin_expect(cbi != NULL, 1)) {
         if (__builtin_expect(cbi->skip_draws, 0)) return;
+        if (__builtin_expect(bg3_hide_ui_wanted(), 0) && vk_ui_hidden(cbi, 1)) return;
         if (__builtin_expect(cbi->motion, 0) && bg3_vk_index_sways(&cbi->index)) return;
         int without = cbi->skip_gpipe;
         if (__builtin_expect(cbi->depth.both && vk_no_zpre_enabled() == 3, 0) && insc) {

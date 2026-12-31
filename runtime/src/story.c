@@ -6,6 +6,7 @@
 //     ? GetPosition($host,,,)      a question; empty places are answers. It is asked for a call that isn't known as one, too
 //     PROC_Something("a", 2)       a procedure of the story
 //     wait <seconds>               what comes after it is done that much later
+//     press                        what comes after it is done when the left stick is pressed (for films: a scene on cue)
 //     find <text>                  logs the names that contain the text, with the kinds of their arguments (1 whole number, 2 long, 3 fraction, others text)
 //   $host is the player's character. The file is only taken while the world runs, so it may lie there before the game starts (on the
 //   console no file can be brought while the game runs).
@@ -156,6 +157,8 @@ static void line(SeCpu *c, char *s) {
     }
     fprintf(stderr, "[story] %s: %s%s\n", was, r ? "done" : "REFUSED", out);
 }
+static int g_waits; // for a press of the left stick
+int bg3_story_pressed(void) { return __atomic_exchange_n(&g_waits, 0, __ATOMIC_ACQ_REL); }
 static void look(SeCpu *c) {
     enum { RUNNING = 18 };
     static uint64_t last, later;
@@ -165,7 +168,7 @@ static void look(SeCpu *c) {
     const uint64_t now = os_monotonic_ns();
     if (inside || now - last < 500000000ull) return;
     last = now;
-    if (bg3_load_state() != RUNNING || (rest && now < later)) return;
+    if (bg3_load_state() != RUNNING || (rest && (now < later || __atomic_load_n(&g_waits, __ATOMIC_ACQUIRE)))) return;
     char *p = rest;
     rest = NULL;
     if (!p) {
@@ -180,6 +183,7 @@ static void look(SeCpu *c) {
     for (char *next; p; p = next) {
         next = strchr(p, '\n');
         if (next) *next++ = 0;
+        if (!strcmp(p, "press") && next) { rest = next, __atomic_store_n(&g_waits, 1, __ATOMIC_RELEASE); fprintf(stderr, "[story] waits for a press\n"); break; }
         if (!strncmp(p, "wait ", 5)) { rest = next, later = now + strtoull(p + 5, NULL, 10) * 1000000000ull; break; }
         line(c, p);
     }
