@@ -1,7 +1,34 @@
 // The download of the game against made-up servers that fail, send rubbish and are cut off; stopped and gone on with, until all files are right.
 #include "../launcher/steam_wire.c"
 #include "../launcher/steam_cloud.c"
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+// A card of FAT32: files of g_limit bytes and more only if they were made as large ones
+static uint64_t g_limit = UINT64_MAX;
+static ino_t g_big[200];
+static int g_bigs;
+static _Bool too_long(int fd, uint64_t end) {
+    struct stat st;
+    if (end < g_limit || fstat(fd, &st)) return 0;
+    for (int i = 0; i < g_bigs; i++) if (g_big[i] == st.st_ino) return 0;
+    return 1;
+}
+static int card_truncate(int fd, off_t n) { return too_long(fd, (uint64_t)n) ? -1 : ftruncate(fd, n); }
+static ssize_t card_write(int fd, const void *p, size_t n) { return too_long(fd, (uint64_t)lseek(fd, 0, SEEK_CUR) + n) ? -1 : write(fd, p, n); }
+#define ftruncate card_truncate
+#define write card_write
 #include "../launcher/game_load.c"
+#undef ftruncate
+#undef write
+static bool make(const char *path) {
+    struct stat st;
+    const int f = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    return f >= 0 && !fstat(f, &st) && g_bigs < 200 && (g_big[g_bigs++] = st.st_ino, true) && !close(f);
+}
+static bool mark(const char *path) { (void)path; return false; }
+#define BIG_FILE_TEST
+#include "../launcher/big_file.c"
 #include <time.h>
 static void check(bool ok, int line, const char *what) { if (!ok) printf("game_load_test: line %d: %s\n", line, what), exit(1); }
 #define CHECK(x) check(x, __LINE__, #x)
@@ -76,7 +103,7 @@ static bool right(void) { // every wanted file, byte for byte, and nothing left 
     return stat(state, &st) != 0;
 }
 static bool load(LoadProgress *p, const char **why) {
-    const LoadPlace at = {game, state, want, wanted, 5};
+    const LoadPlace at = {game, state, want, wanted, 5, false};
     g_stop = false, g_ask = 0;
     return game_load_run(&at, depot, 2, hosts, 2, &g_stop, p, why);
 }
@@ -119,6 +146,20 @@ int main(void) {
     int twice = 0;
     for (int i = 0; i < piece_count; i++) twice += g_seen[i] > 1;
     CHECK(twice <= 6 * turns); // those on their way when it was stopped
+    // FAT32: only the files that are too large are made as large ones, once each, also when it is stopped and goes on
+    clean(), g_large = g_limit = 1000000, g_bigs = 0; // Gustav.pak has 1249999 bytes, the next 445001
+    CHECK(load(&p, &why) && !why && right() && g_bigs == 1);
+    clean(), g_bigs = 0;
+    for (bool done = false; !done;) g_stop_after = 40, done = load(&p, &why), CHECK(!why);
+    g_stop_after = 0;
+    CHECK(right() && g_bigs == 1);
+    // incomplete parts from a computer make room for the download
+    snprintf(path, sizeof path, "%s/Data/Gustav.pak", game), CHECK(!unlink(path) && !mkdir(path, 0755));
+    strcat(path, "/00"), CHECK(!close(open(path, O_WRONLY | O_CREAT, 0644)));
+    CHECK(load(&p, &why) && right() && g_ask == 250);
+    g_limit = UINT64_MAX, clean(), g_bigs = 0;
+    CHECK(load(&p, &why) && right() && !g_bigs); // a card that takes them
+    g_large = (uint64_t)1 << 32;
     // a part deleted meanwhile, a state of other files, a broken state
     clean(), g_stop_after = 200, CHECK(!load(&p, &why)), g_stop_after = 0;
     snprintf(path, sizeof path, "%s/Data/Gustav.pak.part", game), CHECK(!unlink(path));

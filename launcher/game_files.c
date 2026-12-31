@@ -1,5 +1,6 @@
 // See game_files.h. Names and sizes of Steam's Linux files (depot 2378501, manifest 2237837045496325922; the program: depot 2330359, manifest 7214081855074270273), game version 4.1.1.7854485.
 #include "game_files.h"
+#include "big_file.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -73,7 +74,9 @@ int game_look(const char *game, GameLook *l) {
         const GameFile *f = &bg3_game_files[i];
         char path[600];
         struct stat st;
-        const int there = snprintf(path, sizeof path, "%s/%s", game, f->path) < (int)sizeof path && !stat(path, &st) && S_ISREG(st.st_mode);
+        int there = snprintf(path, sizeof path, "%s/%s", game, f->path) < (int)sizeof path && !stat(path, &st);
+        if (there && S_ISDIR(st.st_mode) && f->size >> 32 && big_file_join(path, f->size)) there = !stat(path, &st);
+        there = there && S_ISREG(st.st_mode);
         if (there && (uint64_t)st.st_size == f->size) { l->there++; continue; }
         if (there) l->wrong++;
         else l->missing++;

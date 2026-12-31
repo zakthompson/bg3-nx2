@@ -24,6 +24,9 @@ void page_try(); // page_try.cpp
 #else
 #define GAME_DIR "sdmc:/bg3-nx2"
 #endif
+#ifdef BG3_SPLIT_TRY
+void split_try();
+#endif
 #ifdef BG3_LOAD_TRY
 void load_try(const char *key, int sessions);
 #endif
@@ -70,6 +73,9 @@ int main() {
     hidsysInitialize();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     network();
+#ifdef BG3_SPLIT_TRY
+    split_try();
+#endif
 #ifdef BG3_PAGE_TRY
     page_try();
 #endif

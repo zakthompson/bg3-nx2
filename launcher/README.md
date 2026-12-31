@@ -93,7 +93,7 @@ It signs in with the key of the Steam cloud, asks for the key and the list of fi
 of the 59 files, about 1 MB each, over 10 connections. A piece is decrypted, unpacked and compared with its SHA-1 before it is
 written. A file is called `.part` until all of it is there. `download.bin` remembers which pieces are; it is written only
 after the pieces themselves are safely on the card. So a break, a stop or a power cut costs a few pieces at most. After a lost
-connection it tries again by itself every 15 s; a full card, a FAT32 card or an account without the game end it with a reason.
+connection it tries again by itself every 15 s; a full card or an account without the game end it with a reason.
 
 What was found on the way:
 
@@ -103,5 +103,6 @@ What was found on the way:
   Through the page with 10 connections: 8.7 GB of files in 6 minutes, about 1 h 45 min for all by its own estimate. **All 59 files (155.2 GB) took just under two hours in one go (2026-12-30) and are the same as the installed ones.** The screen stays on; stopping takes less than 5 s.
   `Models.pak`, 8.9 GB, was loaded to its end and is the same byte for byte as the installed one.
 - The console's library refuses `pthread_detach` (error 88), and `std::thread::detach` then throws, which ends the program. Threads are joined or kept instead.
+- **FAT32 has no files of 4 GB.** If the card refuses one, the four larger files are made in parts, the way the console itself knows (`big_file.c`); files split on a computer are joined when the launcher looks at them. `BG3_SPLIT_TRY=ON` and `BG3_LOAD_TRY=ON BG3_LOAD_SPLIT=ON` try both on a console with the game, on any card.
 - A file must grow with its pieces. With its full size from the start, the Mac's disk (HFS+) took 21 s to close it.
 - Tests: `tests/steam_depot_test.c` and `tests/game_load_test.c` (made-up servers that fail, send rubbish and are cut off). To try it on a console that has the game: `BG3_PAGE_TRY=ON` or `BG3_LOAD_TRY=ON` with `tools/build_launcher_switch2.sh`; both use `bg3-nx2/load-try`. The page's build compares everything with the installed game when it is started once more after the download (`page_try.cpp`).

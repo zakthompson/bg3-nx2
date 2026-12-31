@@ -89,7 +89,7 @@ void Game::load() {
 void Game::stop() { steam_stop(&stopping); }
 // The worker's. A lost connection isn't the end: after a while it goes on, also when the console has slept
 bool Game::load_all() {
-    const LoadPlace place = {at.game.c_str(), at.state.c_str(), bg3_game_files, bg3_game_file_count, 10}; // the console has 12 sessions for the network (main_switch2.cpp); 12 connections were as fast as 24 (22 MB/s over Wi-Fi), and those broke off
+    const LoadPlace place = {at.game.c_str(), at.state.c_str(), bg3_game_files, bg3_game_file_count, 10, false}; // the console has 12 sessions for the network (main_switch2.cpp); 12 connections were as fast as 24 (22 MB/s over Wi-Fi), and those broke off
     while (!steam_stopped(&stopping)) {
         SteamKey k;
         char error[200] = "";
@@ -161,6 +161,6 @@ std::string Game::help() const {
     char size[32];
     snprintf(size, sizeof size, "%.1f GB", (double)seen.bytes / 1e9);
     std::string s = std::to_string(n) + " of the game's " + std::to_string(bg3_game_file_count) + " files " + (n == 1 ? "is" : "are") + " missing or cut short (" + size + ")" + (n == 1 ? ": " : ", the first is ") + seen.first + ".";
-    if (seen.too_large == n) s += "\n\nOnly files over 4 GB are affected. A card formatted as FAT32 can't hold them; it has to be exFAT.";
+    if (seen.too_large == n) s += "\n\nOnly files over 4 GB are affected. On a card formatted as FAT32 they have to be split when they come from a computer; the README says how. The launcher's own download does that by itself.";
     return s;
 }

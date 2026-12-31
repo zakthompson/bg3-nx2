@@ -73,7 +73,7 @@ First step when it is its turn: a small program on the Mac that signs in and onl
 1. **All on the Switch 2:** copy our program, sign in to Steam, the launcher downloads the game and translates it.
 2. **Files from a computer:** download the Linux files there, copy them over; the launcher finds them and only translates. The README has detailed steps for both.
 
-**The first release needs a card with exFAT.** The launcher says so when only files over 4 GB are missing. FAT32 (files split at 4 GB) is for a later release.
+**FAT32** came with 0.1.1: the four files over 4 GB lie on the card in parts, which the console's file service shows as one file (`launcher/big_file.h`). 0.1.0 needed exFAT.
 
 
 - **What stands in the way is one file:** `bg3.nxi`, the game's code translated for the console (236 MB). It comes from the game's program, so it can't be handed out with ours. Today a computer makes it.

@@ -78,7 +78,7 @@ body:
     attributes:
       label: Version of bg3-nx2
       description: At the top of the launcher
-      placeholder: 0.1.0
+      placeholder: 0.1.1
     validations:
       required: true
   - type: dropdown

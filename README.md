@@ -37,7 +37,7 @@ translator and most of the runtime are that project's work.
 
 - A Switch 2 that runs homebrew through [kaiHEN](https://github.com/ouncebrew/kaihen)
 - Baldur's Gate 3 on Steam
-- An SD card **formatted as exFAT**, with about 165 GB free. FAT32 can't hold four of the game's files, which are over 4 GB
+- An SD card with about 165 GB free, formatted as exFAT or FAT32
 
 ## Installing
 
@@ -114,6 +114,37 @@ bg3-nx2/game/bin/libOsiris.so
 bg3-nx2/game/bin/libBink2x64.so
 ```
 
+**If your card is formatted as FAT32**, it takes no files over 4 GB, and four of the game's are larger. Let these commands copy everything
+instead, in the same window as before. They split the four files on the way, and the launcher joins the parts on the card. Change the first line
+to your card.
+
+```powershell
+# Windows
+$card = "E:\bg3-nx2\game"
+robocopy game $card /S /MAX:4294967295 /XD .DepotDownloader
+foreach ($f in "Gustav.pak", "Models.pak", "SharedSounds.pak", "Localization/Voice.pak") {
+  $to = (mkdir "$card/Data/$f" -Force).FullName
+  $in = [IO.File]::OpenRead((Resolve-Path "game/Data/$f").Path)
+  $piece = New-Object byte[] 16711680
+  for ($n = 0; $in.Position -lt $in.Length; $n++) {
+    $out = [IO.File]::Create("$to/0$n")
+    for ($i = 0; $i -lt 257 -and ($got = $in.Read($piece, 0, $piece.Length)); $i++) { $out.Write($piece, 0, $got) }
+    $out.Close()
+  }
+  $in.Close()
+}
+```
+
+```sh
+# Mac or Linux
+card="/Volumes/SWITCH/bg3-nx2/game"
+mkdir -p "$card"
+rsync -r --size-only --max-size=4294967295 game/bin game/Data "$card"
+for f in Gustav.pak Models.pak SharedSounds.pak Localization/Voice.pak; do
+  mkdir -p "$card/Data/$f" && split -b 4294901760 -d -a 2 "game/Data/$f" "$card/Data/$f/"
+done
+```
+
 **3. Start the launcher** from the homebrew menu and choose Play. It checks the files and says what is missing. The first
 time it prepares the game, which takes about a minute and a half: it translates the game's program for the console, and writes
 smaller copies of its largest textures (3.5 GB), so that they load faster. Then the game starts, and once it generates its
@@ -148,7 +179,7 @@ folder, `bg3-nx2`, and stay. If something has to be prepared again, the launcher
 
 - Some busy places drop below 30 fps, above all in the city of Act 3, for example the square in front of Sorcerous Sundries.
 - Loading another save while playing takes long in Act 3, well over a minute.
-- English only, exFAT only, one player only, and no mods from the game's Mod Manager.
+- English only, one player only, and no mods from the game's Mod Manager.
 - FSR 3.1 and Arm ASR in the launcher are experimental.
 - Much of the story hasn't been tried on a Switch 2 yet.
 

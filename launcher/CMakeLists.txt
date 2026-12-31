@@ -28,16 +28,20 @@ if(NOT TARGET SDL3::SDL3)
   add_library(SDL3::SDL3 ALIAS SDL3-static)
 endif()
 add_subdirectory("${BG3_DEPS}/borealis/library" borealis EXCLUDE_FROM_ALL)
-set(page page.cpp game_view.cpp game_files.c game_load.c steam_depot.c unpack.c lzma/LzmaDec.c zstd/zstddeclib.c translate_host.c ../platform/os/small_textures.c ../runtime/src/translate.c steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
+set(page page.cpp game_view.cpp game_files.c big_file.c game_load.c steam_depot.c unpack.c lzma/LzmaDec.c zstd/zstddeclib.c translate_host.c ../platform/os/small_textures.c ../runtime/src/translate.c steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
 if(NINTENDO_SWITCH2)
   add_executable(launcher-nx2 main_switch2.cpp ../platform/switch2/spread.c ${page})
   if(BG3_PAGE_TRY) # see main_switch2.cpp
     target_sources(launcher-nx2 PRIVATE page_try.cpp)
     target_compile_definitions(launcher-nx2 PRIVATE BG3_PAGE_TRY)
   endif()
+  if(BG3_SPLIT_TRY) # see split_try.cpp
+    target_sources(launcher-nx2 PRIVATE split_try.cpp)
+    target_compile_definitions(launcher-nx2 PRIVATE BG3_SPLIT_TRY)
+  endif()
   if(BG3_LOAD_TRY) # see load_try.cpp
     target_sources(launcher-nx2 PRIVATE load_try.cpp)
-    target_compile_definitions(launcher-nx2 PRIVATE BG3_LOAD_TRY)
+    target_compile_definitions(launcher-nx2 PRIVATE BG3_LOAD_TRY BG3_LOAD_SPLIT=$<BOOL:${BG3_LOAD_SPLIT}>)
   endif()
   target_link_libraries(launcher-nx2 PRIVATE borealis SDL3::SDL3 "${BG3_RT}" curl z nx) # this curl uses the system's TLS and its certificates
   target_include_directories(launcher-nx2 PRIVATE "${DEVKITPRO}/portlibs/switch/include")

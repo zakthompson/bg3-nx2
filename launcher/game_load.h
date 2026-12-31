@@ -10,6 +10,7 @@ typedef struct {
     const GameFile *wanted; // of all that the depots have
     int count;
     int threads;            // connections at the same time
+    bool split;             // large files in parts, even if the card could do without (big_file.h); for tests
 } LoadPlace;
 // For who waits, from any thread, with __atomic. Bytes as they are on the card; `came` as they came over the line, in this run
 typedef struct { uint64_t all, done, came; } LoadProgress;

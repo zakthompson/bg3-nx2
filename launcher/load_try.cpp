@@ -14,6 +14,9 @@ extern "C" {
 #include "steam_net.h"
 }
 #define DIR "sdmc:/bg3-nx2/load-try"
+#ifndef BG3_LOAD_SPLIT
+#define BG3_LOAD_SPLIT 0 // 1: in parts, as on a card of FAT32 (big_file.h)
+#endif
 static void say(const char *text) {
     if (FILE *f = fopen("sdmc:/bg3-nx2/launcher.txt", "a")) fprintf(f, "[try] %s\n", text), fclose(f);
 }
@@ -58,7 +61,7 @@ void load_try(const char *key, int sessions) {
         bool stop = false;
         std::atomic<bool> ended{false};
         LoadProgress p{};
-        const LoadPlace at = {DIR "/game", DIR "/download.bin", want, n, threads};
+        const LoadPlace at = {DIR "/game", DIR "/download.bin", want, n, threads, BG3_LOAD_SPLIT};
         using Clock = std::chrono::steady_clock;
         const auto t0 = Clock::now();
         const auto since = [&] { return std::chrono::duration<double>(Clock::now() - t0).count(); };
