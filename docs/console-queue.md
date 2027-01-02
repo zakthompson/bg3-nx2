@@ -2,15 +2,18 @@
 
 Tests waiting for a person at the console, to run in one sitting. Start each from hbmenu in title takeover (hold R).
 
-## Q-4: the texts in other languages (0.2.0)
-Everything below works on the Mac. On the console, in handheld mode and docked alike:
+## Q-4: the texts in other languages (0.2.0): done on 2027-01-01, docked
+1. "Text language" in the launcher: every name can be read, also those of Chinese, Japanese and Korean.
+2. Japanese, signed in to Steam: downloaded (21 MB) and ready within 12 s.
+3. Saves: **failed at first.** The quicksave said it was done but wasn't in the list, the normal save ended with error 516. The console's file service refuses some
+   names with letters outside ASCII (0x202) and leaves others out when their folder is listed; a whole path may have 257 characters. Since then such names lie on
+   the card in plain letters (`platform/os/card_names.h`). Afterwards quicksave, normal save and a save named in Latin, accented and Russian letters were written, and
+   listed with their pictures; the normal one was loaded, too. The real Steam cloud: a save with a Japanese name sent, the same byte for byte, and fetched again.
+4. English and back to Japanese: at once.
+5. Memory in Act 3 (logs 667, 668 in English, 674 in Japanese): 1398 MiB free against 1447 and 1505, one moment each; 30 fps standing.
+6. The keyboard had only Latin letters without accents. Now it has all of the console's languages; tried with accented and Russian letters.
 
-1. In the launcher, open "Text language": can every name be read, also those of Chinese, Japanese and Korean? (On the Mac one Chinese character is missing in its font.)
-2. Choose Japanese, signed in to Steam: it is downloaded in a few seconds ("Downloading: … MB" beside Play), and the page shows Japanese afterwards.
-3. Play: menu, a loaded save, a conversation. Then a quicksave and a normal save. The game puts the character's and the place's name in its language into the names of the folder and the file (`アスタリオン-…__地獄のノーチロイド - 0時間06分.lsv`). Written, listed and loaded on the Mac, and the sync has tests with such names; still to be seen are the console's file system and the real Steam cloud.
-4. Choose English again: at once, without a download. Then Japanese once more: also at once.
-5. Memory in Act 3 with a Chinese or Japanese font: `[memory]` in the log against a run in English.
-6. The keyboard of the console when naming a save in another language.
+Not tried: a conversation in another language on the console, handheld mode, and the other 13 languages in the running game (all were seen on the Mac).
 
 ## Q-3: the game's first run
 Start **Baldur's Gate 3 (NX2)** (`sdmc:/switch/bg3-nx2/bg3-nx2.nro`; since 2026-12-30, 21:30 that is the launcher, and the game is `bg3-game.nro` beside it). If it can't start, it

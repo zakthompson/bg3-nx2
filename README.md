@@ -233,7 +233,8 @@ If you can make a crash happen again, add the line `BG3_LOG_SOON=1` to `bg3-nx2/
 card at once and shows what came last. Take the line out afterwards.
 
 A save from shortly before often helps most. They are in `bg3-nx2/user/Larian Studios/Baldur's Gate 3/PlayerProfiles/Public/Savegames/Story`,
-a folder for each.
+a folder for each. Letters outside plain English are written differently there, for example `Zo%bv%` for "Zoë": the console's file system can't
+handle them. So a save with such a name can't simply be copied between the card and a PC; the Steam cloud does it rightly.
 
 A log names your saves, and so your characters, but nothing of your Steam account. **Never share `bg3-nx2/steam.txt`:** whoever has it
 can use your Steam account.
