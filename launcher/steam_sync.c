@@ -214,14 +214,14 @@ bool sync_comes_and_goes(const char *name) {
 bool sync_gone_add(const char *gone, const char *path) {
     static const char at[] = "/PlayerProfiles/Public/";
     const char *p = strstr(path, at);
-    char line[500];
+    char line[700];
     if (!p || snprintf(line, sizeof line, THERE "%s", p + sizeof at - 1) >= (int)sizeof line || !is_save(line)) return false;
     if (sync_gone(gone, line)) return true;
     FILE *f = fopen(gone, "a");
     return f && (fprintf(f, "%s\n", line) > 0) + !fclose(f) == 2;
 }
 bool sync_gone(const char *gone, const char *name) {
-    char line[500];
+    char line[700];
     bool found = false;
     FILE *f = gone ? fopen(gone, "r") : NULL;
     while (f && !found && fgets(line, sizeof line, f)) {
@@ -236,8 +236,9 @@ bool sync_is_here(const char *root, const char *name) {
     struct stat st;
     return !is_save(name) || snprintf(path, sizeof path, "%s/%s", root, name + sizeof THERE - 1) >= PATH || !stat(path, &st) || errno != ENOENT; // in doubt: yes
 }
+static bool plain(const char *s) { for (; *s; s++) if ((unsigned char)*s >= 0x80) return false; return true; }
 bool sync_read(const char *path, SyncList *out) {
-    char t[PATH], line[600];
+    char t[PATH], line[800];
     *out = (SyncList){0};
     FILE *f = fopen(path, "r");
     if (!f && snprintf(t, sizeof t, "%s.new", path) < PATH) f = fopen(t, "r"); // cut off between deleting and renaming
@@ -248,7 +249,13 @@ bool sync_read(const char *path, SyncList *out) {
         uint8_t sha[20];
         int at = 0;
         line[strcspn(line, "\n")] = 0;
-        if (!strcmp(line, "end")) { end = true; break; }
+        if (!strcmp(line, "end names")) { end = true; break; }
+        if (!strcmp(line, "end")) { // from before 0.2.0, which didn't find saves on the card whose names have letters outside ASCII: not deleted by the player
+            size_t n = 0;
+            for (size_t i = 0; i < out->n; i++) if (plain(out->f[i].name)) out->f[n++] = out->f[i];
+            out->n = n, end = true;
+            break;
+        }
         for (int i = 0; ok && i < 20; i++) { unsigned v; ok = sscanf(line + 2 * i, "%2x", &v) == 1, sha[i] = (uint8_t)v; }
         ok = ok && sscanf(line + 40, " %llu %llu %n", &size, &time, &at) == 2 && at && is_save(line + 40 + at) && sync_add(out, line + 40 + at, sha, size, time);
     }
@@ -265,7 +272,7 @@ bool sync_write(const char *path, const SyncList *l) {
         for (int k = 0; k < 20; k++) fprintf(f, "%02x", l->f[i].sha[k]);
         fprintf(f, " %llu %llu %s\n", (unsigned long long)l->f[i].size, (unsigned long long)l->f[i].time, l->f[i].name);
     }
-    bool ok = fputs("end\n", f) >= 0 && !ferror(f);
+    bool ok = fputs("end names\n", f) >= 0 && !ferror(f);
     ok = !fclose(f) && ok;
     if (ok && unlink(path) && errno != ENOENT) ok = false; // the card's file system doesn't rename over a file
     return ok && !rename(t, path);

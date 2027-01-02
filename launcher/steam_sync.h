@@ -4,7 +4,7 @@
 // a quick save or autosave that the game itself has deleted here (it keeps only so many), if the cloud still has the version both sides had.
 #pragma once
 #include "steam_cloud.h"
-typedef struct { char name[400]; uint8_t sha[20]; uint64_t size, time; } SyncFile; // name: as Steam has it; time: of the file on the card
+typedef struct { char name[600]; uint8_t sha[20]; uint64_t size, time; } SyncFile; // name: as Steam has it; time: of the file on the card
 typedef struct { SyncFile *f; size_t n, room; } SyncList;
 typedef enum {
     SYNC_SAME,  // both sides have the same

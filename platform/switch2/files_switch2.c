@@ -1,6 +1,7 @@
 // Files on the SD card. They go straight to the file service, which takes a position with each read: the game reads its
 // archives from many threads at once, and the C library's files would make them wait for each other.
 #include "../os/archive_cache.h"
+#include "../os/card_names.h"
 #include "../os/pieces.h"
 #include "../os/linux_api.h"
 #include "../os/os.h"
@@ -23,6 +24,12 @@ static Archive g_archive[128];
 static int g_archives;
 static Mutex g_archive_lock;
 
+// Where the file service finds it
+static int on_card(const char *path, FsFileSystem **fs, char native[FS_MAX_PATH]) {
+    char plain[1024];
+    path = card_path(path, plain, sizeof plain);
+    return path ? fsdevTranslatePath(path, fs, native) : -1;
+}
 static int is_archive(const char *path) {
     size_t n = strlen(path);
     return n > 4 && !strcmp(path + n - 4, ".pak");
@@ -42,7 +49,7 @@ static const Archive *open_archive(const char *path) {
         Archive a;
         char native[FS_MAX_PATH];
         FsFileSystem *fs;
-        if (lx_stat(path, &a.st) == 0 && fsdevTranslatePath(path, &fs, native) == 0 &&
+        if (lx_stat(path, &a.st) == 0 && on_card(path, &fs, native) == 0 &&
             R_SUCCEEDED(fsFsOpenFile(fs, native, FsOpenMode_Read, &a.f))) {
             a.id = archive_id(path);
             if ((a.path = strdup(path))) {
@@ -95,7 +102,7 @@ int lx_file_open(const char *path, int flags, int mode) {
 
     char native[FS_MAX_PATH];
     FsFileSystem *fs;
-    if (fsdevTranslatePath(path, &fs, native)) return fail(ENOENT);
+    if (on_card(path, &fs, native)) return fail(ENOENT);
     if (!there) {
         if (R_FAILED(fsFsCreateFile(fs, native, 0, 0))) return fail(ENOENT);
         lx_stat(path, &st);

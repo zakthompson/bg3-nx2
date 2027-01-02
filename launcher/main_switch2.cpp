@@ -2,6 +2,7 @@
 #include "page.hpp"
 extern "C" {
 #include "options.h"
+#include "../platform/os/card_names.h"
 #include "../platform/os/version.h"
 }
 #include <cstdio>
@@ -64,6 +65,7 @@ static void about_this_console() {
 
 int main() {
     // What borealis asks: files, fonts, language, theme, battery, network and the buttons' events
+    card_names_start();
     romfsInit();
     plInitialize(PlServiceType_User);
     setInitialize();

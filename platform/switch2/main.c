@@ -14,6 +14,7 @@
 #include "switch2.h"
 #include "../os/pieces.h"
 #include "../os/first_settings.h"
+#include "../os/card_names.h"
 #include "../os/temp_saves.h"
 #include "../os/os.h"
 #include "../os/starts.h"
@@ -200,6 +201,7 @@ int main(int argc, char **argv) {
         close_text();
         return 0;
     }
+    card_names_start();
     chdir("sdmc:/");
     mkdir(ROOT, 0777);
     mkdir(ROOT "/logs", 0777);

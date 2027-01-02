@@ -93,6 +93,12 @@ int main(void) {
     sync_list_free(&here);
     // what is remembered
     CHECK(sync_read(state, &back) && back.n == 0);
+    { // a record from before 0.2.0 forgets saves that the console couldn't find again; a newer one doesn't
+        SyncList l = {0}; uint8_t sum[20] = {1};
+        FILE *f = fopen(state, "w"); for (int i = 0; i < 2; i++) { for (int k = 0; k < 20; k++) fputs("07", f); fprintf(f, " 1 1 " S "%s/a.lsv\n", i ? "Zoë-1__a" : "Zoe-1__a"); } fputs("end\n", f); fclose(f);
+        CHECK(sync_read(state, &l) && l.n == 1 && sync_find(&l, S "Zoe-1__a/a.lsv") && sync_add(&l, S "Zoë-1__a/a.lsv", sum, 1, 1) && sync_write(state, &l)); sync_list_free(&l);
+        CHECK(sync_read(state, &l) && l.n == 2); sync_list_free(&l), unlink(state);
+    }
     CHECK(sync_scan(root, &none, &here) && here.n == 3 && sync_write(state, &here) && sync_write(state, &here) && sync_read(state, &back) && back.n == 3);
     for (size_t i = 0; i < here.n && i < back.n; i++) CHECK(!strcmp(here.f[i].name, back.f[i].name) && !memcmp(here.f[i].sha, back.f[i].sha, 20) && here.f[i].size == back.f[i].size && here.f[i].time == back.f[i].time);
     snprintf(t, sizeof t, "%s.new", state); CHECK(!rename(state, t)); sync_list_free(&back);

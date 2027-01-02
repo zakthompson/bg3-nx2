@@ -30,7 +30,7 @@ endif()
 add_subdirectory("${BG3_DEPS}/borealis/library" borealis EXCLUDE_FROM_ALL)
 set(page page.cpp game_view.cpp game_files.c language.c big_file.c game_load.c steam_depot.c unpack.c lzma/LzmaDec.c zstd/zstddeclib.c translate_host.c ../platform/os/small_textures.c ../runtime/src/translate.c steam_view.cpp options.c steam_wire.c steam_net.c steam_login.c steam_cloud.c steam_sync.c steam_run.c qrcodegen/qrcodegen.c)
 if(NINTENDO_SWITCH2)
-  add_executable(launcher-nx2 main_switch2.cpp ../platform/switch2/spread.c ${page})
+  add_executable(launcher-nx2 main_switch2.cpp ../platform/switch2/spread.c ../platform/switch2/card_device.c ../platform/os/card_names.c ${page})
   if(BG3_PAGE_TRY) # see main_switch2.cpp
     target_sources(launcher-nx2 PRIVATE page_try.cpp)
     target_compile_definitions(launcher-nx2 PRIVATE BG3_PAGE_TRY)

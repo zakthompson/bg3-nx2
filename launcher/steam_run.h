@@ -2,7 +2,7 @@
 #pragma once
 #include "steam_sync.h"
 // A save that has changed on both sides. The player's choice is for these two versions only: if one of them changes again, it is void
-typedef struct { char name[400]; uint8_t here[20], there[20]; uint64_t here_size, here_time, there_size, there_time; } SyncClash;
+typedef struct { char name[600]; uint8_t here[20], there[20]; uint64_t here_size, here_time, there_size, there_time; } SyncClash;
 typedef struct { SyncClash of; bool send; } SyncChoice; // send: the one here is to go up; otherwise the cloud's comes down. The other one is kept in `copies`
 typedef struct {
     const char *root, *copies, *state; // the game's PlayerProfiles/Public; replaced saves; what both sides had last time
