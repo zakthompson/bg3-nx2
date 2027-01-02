@@ -1,6 +1,7 @@
 // The C library's files on the card, with the names of card_names.h: takes the place of sdmc: in its table of devices.
 #include "../os/card_names.h"
 #include <errno.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/iosupport.h>
 enum { LONG = 1024, NAME = 256 };
@@ -29,9 +30,14 @@ static DIR_ITER *c_diropen(struct _reent *r, DIR_ITER *d, const char *path) {
     return g_own->diropen_r(r, d, path_card);
 }
 static int c_dirnext(struct _reent *r, DIR_ITER *d, char *name, struct stat *st) {
-    const int e = g_own->dirnext_r(r, d, name, st);
-    if (!e) card_name_read(name, folder_of(d));
-    return e;
+    for (;;) {
+        const int e = g_own->dirnext_r(r, d, name, st);
+        if (e) return e;
+        bool raw = false;
+        for (const char *p = name; *p && !raw; p++) raw = (unsigned char)*p >= 0x80;
+        if (raw) continue; // from a computer, if a system lists it at all: it couldn't be opened by this name, and one such file would stop the sync
+        return card_name_read(name, folder_of(d)), 0;
+    }
 }
 void card_names_start(void) {
     const int at = FindDevice("sdmc:");

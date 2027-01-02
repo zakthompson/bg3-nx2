@@ -104,7 +104,7 @@ static bool here(const char *rel, const char *text) {
 }
 static bool kept(const char *save, const char *text) { // is this version among the copies?
     uint8_t sum[20]; char p[400], t[100] = ""; sha1(text, strlen(text), sum);
-    snprintf(p, sizeof p, "%s/%s %02x%02x%02x%02x/%s.lsv", copies, save, sum[0], sum[1], sum[2], sum[3], save);
+    snprintf(p, sizeof p, "%s/%02x%02x%02x%02x/%s/%s.lsv", copies, sum[0], sum[1], sum[2], sum[3], save, save);
     FILE *f = fopen(p, "r"); if (!f) return false; const size_t n = fread(t, 1, sizeof t - 1, f); fclose(f); return n == strlen(text) && !strcmp(t, text);
 }
 static bool there(const char *name, const char *text) { const Stored *t = find(name); return t ? text && t->b.len == strlen(text) && !memcmp(t->b.p, text, t->b.len) : !text; }
@@ -220,7 +220,7 @@ int main(void) {
     // the cloud's version can't be kept: then it isn't replaced
     put("a/a.lsv", "LSPK a new"), store(S "a/a.lsv", "LSPK a newer", 12); CHECK(run(true, 0) && d.clashes == 1);
     choice[0] = (SyncChoice){d.clash[0], true}; uint8_t sum[20]; sha1("LSPK a newer", 12, sum);
-    snprintf(t, sizeof t, "%s/a %02x%02x%02x%02x", copies, sum[0], sum[1], sum[2], sum[3]); FILE *w = fopen(t, "w"); if (w) fclose(w); // a file where the folder should be
+    snprintf(t, sizeof t, "%s/%02x%02x%02x%02x", copies, sum[0], sum[1], sum[2], sum[3]); FILE *w = fopen(t, "w"); if (w) fclose(w); // a file where the folder should be
     CHECK(!run(true, 0) && d.failed == 1 && !d.sent && there(S "a/a.lsv", "LSPK a newer")); unlink(t);
     CHECK(run(true, 0) && d.sent == 1 && there(S "a/a.lsv", "LSPK a new") && kept("a", "LSPK a newer"));
     for (int i = 0; i < 9; i++) { char n[60]; snprintf(n, sizeof n, "m%d/m.lsv", i), put(n, "LSPK m here"); snprintf(n, sizeof n, S "m%d/m.lsv", i), store(n, "LSPK m cloud", 12); }

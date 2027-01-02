@@ -56,6 +56,7 @@ static size_t same(const char *s, size_t n, const char *folder, size_t fn) {
 static size_t on_card(const char *s, size_t n, const char *folder, size_t fn, char out[NAME]) {
     const size_t l = same(s, n, folder, fn);
     if (!l) return coded(s, n, out);
+    if (n >= NAME || 3 + n - l >= NAME) return 0;
     memcpy(out, "%=%", 3), memcpy(out + 3, s + l, n - l);
     return out[3 + n - l] = 0, 3 + n - l;
 }
@@ -79,7 +80,7 @@ static size_t meant(const char *s, size_t n, const char *folder, size_t fn, char
             if (!l || i + (size_t)l > n) return 0;
             for (int k = 1; k < l; k++) { const int v = value(s[i + (size_t)k]); if (v < 0) return 0; c = c * SIGNS + (uint32_t)v; }
             c += l == 4 ? 0x10000 : l == 3 ? 0 : c < LATIN ? 0x80 : 0x370 - LATIN;
-            if (c < 0x80 || c > 0x10ffff) return 0;
+            if (c < 0x80 || c > 0x10ffff || (l == 3 && c > 0xffff)) return 0; // so a name never gets longer than it is on the card
             o += put_letter(out + o, c), i += (size_t)l;
         }
         if (i++ >= n) return 0;
@@ -104,7 +105,7 @@ const char *card_path(const char *path, char *out, size_t size) {
         }
         if (o + l + 2 > size) return errno = ENAMETOOLONG, NULL;
         memcpy(out + o, from, l), o += l;
-        folder = p, before = n;
+        if (n && !(n == 1 && *p == '.')) folder = p, before = n;
         if (!*(p += n)) return out[o] = 0, out;
         out[o++] = '/';
     }

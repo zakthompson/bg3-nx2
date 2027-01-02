@@ -54,5 +54,11 @@ int main(void) {
     memset(t, 'a', 255), t[255] = 0; CHECK(to(t) == t);
     char small[8]; CHECK(!card_path("яя/яя", small, sizeof small));
     CHECK(!to("a/\xff\xfe"));
+    // names that nobody would give: a card's that means more than it may, and a file's that is too long
+    t[0] = '%'; for (int i = 0; i < 84; i++) memcpy(t + 1 + 3 * i, "@zz", 3);
+    strcpy(t + 253, "%"); CHECK(to(t) == t || !strcmp(to(t), t)); char crafted[NAME]; strcpy(crafted, t), card_name_read(crafted, NULL); CHECK(!strcmp(crafted, t));
+    strcpy(t, "x/Zoë-1__Höhle/Höhle."); size_t e = strlen(t); memset(t + e, 'a', 300), t[e + 300] = 0; CHECK(!to(t) && errno == ENAMETOOLONG);
+    // one file is one file, however its path is written
+    CHECK(!strcmp(to("x/Zoë-1__é//é.lsv"), "x/Zo%bv%-1__%bt%//%=%.lsv") && !strcmp(to("x/Zoë-1__é/./é.lsv"), "x/Zo%bv%-1__%bt%/./%=%.lsv"));
     puts(bad ? "failed" : "ok"); return bad != 0;
 }

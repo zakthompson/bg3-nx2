@@ -87,7 +87,7 @@ int main(void) {
     b.len = 0, bytes_add(&b, "bad", 3); CHECK(!sync_put(root, copies, &c[2], &b, had, &now)); // not what the list says
     snprintf(t, sizeof t, "%s/Savegames/Story/Zar'ath-1__Auto Save/Auto Save.lsv", root); CHECK(holds(t, "old"));
     b.len = 0, bytes_add(&b, "new", 3); CHECK(sync_put(root, copies, &c[2], &b, had, &now)); CHECK(holds(t, "new"));
-    snprintf(t, sizeof t, "%s/Zar'ath-1__Auto Save %02x%02x%02x%02x/Auto Save.lsv", copies, had->sha[0], had->sha[1], had->sha[2], had->sha[3]); CHECK(holds(t, "old"));
+    snprintf(t, sizeof t, "%s/%02x%02x%02x%02x/Zar'ath-1__Auto Save/Auto Save.lsv", copies, had->sha[0], had->sha[1], had->sha[2], had->sha[3]); CHECK(holds(t, "old"));
     CHECK(!sync_put(root, copies, &c[2], &b, had, &now)); // it isn't what was scanned any more
     CloudFile out = cloud("_SAVE_Public/Savegames/../../x.lsv", "new", 1); CHECK(!sync_put(root, copies, &out, &b, NULL, &now));
     sync_list_free(&here);

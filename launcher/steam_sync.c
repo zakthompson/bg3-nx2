@@ -132,13 +132,13 @@ static bool folders(const char *path) { // all those above the file
     }
     return true;
 }
-// Where a version is kept: the save's own folder with the beginning of the checksum behind it
+// Where a version is kept: in a folder called like the beginning of its checksum. The save's own folder in that keeps its name, as card_names.h makes the path short by it
 static bool copy_path(char out[PATH], const char *copies, const char *path, const uint8_t sha[20]) {
     const char *file = strrchr(path, '/') + 1, *folder = file - 1;
     while (folder > path && folder[-1] != '/') folder--;
     char tag[9];
     for (int i = 0; i < 4; i++) snprintf(tag + 2 * i, 3, "%02x", sha[i]);
-    return snprintf(out, PATH, "%s/%.*s %s/%s", copies, (int)(file - 1 - folder), folder, tag, file) < PATH && folders(out);
+    return snprintf(out, PATH, "%s/%s/%.*s/%s", copies, tag, (int)(file - 1 - folder), folder, file) < PATH && folders(out);
 }
 bool sync_keep(const char *copies, const char *name, const uint8_t sha[20], const Bytes *b) {
     char copy[PATH], part[PATH + 8];
